@@ -1,0 +1,537 @@
+package cli
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+
+	"github.com/IgorCielniak/lpm/internal/arch"
+	"github.com/IgorCielniak/lpm/internal/backend"
+	"github.com/IgorCielniak/lpm/internal/config"
+	"github.com/IgorCielniak/lpm/internal/export"
+	"github.com/IgorCielniak/lpm/internal/fetch"
+	"github.com/IgorCielniak/lpm/internal/native"
+	"github.com/IgorCielniak/lpm/internal/runtime"
+	"github.com/IgorCielniak/lpm/internal/store"
+	"github.com/IgorCielniak/lpm/internal/ui"
+)
+
+func init() {
+	register(&command{name: "list", aliases: []string{"ls", "l"}, args: "[-s source] [--explicit] [--native] [--json]",
+		help: "List installed packages (stores, plus packages lpm installed natively)", run: cmdList})
+	register(&command{name: "files", args: "<package>", help: "List files installed by a package", run: cmdFiles})
+	register(&command{name: "owns", aliases: []string{"which"}, args: "<path|command>",
+		help: "Find which store package owns a file or provides a command", run: cmdOwns})
+	register(&command{name: "sources", aliases: []string{"repos"}, lock: true,
+		args: "[list | enable <name> | disable <name> | rm <name> | add <name> --backend B --url U [--suite S] [--components a,b] [--priority N] [--flavor F] | set <name> key=value...]",
+		help: "Show or edit package sources", run: cmdSources})
+	register(&command{name: "rollback", lock: true, args: "<source> [--to N]",
+		help: "Return a store to its previous generation (packages come from the download cache)", run: cmdRollback})
+	register(&command{name: "generations", aliases: []string{"history"}, args: "<source>",
+		help: "List saved generations of a store", run: cmdGenerations})
+	register(&command{name: "clean", lock: true, args: "[--all]",
+		help: "Delete cached package files (--all also drops indexes and metadata)", run: cmdClean})
+	register(&command{name: "destroy", lock: true, args: "<source>",
+		help: "Delete a store with everything installed in it", run: cmdDestroy})
+	register(&command{name: "doctor", aliases: []string{"status"}, help: "Check the environment and show what lpm detected", run: cmdDoctor})
+	register(&command{name: "version", help: "Print the version", run: func(a *App) error {
+		fmt.Printf("lpm %s (%s)\n", Version, arch.Host())
+		return nil
+	}})
+	register(&command{name: "completion", args: "<bash|zsh|fish>", help: "Print a shell completion script", run: cmdCompletion})
+}
+
+type listRow struct {
+	Source   string `json:"source"`
+	Name     string `json:"name"`
+	Version  string `json:"version"`
+	Explicit bool   `json:"explicit"`
+}
+
+func cmdList(a *App) error {
+	var rows []listRow
+	if !a.Opts.Bool("native") {
+		stores, err := a.existingStores()
+		if err != nil {
+			return err
+		}
+		for _, st := range stores {
+			for _, n := range st.Names() {
+				i := st.State.Packages[n]
+				if a.Opts.Bool("explicit", "e") && !i.Explicit {
+					continue
+				}
+				rows = append(rows, listRow{st.Src.Name, n, i.Pkg.Version, i.Explicit})
+			}
+		}
+	}
+	if a.Opts.Value("s", "source") == "" {
+		for _, r := range a.Global.SortedNative() {
+			rows = append(rows, listRow{"native", r.Name, r.Manager, true})
+		}
+	}
+	if a.Opts.Bool("json") {
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		return enc.Encode(rows)
+	}
+	if len(rows) == 0 {
+		ui.Info("Nothing installed yet")
+		return nil
+	}
+	w := ui.Table(os.Stdout)
+	for _, r := range rows {
+		mark := ""
+		if !r.Explicit {
+			mark = ui.Dim(" (dep)")
+		}
+		fmt.Fprintf(w, "%s\t%s%s\t%s\n", ui.Magenta(r.Source), ui.Bold(r.Name), mark, ui.Green(r.Version))
+	}
+	return w.Flush()
+}
+
+func cmdFiles(a *App) error {
+	if len(a.Opts.Pos) != 1 {
+		return errors.New("usage: lpm files <package>")
+	}
+	sp, err := a.spec(a.Opts.Pos[0])
+	if err != nil {
+		return err
+	}
+	st, err := a.storeOf(sp)
+	if err != nil {
+		return err
+	}
+	if st == nil {
+		return fmt.Errorf("%s is not installed in any store", sp.Name)
+	}
+	inst := st.State.Packages[sp.Name]
+	files := append([]string{}, inst.Files...)
+	sort.Strings(files)
+	host := a.Opts.Bool("host")
+	for _, f := range files {
+		if host {
+			fmt.Println(filepath.Join(st.Root, f))
+		} else {
+			fmt.Println("/" + f)
+		}
+	}
+	return nil
+}
+
+func cmdOwns(a *App) error {
+	if len(a.Opts.Pos) != 1 {
+		return errors.New("usage: lpm owns <path|command>")
+	}
+	q := a.Opts.Pos[0]
+	if sh := a.Global.Shims[q]; sh != nil {
+		fmt.Printf("%s is exported from %s:%s\n", q, sh.Source, sh.Package)
+		return nil
+	}
+	stores, err := a.existingStores()
+	if err != nil {
+		return err
+	}
+	found := false
+	for _, st := range stores {
+		rel := q
+		if abs, err := filepath.Abs(q); err == nil && strings.HasPrefix(abs, st.Root+"/") {
+			rel = strings.TrimPrefix(abs, st.Root)
+		}
+		if !strings.Contains(rel, "/") {
+			for _, d := range []string{"usr/bin/", "bin/", "usr/sbin/", "sbin/"} {
+				if o := st.Owner(d + rel); o != "" {
+					fmt.Printf("%s:%s provides /%s%s\n", st.Src.Name, o, d, rel)
+					found = true
+				}
+			}
+			continue
+		}
+		if o := st.Owner(rel); o != "" {
+			fmt.Printf("%s is owned by %s:%s\n", q, st.Src.Name, o)
+			found = true
+		}
+	}
+	if !found {
+		return fmt.Errorf("no store package owns %s", q)
+	}
+	return nil
+}
+
+func cmdSources(a *App) error {
+	sub := "list"
+	if len(a.Opts.Pos) > 0 {
+		sub = a.Opts.Pos[0]
+	}
+	args := a.Opts.Pos
+	if len(args) > 0 {
+		args = args[1:]
+	}
+	need := func() (*config.Source, error) {
+		if len(args) == 0 {
+			return nil, fmt.Errorf("usage: lpm sources %s <name>", sub)
+		}
+		s := a.Cfg.Source(args[0])
+		if s == nil {
+			return nil, fmt.Errorf("unknown source %q", args[0])
+		}
+		return s, nil
+	}
+	switch sub {
+	case "list", "ls":
+		w := ui.Table(os.Stdout)
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", ui.Bold("NAME"), ui.Bold("STATUS"), ui.Bold("BACKEND"), ui.Bold("PRIO"), ui.Bold("PACKAGES"), ui.Bold("URL"))
+		for _, s := range a.Cfg.Sources {
+			status := ui.Green("enabled")
+			if !s.Enabled {
+				status = ui.Dim("disabled")
+			}
+			n := ui.Dim("not synced")
+			if ix, err := a.Index(s.Name); err == nil {
+				n = strconv.Itoa(len(ix.Packages))
+			}
+			if store.Exists(a.Cfg.Paths, s.Name) {
+				n += ui.Cyan(" (store)")
+			}
+			fmt.Fprintf(w, "%s\t%s\t%s\t%d\t%s\t%s\n", s.Name, status, s.Backend, s.Priority, n, ui.Dim(s.Expand(s.URL, "{repo}")))
+		}
+		return w.Flush()
+	case "enable", "disable":
+		s, err := need()
+		if err != nil {
+			return err
+		}
+		s.Enabled = sub == "enable"
+		if s.Enabled && s.ArchName() == "" {
+			ui.Warn("%s does not publish packages for %s", s.Name, arch.Host())
+		}
+		return a.Cfg.Save()
+	case "rm", "remove":
+		s, err := need()
+		if err != nil {
+			return err
+		}
+		if store.Exists(a.Cfg.Paths, s.Name) {
+			return fmt.Errorf("source %s still has a store; run `lpm destroy %s` first", s.Name, s.Name)
+		}
+		var out []*config.Source
+		for _, x := range a.Cfg.Sources {
+			if x != s {
+				out = append(out, x)
+			}
+		}
+		a.Cfg.Sources = out
+		os.Remove(backend.IndexPath(a.Cfg.Paths, s.Name))
+		return a.Cfg.Save()
+	case "add":
+		if len(args) == 0 {
+			return errors.New("usage: lpm sources add <name> --backend B --url U [...]")
+		}
+		if a.Cfg.Source(args[0]) != nil {
+			return fmt.Errorf("source %s already exists", args[0])
+		}
+		s := &config.Source{Name: args[0], Backend: a.Opts.Value("backend"), URL: a.Opts.Value("url"),
+			Suite: a.Opts.Value("suite"), Flavor: a.Opts.Value("flavor"), Arch: a.Opts.Value("arch"),
+			Priority: a.Opts.Int(50, "priority"), Enabled: true, Runtime: "auto", Verify: "strict"}
+		if c := a.Opts.Value("components"); c != "" {
+			s.Components = strings.Split(c, ",")
+		}
+		if s.Flavor == "" {
+			s.Flavor = s.Name
+		}
+		if _, err := backend.Get(s.Backend); err != nil || s.URL == "" {
+			return fmt.Errorf("--backend (one of %s) and --url are required", strings.Join(backend.Names(), ", "))
+		}
+		if a.Opts.Bool("insecure") {
+			s.Verify = "hash"
+		}
+		a.Cfg.Sources = append(a.Cfg.Sources, s)
+		if err := a.Cfg.Save(); err != nil {
+			return err
+		}
+		ui.Info("added %s; run `lpm update %s`", s.Name, s.Name)
+		return nil
+	case "set":
+		s, err := need()
+		if err != nil {
+			return err
+		}
+		for _, kv := range args[1:] {
+			k, v, ok := strings.Cut(kv, "=")
+			if !ok {
+				return fmt.Errorf("expected key=value, got %q", kv)
+			}
+			switch k {
+			case "url":
+				s.URL = v
+			case "suite":
+				s.Suite = v
+			case "priority":
+				n, err := strconv.Atoi(v)
+				if err != nil {
+					return err
+				}
+				s.Priority = n
+			case "components":
+				s.Components = strings.Split(v, ",")
+			case "runtime":
+				s.Runtime = v
+			case "verify":
+				s.Verify = v
+			case "arch":
+				s.Arch = v
+			case "mirrors":
+				s.Mirrors = strings.Split(v, ",")
+			default:
+				return fmt.Errorf("unknown key %q", k)
+			}
+		}
+		return a.Cfg.Save()
+	}
+	return fmt.Errorf("unknown sources subcommand %q", sub)
+}
+
+func cmdGenerations(a *App) error {
+	if len(a.Opts.Pos) != 1 {
+		return errors.New("usage: lpm generations <source>")
+	}
+	s := a.Cfg.Source(a.Opts.Pos[0])
+	if s == nil || !store.Exists(a.Cfg.Paths, a.Opts.Pos[0]) {
+		return fmt.Errorf("no store %q", a.Opts.Pos[0])
+	}
+	st, err := store.Open(a.Env, s)
+	if err != nil {
+		return err
+	}
+	for _, g := range st.Generations() {
+		gs, err := st.LoadGeneration(g)
+		if err != nil {
+			continue
+		}
+		var exp []string
+		for n, i := range gs.Packages {
+			if i.Explicit {
+				exp = append(exp, n)
+			}
+		}
+		sort.Strings(exp)
+		cur := ""
+		if g == st.State.Generation {
+			cur = ui.Green(" (current)")
+		}
+		fmt.Printf("%4d%s  %d packages  %s\n", g, cur, len(gs.Packages), ui.Dim(strings.Join(exp, " ")))
+	}
+	return nil
+}
+
+func cmdRollback(a *App) error {
+	if len(a.Opts.Pos) != 1 {
+		return errors.New("usage: lpm rollback <source> [--to N]")
+	}
+	s := a.Cfg.Source(a.Opts.Pos[0])
+	if s == nil || !store.Exists(a.Cfg.Paths, a.Opts.Pos[0]) {
+		return fmt.Errorf("no store %q", a.Opts.Pos[0])
+	}
+	st, err := store.Open(a.Env, s)
+	if err != nil {
+		return err
+	}
+	target := a.Opts.Int(st.State.Generation-1, "to")
+	if target < 1 {
+		return errors.New("no earlier generation")
+	}
+	plan, err := st.PlanRollback(target)
+	if err != nil {
+		return err
+	}
+	if plan.Empty() {
+		ui.Info("generation %d has the same packages", target)
+		return nil
+	}
+	fmt.Printf("Rolling %s back to generation %d:\n", s.Name, target)
+	for _, p := range plan.Install {
+		fmt.Printf("  %s %s %s\n", ui.Green("install"), p.Name, p.Version)
+	}
+	for _, n := range plan.Remove {
+		fmt.Printf("  %s %s\n", ui.Red("remove"), n)
+	}
+	if a.Opts.Bool("dry-run", "n") || !ui.Confirm("Proceed?") {
+		return nil
+	}
+	for _, n := range plan.Remove {
+		export.RemoveShims(a.Global, a.Cfg.Paths, s.Name, n)
+		export.RemoveDesktop(a.Global, s.Name, n)
+	}
+	if err := st.ApplyCached(plan, store.ApplyOpts{NoScripts: a.Opts.Bool("no-scripts")}); err != nil {
+		return err
+	}
+	for _, inst := range st.State.Packages {
+		if inst.Explicit {
+			export.Shims(a.Global, a.Cfg.Paths, s.Name, inst.Pkg.Name, export.Commands(inst.Files), false)
+		}
+	}
+	return a.saveGlobal()
+}
+
+func dirSize(p string) int64 {
+	var n int64
+	filepath.Walk(p, func(_ string, fi os.FileInfo, err error) error {
+		if err == nil && fi.Mode().IsRegular() {
+			n += fi.Size()
+		}
+		return nil
+	})
+	return n
+}
+
+func cmdClean(a *App) error {
+	dirs := []string{a.Cfg.Paths.PkgCacheDir()}
+	if a.Opts.Bool("all") {
+		dirs = append(dirs, a.Cfg.Paths.HTTPCacheDir(), a.Cfg.Paths.IndexDir())
+	}
+	var freed int64
+	for _, d := range dirs {
+		freed += dirSize(d)
+		if err := os.RemoveAll(d); err != nil {
+			return err
+		}
+	}
+	ui.Info("freed %s", fetch.HumanSize(freed))
+	ui.Info("note: `lpm rollback` needs cached packages; old generations can no longer be restored")
+	return nil
+}
+
+func cmdDestroy(a *App) error {
+	if len(a.Opts.Pos) != 1 {
+		return errors.New("usage: lpm destroy <source>")
+	}
+	s := a.Cfg.Source(a.Opts.Pos[0])
+	if s == nil || !store.Exists(a.Cfg.Paths, a.Opts.Pos[0]) {
+		return fmt.Errorf("no store %q", a.Opts.Pos[0])
+	}
+	st, err := store.Open(a.Env, s)
+	if err != nil {
+		return err
+	}
+	size := dirSize(st.Dir)
+	if !ui.Confirm(fmt.Sprintf("Delete the %s store (%d packages, %s)?", s.Name, len(st.State.Packages), fetch.HumanSize(size))) {
+		return &exitError{code: 1}
+	}
+	export.RemoveShims(a.Global, a.Cfg.Paths, s.Name, "")
+	export.RemoveDesktop(a.Global, s.Name, "")
+	if err := st.Destroy(); err != nil {
+		return err
+	}
+	return a.saveGlobal()
+}
+
+func cmdDoctor(a *App) error {
+	ok := func(b bool) string {
+		if b {
+			return ui.Green("✓")
+		}
+		return ui.Yellow("!")
+	}
+	osr := native.ReadOSRelease("")
+	fmt.Printf("%s lpm %s on %s (%s)\n", ok(true), Version, orStr(osr.PrettyName, "unknown OS"), arch.Host())
+	if a.Cfg.Paths.Termux {
+		fmt.Printf("%s Termux detected (prefix %s)\n", ok(true), a.Cfg.Paths.TermuxPrefix)
+	}
+	d := a.Native()
+	if d.Manager != nil {
+		fmt.Printf("%s native package manager: %s (%s)\n", ok(true), d.Manager.Name, d.Reason)
+		if d.Manager.Note != "" {
+			fmt.Printf("  %s\n", ui.Yellow(d.Manager.Note))
+		}
+		if d.Manager.NeedsRoot {
+			esc, err := native.Escalator(a.Cfg.Settings.Escalate)
+			if err != nil {
+				fmt.Printf("%s privilege escalation: %v\n", ok(false), err)
+			} else if len(esc) > 0 {
+				fmt.Printf("%s privilege escalation: %s\n", ok(true), esc[0])
+			} else {
+				fmt.Printf("%s running as root\n", ok(true))
+			}
+		}
+	} else {
+		fmt.Printf("%s native package manager: none (%s)\n", ok(false), d.Reason)
+	}
+	info := runtime.Info()
+	avail := runtime.Available()
+	fmt.Printf("%s runtimes: %v (default %s)\n", ok(avail[0] != runtime.Direct), avail, avail[0])
+	for _, k := range []string{"bwrap", "proot"} {
+		fmt.Printf("    %-6s %s\n", k, info[k])
+	}
+	if avail[0] == runtime.Direct {
+		fmt.Println("    install bubblewrap (or proot) for isolated stores and maintainer scripts")
+	}
+	fmt.Printf("%s shim directory %s %s\n", ok(inPath(a.Cfg.Paths.Bin)), a.Cfg.Paths.Bin,
+		map[bool]string{true: "is in PATH", false: "is NOT in PATH"}[inPath(a.Cfg.Paths.Bin)])
+	fmt.Printf("%s config %s\n", ok(true), a.Cfg.Paths.ConfigFile())
+	fmt.Printf("%s data   %s (%s)\n", ok(true), a.Cfg.Paths.Data, fetch.HumanSize(dirSize(a.Cfg.Paths.StoresDir())))
+	fmt.Printf("%s cache  %s (%s)\n", ok(true), a.Cfg.Paths.Cache, fetch.HumanSize(dirSize(a.Cfg.Paths.Cache)))
+	n := 0
+	for _, s := range a.Cfg.Sources {
+		if s.Enabled {
+			n++
+		}
+	}
+	fmt.Printf("%s %d of %d sources enabled for %s\n", ok(n > 0), n, len(a.Cfg.Sources), arch.Host())
+	if fixed := export.RewriteShims(a.Global, a.Cfg.Paths); fixed > 0 && a.Opts.Bool("fix") {
+		fmt.Printf("%s rewrote %d shims\n", ok(true), fixed)
+	}
+	return nil
+}
+
+func orStr(s, d string) string {
+	if s == "" {
+		return d
+	}
+	return s
+}
+
+func cmdCompletion(a *App) error {
+	if len(a.Opts.Pos) != 1 {
+		return errors.New("usage: lpm completion <bash|zsh|fish>")
+	}
+	var names []string
+	for _, c := range commands {
+		if !strings.HasPrefix(c.name, "__") {
+			names = append(names, c.name)
+		}
+	}
+	cmds := strings.Join(names, " ")
+	switch a.Opts.Pos[0] {
+	case "bash":
+		fmt.Printf(`_lpm() {
+  local cur=${COMP_WORDS[COMP_CWORD]}
+  if [ "$COMP_CWORD" -eq 1 ]; then
+    COMPREPLY=($(compgen -W "%s" -- "$cur")); return
+  fi
+  case "${COMP_WORDS[1]}" in
+    remove|rm|files|export|unexport) COMPREPLY=($(compgen -W "$(lpm list -q 2>/dev/null | awk '{print $2}')" -- "$cur"));;
+    update|shell|rollback|generations|destroy) COMPREPLY=($(compgen -W "$(lpm sources 2>/dev/null | awk 'NR>1{print $1}')" -- "$cur"));;
+  esac
+}
+complete -F _lpm lpm
+`, cmds)
+	case "zsh":
+		fmt.Printf("#compdef lpm\n_arguments '1:command:(%s)' '*::arg:_files'\n", cmds)
+	case "fish":
+		for _, c := range commands {
+			if strings.HasPrefix(c.name, "__") {
+				continue
+			}
+			first, _, _ := strings.Cut(c.help, "\n")
+			fmt.Printf("complete -c lpm -n __fish_use_subcommand -a %s -d %q\n", c.name, first)
+		}
+	default:
+		return fmt.Errorf("unsupported shell %q", a.Opts.Pos[0])
+	}
+	return nil
+}

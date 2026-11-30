@@ -1,0 +1,339 @@
+package cli
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"sort"
+	"strings"
+
+	"github.com/IgorCielniak/lpm/internal/config"
+	"github.com/IgorCielniak/lpm/internal/export"
+	"github.com/IgorCielniak/lpm/internal/fetch"
+	"github.com/IgorCielniak/lpm/internal/store"
+	"github.com/IgorCielniak/lpm/internal/ui"
+	"github.com/IgorCielniak/lpm/internal/version"
+)
+
+func init() {
+	register(&command{name: "remove", aliases: []string{"rm", "uninstall", "r"}, lock: true,
+		args: "<package...> [--cascade] [--native] [-n] [-y]",
+		help: "Remove packages\n\n--cascade also removes packages depending on them. Unneeded dependencies are removed too (disable with --keep-deps).",
+		run:  cmdRemove})
+	register(&command{name: "autoremove", lock: true, args: "[-s source]",
+		help: "Remove dependencies no explicitly installed package needs", run: cmdAutoremove})
+	register(&command{name: "upgrade", aliases: []string{"up", "u"}, lock: true, args: "[source...] [--no-native] [--native-only] [-n] [-y]",
+		help: "Upgrade packages in every store and (with --native or by default) the host system\n\nRun `lpm update` first to fetch new indexes; --refresh does both.",
+		run:  cmdUpgrade})
+}
+
+// storeOf finds which store holds a package. Returns nil, nil if none.
+func (a *App) storeOf(sp Spec) (*store.Store, error) {
+	var found []*store.Store
+	for _, s := range a.Cfg.Sources {
+		if sp.Source != "" && s.Name != sp.Source {
+			continue
+		}
+		if !store.Exists(a.Cfg.Paths, s.Name) {
+			continue
+		}
+		st, err := store.Open(a.Env, s)
+		if err != nil {
+			return nil, err
+		}
+		if st.State.Packages[sp.Name] != nil {
+			found = append(found, st)
+		}
+	}
+	switch len(found) {
+	case 0:
+		return nil, nil
+	case 1:
+		return found[0], nil
+	}
+	var names []string
+	for _, f := range found {
+		names = append(names, f.Src.Name+":"+sp.Name)
+	}
+	return nil, fmt.Errorf("%s is installed in several stores; pick one of: %s", sp.Name, strings.Join(names, ", "))
+}
+
+func cmdRemove(a *App) error {
+	if len(a.Opts.Pos) == 0 {
+		return errors.New("usage: lpm remove <package...>")
+	}
+	byStore := map[string][]string{}
+	stores := map[string]*store.Store{}
+	var natives []string
+	for _, arg := range a.Opts.Pos {
+		sp, err := a.spec(arg)
+		if err != nil {
+			return err
+		}
+		if sp.Source == "native" || a.Opts.Bool("native") {
+			natives = append(natives, sp.Name)
+			continue
+		}
+		st, err := a.storeOf(sp)
+		if err != nil {
+			return err
+		}
+		if st == nil {
+			if rec := a.Global.Native[sp.Name]; rec != nil {
+				natives = append(natives, sp.Name)
+				continue
+			}
+			if d := a.Native(); d.Manager != nil && d.Manager.IsInstalled(sp.Name) {
+				ui.Info("%s is not managed by lpm stores; removing it with %s", sp.Name, d.Manager.Name)
+				natives = append(natives, sp.Name)
+				continue
+			}
+			return fmt.Errorf("%s is not installed", sp.Name)
+		}
+		stores[st.Src.Name] = st
+		byStore[st.Src.Name] = append(byStore[st.Src.Name], sp.Name)
+	}
+	type rmtx struct {
+		st   *store.Store
+		plan *store.Plan
+	}
+	var txs []rmtx
+	for name, pkgs := range byStore {
+		st := stores[name]
+		plan, err := st.PlanRemove(pkgs, a.Opts.Bool("cascade"), !a.Opts.Bool("keep-deps"))
+		if err != nil {
+			return fmt.Errorf("%s: %w", name, err)
+		}
+		// never auto-remove base packages unless the store becomes empty
+		txs = append(txs, rmtx{st, plan})
+	}
+	sort.Slice(txs, func(i, j int) bool { return txs[i].st.Src.Name < txs[j].st.Src.Name })
+	if !ui.Quiet {
+		for _, t := range txs {
+			fmt.Printf("%s\n", ui.Bold(t.st.Src.Name))
+			for _, n := range t.plan.Remove {
+				fmt.Printf("  %s\t%s %s\n", ui.Red("remove"), n, ui.Dim(t.st.State.Packages[n].Pkg.Version))
+			}
+		}
+		if len(natives) > 0 {
+			fmt.Printf("%s\n", ui.Bold("native"))
+			for _, n := range natives {
+				fmt.Printf("  %s\t%s\n", ui.Red("remove"), n)
+			}
+		}
+	}
+	if a.Opts.Bool("dry-run", "n") {
+		return nil
+	}
+	if !ui.Confirm("Proceed?") {
+		return &exitError{code: 1}
+	}
+	o := store.ApplyOpts{NoScripts: a.Opts.Bool("no-scripts")}
+	for _, t := range txs {
+		for _, n := range t.plan.Remove {
+			export.RemoveShims(a.Global, a.Cfg.Paths, t.st.Src.Name, n)
+			export.RemoveDesktop(a.Global, t.st.Src.Name, n)
+		}
+		if err := t.st.Remove(t.plan, o); err != nil {
+			return err
+		}
+		if len(t.st.State.Packages) > 0 && onlyBase(t.st) && !ui.Quiet {
+			ui.Info("%s store only holds base packages now; `lpm destroy %s` frees the space", t.st.Src.Name, t.st.Src.Name)
+		}
+	}
+	if err := a.saveGlobal(); err != nil {
+		return err
+	}
+	if len(natives) > 0 {
+		r, err := a.nativeRunner()
+		if err != nil {
+			return err
+		}
+		r.Yes = true
+		if err := r.Run("remove", natives...); err != nil {
+			return err
+		}
+		for _, n := range natives {
+			delete(a.Global.Native, n)
+		}
+		return a.saveGlobal()
+	}
+	return nil
+}
+
+func onlyBase(st *store.Store) bool {
+	for _, i := range st.State.Packages {
+		if i.Explicit {
+			return false
+		}
+	}
+	return true
+}
+
+func (a *App) existingStores() ([]*store.Store, error) {
+	srcs, err := a.sourcesFor()
+	if err != nil {
+		return nil, err
+	}
+	if len(a.Opts.Pos) > 0 && (a.Opts.Value("s", "source") == "") {
+		srcs = nil
+		for _, n := range a.Opts.Pos {
+			s := a.Cfg.Source(n)
+			if s == nil {
+				return nil, fmt.Errorf("unknown source %q", n)
+			}
+			srcs = append(srcs, s)
+		}
+	}
+	var out []*store.Store
+	for _, s := range srcs {
+		if !store.Exists(a.Cfg.Paths, s.Name) {
+			continue
+		}
+		st, err := store.Open(a.Env, s)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, st)
+	}
+	// include stores of disabled sources too when not filtered
+	if a.Opts.Value("s", "source") == "" && len(a.Opts.Pos) == 0 {
+		for _, s := range a.Cfg.Sources {
+			if !s.Enabled && store.Exists(a.Cfg.Paths, s.Name) {
+				if st, err := store.Open(a.Env, s); err == nil {
+					out = append(out, st)
+				}
+			}
+		}
+	}
+	return out, nil
+}
+
+func cmdAutoremove(a *App) error {
+	stores, err := a.existingStores()
+	if err != nil {
+		return err
+	}
+	any := false
+	for _, st := range stores {
+		plan, err := st.PlanRemove(nil, false, true)
+		if err != nil {
+			return err
+		}
+		if len(plan.Remove) == 0 {
+			continue
+		}
+		any = true
+		fmt.Printf("%s: %s\n", ui.Bold(st.Src.Name), strings.Join(plan.Remove, " "))
+		if a.Opts.Bool("dry-run", "n") || !ui.Confirm("Remove these?") {
+			continue
+		}
+		if err := st.Remove(plan, store.ApplyOpts{NoScripts: a.Opts.Bool("no-scripts")}); err != nil {
+			return err
+		}
+	}
+	if !any {
+		ui.Info("Nothing to remove")
+	}
+	return nil
+}
+
+func cmdUpgrade(a *App) error {
+	if a.Opts.Bool("refresh", "r") {
+		srcs, _ := a.sourcesFor()
+		var with []*config.Source
+		for _, s := range srcs {
+			if store.Exists(a.Cfg.Paths, s.Name) {
+				with = append(with, s)
+			}
+		}
+		if len(with) > 0 {
+			if err := a.syncSources(with); err != nil {
+				ui.Warn("%v", err)
+			}
+		}
+	}
+	if !a.Opts.Bool("native-only") {
+		stores, err := a.existingStores()
+		if err != nil {
+			return err
+		}
+		for _, st := range stores {
+			ix, err := a.Index(st.Src.Name)
+			if err != nil {
+				ui.Warn("%s: %v", st.Src.Name, err)
+				continue
+			}
+			plan, err := st.PlanInstall(ix, nil, true)
+			if err != nil {
+				ui.Error("%s: %v", st.Src.Name, err)
+				continue
+			}
+			if len(plan.Install) == 0 {
+				ui.Info("%s: up to date", st.Src.Name)
+				continue
+			}
+			fmt.Printf("%s\n", ui.Bold(st.Src.Name))
+			var dl int64
+			for _, p := range plan.Install {
+				from := ui.Green("new")
+				if old := st.State.Packages[p.Name]; old != nil {
+					from = old.Pkg.Version
+				}
+				fmt.Printf("  %-30s %s → %s\n", p.Name, ui.Dim(from), ui.Green(p.Version))
+				dl += p.Size
+			}
+			fmt.Printf("  download: %s\n", fetch.HumanSize(dl))
+			if a.Opts.Bool("dry-run", "n") || !ui.Confirm("Upgrade "+st.Src.Name+"?") {
+				continue
+			}
+			if err := st.Apply(a.Ctx, plan, store.ApplyOpts{NoScripts: a.Opts.Bool("no-scripts"),
+				Parallel: a.Cfg.Settings.Parallel, Progress: !ui.Quiet}); err != nil {
+				return fmt.Errorf("%s: %w", st.Src.Name, err)
+			}
+			// refresh exports (new commands may appear)
+			for _, inst := range st.State.Packages {
+				if inst.Explicit {
+					export.Shims(a.Global, a.Cfg.Paths, st.Src.Name, inst.Pkg.Name, export.Commands(inst.Files), false)
+				}
+			}
+			a.saveGlobal()
+		}
+	}
+	if !a.Opts.Bool("no-native") && len(a.Opts.Pos) == 0 && a.Opts.Value("s", "source") == "" {
+		r, err := a.nativeRunner()
+		if err != nil {
+			a.Env.Logf("%v", err)
+			return nil
+		}
+		if a.Opts.Bool("dry-run", "n") {
+			argv, _ := r.Command("upgrade")
+			fmt.Println("would run:", strings.Join(argv, " "))
+			return nil
+		}
+		if !ui.Confirm("Upgrade the host system with " + r.M.Name + "?") {
+			return nil
+		}
+		r.Yes = true
+		if r.M.Name == "apt" || r.M.Name == "pkg" {
+			if err := r.Run("update"); err != nil {
+				return err
+			}
+		}
+		return r.Run("upgrade")
+	}
+	return nil
+}
+
+// sort helper for deterministic output
+func sortedKeys[V any](m map[string]V) []string {
+	k := make([]string, 0, len(m))
+	for x := range m {
+		k = append(k, x)
+	}
+	sort.Strings(k)
+	return k
+}
+
+var _ = version.Any
+var _ = os.Stdout
