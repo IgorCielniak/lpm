@@ -1,0 +1,359 @@
+// Package cli implements lpm's command-line interface.
+package cli
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/IgorCielniak/lpm/internal/backend"
+	_ "github.com/IgorCielniak/lpm/internal/backend/all"
+	"github.com/IgorCielniak/lpm/internal/config"
+	"github.com/IgorCielniak/lpm/internal/db"
+	"github.com/IgorCielniak/lpm/internal/fetch"
+	"github.com/IgorCielniak/lpm/internal/native"
+	"github.com/IgorCielniak/lpm/internal/pkg"
+	"github.com/IgorCielniak/lpm/internal/runtime"
+	"github.com/IgorCielniak/lpm/internal/ui"
+)
+
+// Version is set at build time.
+var Version = "0.1.0-dev"
+
+// App holds per-invocation state.
+type App struct {
+	Cfg    *config.Config
+	Env    *backend.Env
+	Ctx    context.Context
+	Global *db.Global
+	Opts   *Flags
+
+	nativeOnce sync.Once
+	nativeDet  *native.Detection
+	lock       *db.Lock
+	indexes    map[string]*pkg.Index
+}
+
+// Flags are parsed command-line options.
+type Flags struct {
+	Pos      []string
+	Bools    map[string]bool
+	Values   map[string]string
+	Trailing []string // after "--"
+}
+
+func (f *Flags) Bool(names ...string) bool {
+	for _, n := range names {
+		if f.Bools[n] {
+			return true
+		}
+	}
+	return false
+}
+
+func (f *Flags) Value(names ...string) string {
+	for _, n := range names {
+		if v, ok := f.Values[n]; ok {
+			return v
+		}
+	}
+	return ""
+}
+
+func (f *Flags) Int(def int, names ...string) int {
+	if v := f.Value(names...); v != "" {
+		if n, err := strconv.Atoi(v); err == nil {
+			return n
+		}
+	}
+	return def
+}
+
+// options that take a value
+var valueFlags = map[string]bool{
+	"s": true, "source": true, "limit": true, "to": true, "as": true, "runtime": true, "arch": true,
+	"url": true, "backend": true, "suite": true, "components": true, "priority": true, "flavor": true,
+}
+
+// parseFlags parses args; stopAtFirst stops option parsing at the first
+// positional argument (used by `run`).
+func parseFlags(args []string, stopAtFirst bool) (*Flags, error) {
+	f := &Flags{Bools: map[string]bool{}, Values: map[string]string{}}
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--" {
+			f.Trailing = args[i+1:]
+			break
+		}
+		if !strings.HasPrefix(a, "-") || a == "-" {
+			f.Pos = append(f.Pos, a)
+			if stopAtFirst {
+				f.Trailing = args[i+1:]
+				break
+			}
+			continue
+		}
+		name := strings.TrimLeft(a, "-")
+		val, hasVal := "", false
+		if k, v, ok := strings.Cut(name, "="); ok {
+			name, val, hasVal = k, v, true
+		}
+		if !strings.HasPrefix(a, "--") && len(name) > 1 && !hasVal && !valueFlags[name] {
+			// combined short flags: -yq
+			for _, c := range name {
+				f.Bools[string(c)] = true
+			}
+			continue
+		}
+		if valueFlags[name] {
+			if !hasVal {
+				if i+1 >= len(args) {
+					return nil, fmt.Errorf("option %s needs a value", a)
+				}
+				i++
+				val = args[i]
+			}
+			f.Values[name] = val
+			continue
+		}
+		if hasVal {
+			f.Values[name] = val
+			continue
+		}
+		f.Bools[name] = true
+	}
+	return f, nil
+}
+
+type command struct {
+	name    string
+	aliases []string
+	args    string
+	help    string
+	lock    bool
+	stop    bool // stop option parsing at first positional
+	run     func(a *App) error
+}
+
+var commands []*command
+
+func register(c *command) { commands = append(commands, c) }
+
+func findCommand(name string) *command {
+	for _, c := range commands {
+		if c.name == name {
+			return c
+		}
+		for _, al := range c.aliases {
+			if al == name {
+				return c
+			}
+		}
+	}
+	return nil
+}
+
+// Main runs lpm and returns the process exit code.
+func Main(args []string) int {
+	fetch.Version = Version
+	if len(args) == 0 {
+		usage()
+		return 0
+	}
+	name := args[0]
+	if name == "-h" || name == "--help" || name == "help" {
+		if len(args) > 1 {
+			if c := findCommand(args[1]); c != nil {
+				fmt.Printf("usage: lpm %s %s\n\n%s\n", c.name, c.args, c.help)
+				return 0
+			}
+		}
+		usage()
+		return 0
+	}
+	if name == "-v" || name == "--version" {
+		name = "version"
+	}
+	c := findCommand(name)
+	if c == nil {
+		ui.Error("unknown command %q (see `lpm help`)", name)
+		return 2
+	}
+	fl, err := parseFlags(args[1:], c.stop)
+	if err != nil {
+		ui.Error("%v", err)
+		return 2
+	}
+	if fl.Bool("h", "help") {
+		fmt.Printf("usage: lpm %s %s\n\n%s\n", c.name, c.args, c.help)
+		return 0
+	}
+	app, err := newApp(fl)
+	if err != nil {
+		ui.Error("%v", err)
+		return 1
+	}
+	defer app.close()
+	if c.lock {
+		l, err := db.Acquire(app.Cfg.Paths.LockFile(), 30*time.Second)
+		if err != nil {
+			ui.Error("%v", err)
+			return 1
+		}
+		app.lock = l
+	}
+	if err := c.run(app); err != nil {
+		var ee *exitError
+		if errors.As(err, &ee) {
+			return ee.code
+		}
+		if errors.Is(err, context.Canceled) {
+			ui.Error("interrupted")
+			return 130
+		}
+		ui.Error("%v", err)
+		return 1
+	}
+	return 0
+}
+
+type exitError struct{ code int }
+
+func (e *exitError) Error() string { return fmt.Sprintf("exit status %d", e.code) }
+
+func newApp(fl *Flags) (*App, error) {
+	cfg, err := config.Load()
+	if err != nil {
+		return nil, err
+	}
+	ui.SetColor(cfg.Settings.Color)
+	if fl.Bool("no-color") {
+		ui.Color = false
+	}
+	ui.Yes = fl.Bool("y", "yes", "noconfirm")
+	ui.Quiet = fl.Bool("q", "quiet")
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	_ = cancel
+	env := &backend.Env{Fetch: fetch.New(), Paths: cfg.Paths, Parallel: cfg.Settings.Parallel, Log: os.Stderr,
+		Verbose: fl.Bool("v", "verbose")}
+	runtime.ExtraProot = filepath.Join(cfg.Paths.Data, "tools", "proot")
+	g, err := db.LoadGlobal(cfg.Paths.DBFile())
+	if err != nil {
+		return nil, err
+	}
+	return &App{Cfg: cfg, Env: env, Ctx: ctx, Global: g, Opts: fl, indexes: map[string]*pkg.Index{}}, nil
+}
+
+func (a *App) close() {
+	if a.lock != nil {
+		a.lock.Release()
+	}
+}
+
+func (a *App) saveGlobal() error { return db.Save(a.Cfg.Paths.DBFile(), a.Global) }
+
+// Native returns the detected native package manager (may have nil Manager).
+func (a *App) Native() *native.Detection {
+	a.nativeOnce.Do(func() { a.nativeDet = native.Detect(a.Cfg.Paths.Termux) })
+	return a.nativeDet
+}
+
+func (a *App) nativeRunner() (*native.Runner, error) {
+	d := a.Native()
+	if d.Manager == nil {
+		return nil, fmt.Errorf("no native package manager detected (%s)", d.Reason)
+	}
+	return &native.Runner{M: d.Manager, Escalate: a.Cfg.Settings.Escalate, Yes: ui.Yes, DryRun: a.Opts.Bool("dry-run", "n")}, nil
+}
+
+// Index loads the cached index of a source.
+func (a *App) Index(src string) (*pkg.Index, error) {
+	if ix := a.indexes[src]; ix != nil {
+		return ix, nil
+	}
+	ix, err := backend.LoadIndex(a.Cfg.Paths, src)
+	if err != nil {
+		return nil, err
+	}
+	a.indexes[src] = ix
+	return ix, nil
+}
+
+// sourcesFor returns the sources selected by -s (comma separated) or all
+// enabled ones.
+func (a *App) sourcesFor() ([]*config.Source, error) {
+	sel := a.Opts.Value("s", "source")
+	if sel == "" {
+		return a.Cfg.EnabledSources(), nil
+	}
+	var out []*config.Source
+	for _, n := range strings.Split(sel, ",") {
+		s := a.Cfg.Source(strings.TrimSpace(n))
+		if s == nil {
+			return nil, fmt.Errorf("unknown source %q (see `lpm sources`)", n)
+		}
+		out = append(out, s)
+	}
+	return out, nil
+}
+
+// syncedSources returns selected sources that have a cached index; it syncs
+// automatically when none has been synced yet.
+func (a *App) syncedSources() ([]*config.Source, error) {
+	srcs, err := a.sourcesFor()
+	if err != nil {
+		return nil, err
+	}
+	var out, missing []*config.Source
+	for _, s := range srcs {
+		if _, err := os.Stat(backend.IndexPath(a.Cfg.Paths, s.Name)); err == nil {
+			out = append(out, s)
+		} else {
+			missing = append(missing, s)
+		}
+	}
+	if len(out) == 0 && len(missing) > 0 {
+		ui.Info("No package indexes yet; running update first")
+		if err := a.syncSources(missing); err != nil && len(missing) == len(srcs) {
+			ui.Warn("%v", err)
+		}
+		return a.syncedSources()
+	}
+	return out, nil
+}
+
+func usage() {
+	fmt.Printf(`lpm %s — universal Linux package manager
+
+usage: lpm <command> [options] [args]
+
+`, Version)
+	sorted := append([]*command{}, commands...)
+	sort.SliceStable(sorted, func(i, j int) bool { return false })
+	for _, c := range sorted {
+		if strings.HasPrefix(c.name, "__") {
+			continue
+		}
+		first, _, _ := strings.Cut(c.help, "\n")
+		fmt.Printf("  %-12s %s\n", c.name, first)
+	}
+	fmt.Print(`
+Package specs: name | source:name | name=1.2 | source:name>=1.2 | native:name
+
+Global options:
+  -y, --yes        answer yes to prompts      -q, --quiet     less output
+  -v, --verbose    more output                 -n, --dry-run   show what would happen
+  -s, --source S   restrict to source(s)        --no-color      disable colours
+
+Run 'lpm help <command>' for details.
+`)
+}

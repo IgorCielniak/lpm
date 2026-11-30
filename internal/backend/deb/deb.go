@@ -32,7 +32,7 @@ func (Backend) BaseSet(src *config.Source) []string {
 	if src.Flavor == "termux" {
 		return []string{"termux-tools", "bash", "coreutils", "ca-certificates"}
 	}
-	return []string{"base-files", "base-passwd", "libc6", "libc-bin", "dash", "bash", "coreutils", "ca-certificates", "debianutils"}
+	return []string{"base-files", "base-passwd", "libc6", "libc-bin", "dash", "bash", "coreutils", "ca-certificates", "debianutils", "dpkg"}
 }
 
 // Stanza is one RFC822-style paragraph.

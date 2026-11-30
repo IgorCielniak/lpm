@@ -1,0 +1,336 @@
+package cli
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/IgorCielniak/lpm/internal/backend"
+	"github.com/IgorCielniak/lpm/internal/config"
+	"github.com/IgorCielniak/lpm/internal/fetch"
+	"github.com/IgorCielniak/lpm/internal/pkg"
+	"github.com/IgorCielniak/lpm/internal/store"
+	"github.com/IgorCielniak/lpm/internal/ui"
+)
+
+func init() {
+	register(&command{name: "update", aliases: []string{"sync", "refresh"}, args: "[source...]", lock: true,
+		help: "Download fresh package indexes\n\nWith --native, also refresh the native package manager.",
+		run:  cmdUpdate})
+	register(&command{name: "search", aliases: []string{"s", "find"}, args: "<query> [-s source] [--native] [--limit N] [--json]",
+		help: "Search packages in every enabled source\n\nMatches names first, then descriptions. --native also searches the host package manager.",
+		run:  cmdSearch})
+	register(&command{name: "info", aliases: []string{"show"}, args: "<package> [--json]",
+		help: "Show details about a package from every source that has it", run: cmdInfo})
+}
+
+func cmdUpdate(a *App) error {
+	srcs, err := a.sourcesFor()
+	if err != nil {
+		return err
+	}
+	if len(a.Opts.Pos) > 0 {
+		srcs = nil
+		for _, n := range a.Opts.Pos {
+			s := a.Cfg.Source(n)
+			if s == nil {
+				return fmt.Errorf("unknown source %q", n)
+			}
+			srcs = append(srcs, s)
+		}
+	}
+	err = a.syncSources(srcs)
+	if a.Opts.Bool("native") {
+		if r, nerr := a.nativeRunner(); nerr == nil {
+			ui.Info("Refreshing %s", r.M.Name)
+			if nerr := r.Run("update"); nerr != nil {
+				err = errors.Join(err, nerr)
+			}
+		}
+	}
+	return err
+}
+
+func (a *App) syncSources(srcs []*config.Source) error {
+	type res struct {
+		src *config.Source
+		n   int
+		err error
+		dur time.Duration
+	}
+	results := make([]res, len(srcs))
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, 4)
+	for i, s := range srcs {
+		wg.Add(1)
+		go func(i int, s *config.Source) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			start := time.Now()
+			b, err := backend.Get(s.Backend)
+			if err != nil {
+				results[i] = res{src: s, err: err}
+				return
+			}
+			ix, err := b.Sync(a.Ctx, a.Env, s)
+			if err == nil {
+				ix.Build()
+				err = ix.Save(backend.IndexPath(a.Cfg.Paths, s.Name))
+			}
+			n := 0
+			if ix != nil {
+				n = len(ix.Packages)
+			}
+			results[i] = res{src: s, n: n, err: err, dur: time.Since(start)}
+		}(i, s)
+	}
+	wg.Wait()
+	var errs []error
+	for _, r := range results {
+		if r.err != nil {
+			ui.Error("%-10s %v", r.src.Name, r.err)
+			errs = append(errs, fmt.Errorf("%s: %w", r.src.Name, r.err))
+			continue
+		}
+		if !ui.Quiet {
+			fmt.Printf("%s %-10s %6d packages  %s\n", ui.Green("✓"), r.src.Name, r.n, ui.Dim(r.dur.Round(time.Millisecond).String()))
+		}
+	}
+	if len(errs) == len(srcs) && len(srcs) > 0 {
+		return errors.Join(errs...)
+	}
+	if len(errs) > 0 {
+		return &exitError{code: 1}
+	}
+	return nil
+}
+
+type hit struct {
+	p     *pkg.Package
+	score int
+	inst  bool
+}
+
+func score(p *pkg.Package, q string) int {
+	n := strings.ToLower(p.Name)
+	switch {
+	case n == q:
+		return 100
+	case strings.HasPrefix(n, q):
+		return 80 - min(len(n)-len(q), 30)
+	case strings.Contains(n, q):
+		return 50 - min(len(n)-len(q), 30)
+	case strings.Contains(strings.ToLower(p.Description), q):
+		return 10
+	}
+	return 0
+}
+
+func cmdSearch(a *App) error {
+	if len(a.Opts.Pos) == 0 {
+		return errors.New("usage: lpm search <query>")
+	}
+	q := strings.ToLower(strings.Join(a.Opts.Pos, " "))
+	srcs, err := a.syncedSources()
+	if err != nil {
+		return err
+	}
+	limit := a.Opts.Int(40, "limit")
+	exact := a.Opts.Bool("exact", "e")
+	var hits []hit
+	for _, s := range srcs {
+		ix, err := a.Index(s.Name)
+		if err != nil {
+			ui.Warn("%v", err)
+			continue
+		}
+		var installed map[string]*store.Installed
+		if store.Exists(a.Cfg.Paths, s.Name) {
+			if st, err := store.Open(a.Env, s); err == nil {
+				installed = st.State.Packages
+			}
+		}
+		seen := map[string]bool{}
+		for _, p := range ix.Packages {
+			if seen[p.Name] {
+				continue
+			}
+			sc := score(p, q)
+			if exact && sc < 100 {
+				continue
+			}
+			if sc > 0 {
+				seen[p.Name] = true
+				best := ix.Newest(p.Name)
+				hits = append(hits, hit{p: best, score: sc*1000 + s.Priority, inst: installed[p.Name] != nil})
+			}
+		}
+	}
+	sort.SliceStable(hits, func(i, j int) bool {
+		if hits[i].score != hits[j].score {
+			return hits[i].score > hits[j].score
+		}
+		return hits[i].p.Name < hits[j].p.Name
+	})
+	total := len(hits)
+	if limit > 0 && len(hits) > limit {
+		hits = hits[:limit]
+	}
+	if a.Opts.Bool("json") {
+		var out []map[string]any
+		for _, h := range hits {
+			out = append(out, map[string]any{"source": h.p.Source, "name": h.p.Name, "version": h.p.Version,
+				"description": h.p.Description, "installed": h.inst})
+		}
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		return enc.Encode(out)
+	}
+	w := ui.Width()
+	for _, h := range hits {
+		mark := ""
+		if h.inst {
+			mark = " " + ui.Green("[installed]")
+		}
+		head := fmt.Sprintf("%s/%s %s", h.p.Source, h.p.Name, h.p.Version)
+		fmt.Printf("%s%s %s%s\n", ui.Magenta(h.p.Source+"/"), ui.Bold(h.p.Name), ui.Green(h.p.Version), mark)
+		if h.p.Description != "" {
+			fmt.Printf("    %s\n", ui.Truncate(h.p.Description, max(w-6, 20)))
+		}
+		_ = head
+	}
+	if total > len(hits) {
+		fmt.Fprintf(os.Stderr, "%s\n", ui.Dim(fmt.Sprintf("… %d more results (use --limit 0 to show all)", total-len(hits))))
+	}
+	if a.Opts.Bool("native") {
+		if r, err := a.nativeRunner(); err == nil {
+			fmt.Println(ui.Bold("\nnative (" + r.M.Name + "):"))
+			r.Run("search", a.Opts.Pos...)
+		}
+	}
+	if total == 0 && !a.Opts.Bool("native") {
+		return &exitError{code: 1}
+	}
+	return nil
+}
+
+func cmdInfo(a *App) error {
+	if len(a.Opts.Pos) == 0 {
+		return errors.New("usage: lpm info <package>")
+	}
+	var all []any
+	found := false
+	for _, arg := range a.Opts.Pos {
+		sp, err := parseSpec(arg)
+		if err != nil {
+			return err
+		}
+		if sp.Source == "native" {
+			r, err := a.nativeRunner()
+			if err != nil {
+				return err
+			}
+			found = true
+			if err := r.Run("info", sp.Name); err != nil {
+				return err
+			}
+			continue
+		}
+		srcs, err := a.syncedSources()
+		if err != nil {
+			return err
+		}
+		for _, s := range srcs {
+			if sp.Source != "" && s.Name != sp.Source {
+				continue
+			}
+			ix, err := a.Index(s.Name)
+			if err != nil {
+				continue
+			}
+			p := ix.Newest(sp.Name)
+			if p == nil {
+				continue
+			}
+			found = true
+			var inst *store.Installed
+			if store.Exists(a.Cfg.Paths, s.Name) {
+				if st, err := store.Open(a.Env, s); err == nil {
+					inst = st.State.Packages[p.Name]
+				}
+			}
+			if a.Opts.Bool("json") {
+				all = append(all, map[string]any{"package": p, "installed": inst != nil})
+				continue
+			}
+			printInfo(p, inst, s)
+		}
+	}
+	if a.Opts.Bool("json") {
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		return enc.Encode(all)
+	}
+	if !found {
+		return fmt.Errorf("no package %q found in any source", strings.Join(a.Opts.Pos, " "))
+	}
+	return nil
+}
+
+func printInfo(p *pkg.Package, inst *store.Installed, s *config.Source) {
+	row := func(k, v string) {
+		if v != "" {
+			fmt.Printf("%-15s: %s\n", ui.Bold(k), v)
+		}
+	}
+	row("Source", fmt.Sprintf("%s (%s, %s)", s.Name, s.Flavor, s.Backend))
+	row("Name", p.Name)
+	row("Version", p.Version)
+	if inst != nil {
+		row("Installed", inst.Pkg.Version+" ("+inst.Time.Format("2006-01-02 15:04")+")")
+	}
+	row("Description", p.Description)
+	row("Architecture", p.Arch)
+	row("Repository", p.Repo)
+	row("URL", p.URL)
+	row("License", p.License)
+	row("Section", p.Section)
+	if len(p.Groups) > 0 {
+		row("Groups", strings.Join(p.Groups, " "))
+	}
+	row("Maintainer", p.Maintainer)
+	row("Download size", fetch.HumanSize(p.Size))
+	if p.InstalledSize > 0 {
+		row("Installed size", fetch.HumanSize(p.InstalledSize))
+	}
+	var deps []string
+	for _, d := range p.Depends {
+		deps = append(deps, d.String())
+	}
+	if len(deps) > 0 {
+		row("Depends", strings.Join(deps, ", "))
+	}
+	var provs []string
+	for _, pr := range p.Provides {
+		if !strings.HasPrefix(pr.Name, "/") {
+			provs = append(provs, pr.String())
+		}
+	}
+	if len(provs) > 0 {
+		row("Provides", ui.Truncate(strings.Join(provs, ", "), 400))
+	}
+	var conf []string
+	for _, c := range p.Conflicts {
+		conf = append(conf, c.String())
+	}
+	if len(conf) > 0 {
+		row("Conflicts", strings.Join(conf, ", "))
+	}
+	fmt.Println()
+}
