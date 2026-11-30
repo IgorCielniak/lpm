@@ -443,7 +443,7 @@ func (a *App) exportAll(stores []*store.Store, foreign map[string]*foreignReq) e
 }
 
 func (a *App) exportPackage(st *store.Store, inst *store.Installed, force bool) {
-	cmds := export.Commands(inst.Files)
+	cmds := export.Commands(commandFiles(st, inst))
 	res := export.Shims(a.Global, a.Cfg.Paths, st.Src.Name, inst.Pkg.Name, cmds, force)
 	if len(res.Created) > 0 && !ui.Quiet {
 		fmt.Printf("%s exported %s\n", ui.Green("→"), strings.Join(res.Created, ", "))
@@ -478,4 +478,22 @@ func inPath(dir string) bool {
 		}
 	}
 	return false
+}
+
+// commandFiles returns the files whose commands should be exported for an
+// explicitly installed package: its own, plus those of installed packages
+// built from the same source package (e.g. python3 -> python3-minimal).
+func commandFiles(st *store.Store, inst *store.Installed) []string {
+	files := append([]string{}, inst.Files...)
+	if inst.Pkg.Origin == "" {
+		return files
+	}
+	for _, d := range inst.Pkg.Depends {
+		for _, c := range d {
+			if o := st.State.Packages[c.Name]; o != nil && o.Pkg.Origin == inst.Pkg.Origin && o != inst {
+				files = append(files, o.Files...)
+			}
+		}
+	}
+	return files
 }

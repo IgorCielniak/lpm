@@ -32,7 +32,9 @@ func (Backend) BaseSet(src *config.Source) []string {
 	if src.Flavor == "termux" {
 		return []string{"termux-tools", "bash", "coreutils", "ca-certificates"}
 	}
-	return []string{"base-files", "base-passwd", "libc6", "libc-bin", "dash", "bash", "coreutils", "ca-certificates", "debianutils", "dpkg"}
+	// Packages with "Essential: yes" are added by the store as well: Debian
+	// packages depend on them implicitly.
+	return []string{"base-files", "base-passwd", "libc6", "libc-bin", "dash", "bash", "coreutils", "ca-certificates", "debianutils", "dpkg", "debconf", "sed", "grep", "findutils", "gzip", "tar", "diffutils", "mawk", "perl-base"}
 }
 
 // Stanza is one RFC822-style paragraph.
@@ -201,6 +203,7 @@ func stanzaToPkg(s Stanza) *pkg.Package {
 		Name: s["Package"], Version: s["Version"], Arch: s["Architecture"],
 		Filename: s["Filename"], Section: s["Section"], Priority: s["Priority"],
 		URL: s["Homepage"], Maintainer: s["Maintainer"], Essential: s["Essential"] == "yes",
+		MultiArch: s["Multi-Arch"],
 	}
 	if d := s["Description"]; d != "" {
 		p.Description, _, _ = strings.Cut(d, "\n")

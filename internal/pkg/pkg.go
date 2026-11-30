@@ -50,6 +50,7 @@ type Package struct {
 	Essential     bool
 	Priority      string
 	Origin        string // source package name
+	MultiArch     string // deb Multi-Arch field
 }
 
 // ID returns "source:name".
