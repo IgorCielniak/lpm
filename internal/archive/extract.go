@@ -347,3 +347,34 @@ func CpioMode(m uint32) (byte, fs.FileMode) {
 	}
 	return tar.TypeChar, perm
 }
+
+// ResolveAll is Resolve followed by resolving the final component too, so the
+// result is a non-symlink host path inside root (if the target exists).
+func ResolveAll(root, rel string) (string, error) {
+	p, err := Resolve(root, rel)
+	if err != nil {
+		return "", err
+	}
+	for i := 0; i < 40; i++ {
+		fi, err := os.Lstat(p)
+		if err != nil || fi.Mode()&os.ModeSymlink == 0 {
+			return p, nil
+		}
+		tgt, err := os.Readlink(p)
+		if err != nil {
+			return "", err
+		}
+		var next string
+		if strings.HasPrefix(tgt, "/") {
+			next = tgt
+		} else {
+			dir, _ := filepath.Rel(root, filepath.Dir(p))
+			next = path.Join("/", dir, tgt)
+		}
+		p, err = Resolve(root, strings.TrimPrefix(path.Clean(next), "/"))
+		if err != nil {
+			return "", err
+		}
+	}
+	return "", fmt.Errorf("too many symlinks resolving %s", rel)
+}
