@@ -37,7 +37,11 @@ type Extractor struct {
 	Entries     []Entry
 	// Skipped collects paths that could not be created (devices, conflicts).
 	Skipped []string
-	rootOK  bool
+	// Capture, if set, selects members (by cleaned name) to keep in memory
+	// instead of writing them.
+	Capture  func(rel string) bool
+	Captured map[string][]byte
+	rootOK   bool
 }
 
 // Clean normalises an archive member name to a root-relative path, or "" if
@@ -282,6 +286,17 @@ func (x *Extractor) Tar(r io.Reader, skip func(name string) bool) error {
 			continue
 		}
 		if h.Typeflag == tar.TypeXGlobalHeader || h.Typeflag == tar.TypeXHeader {
+			continue
+		}
+		if x.Capture != nil && h.Typeflag == tar.TypeReg && x.Capture(Clean(h.Name)) {
+			b, err := io.ReadAll(tr)
+			if err != nil {
+				return err
+			}
+			if x.Captured == nil {
+				x.Captured = map[string][]byte{}
+			}
+			x.Captured[Clean(h.Name)] = b
 			continue
 		}
 		if err := x.Add(h.Name, h.FileInfo().Mode(), h.Typeflag, h.Linkname, tr); err != nil {
