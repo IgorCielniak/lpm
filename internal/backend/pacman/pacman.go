@@ -1,0 +1,238 @@
+// Package pacman implements Arch Linux style repositories (Arch, Arch Linux ARM, …).
+package pacman
+
+import (
+	"archive/tar"
+	"context"
+	"fmt"
+	"io"
+	"os"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/IgorCielniak/lpm/internal/archive"
+	"github.com/IgorCielniak/lpm/internal/backend"
+	"github.com/IgorCielniak/lpm/internal/config"
+	"github.com/IgorCielniak/lpm/internal/fetch"
+	"github.com/IgorCielniak/lpm/internal/pkg"
+	"github.com/IgorCielniak/lpm/internal/version"
+)
+
+func init() { backend.Register(Backend{}) }
+
+// Backend is the pacman backend.
+type Backend struct{}
+
+func (Backend) Name() string { return "pacman" }
+
+func (Backend) BaseSet(*config.Source) []string {
+	return []string{"filesystem", "glibc", "bash", "coreutils", "ca-certificates", "ca-certificates-mozilla"}
+}
+
+func (b Backend) Sync(ctx context.Context, env *backend.Env, src *config.Source) (*pkg.Index, error) {
+	ix := &pkg.Index{Source: src.Name, Backend: "pacman", Flavor: src.Flavor, Arch: src.ArchName(), Updated: time.Now()}
+	for _, repo := range src.Components {
+		var urls []string
+		for _, u := range src.BaseURLs() {
+			urls = append(urls, src.Expand(u, repo)+"/"+repo+".db")
+		}
+		dest := backend.HTTPCache(env.Paths, src.Name, repo+".db")
+		if _, err := env.Fetch.Fetch(ctx, urls, dest, fetch.Opts{Conditional: true, Label: src.Name + "/" + repo}); err != nil {
+			return nil, err
+		}
+		f, err := os.Open(dest)
+		if err != nil {
+			return nil, err
+		}
+		pkgs, err := ParseDB(f)
+		f.Close()
+		if err != nil {
+			os.Remove(dest + ".meta")
+			return nil, fmt.Errorf("%s/%s: %w", src.Name, repo, err)
+		}
+		base := src.Expand(src.URL, repo)
+		for _, p := range pkgs {
+			p.Source, p.Repo, p.BaseURL = src.Name, repo, base
+		}
+		ix.Packages = append(ix.Packages, pkgs...)
+	}
+	return ix, nil
+}
+
+// ParseDB parses a repo .db (compressed tar of */desc files).
+func ParseDB(r io.Reader) ([]*pkg.Package, error) {
+	dr, err := archive.Decompress(r)
+	if err != nil {
+		return nil, err
+	}
+	defer dr.Close()
+	tr := tar.NewReader(dr)
+	byDir := map[string]*pkg.Package{}
+	var order []string
+	for {
+		h, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return nil, err
+		}
+		if h.Typeflag != tar.TypeReg {
+			continue
+		}
+		dir, file, ok := strings.Cut(h.Name, "/")
+		if !ok || (file != "desc" && file != "depends" && file != "files") {
+			continue
+		}
+		b, err := io.ReadAll(tr)
+		if err != nil {
+			return nil, err
+		}
+		p := byDir[dir]
+		if p == nil {
+			p = &pkg.Package{}
+			byDir[dir] = p
+			order = append(order, dir)
+		}
+		applyDesc(p, parseDesc(string(b)))
+	}
+	out := make([]*pkg.Package, 0, len(order))
+	for _, d := range order {
+		if p := byDir[d]; p.Name != "" {
+			out = append(out, p)
+		}
+	}
+	return out, nil
+}
+
+func parseDesc(s string) map[string][]string {
+	m := map[string][]string{}
+	var key string
+	for _, line := range strings.Split(s, "\n") {
+		line = strings.TrimRight(line, "\r")
+		switch {
+		case strings.HasPrefix(line, "%") && strings.HasSuffix(line, "%") && len(line) > 2:
+			key = line[1 : len(line)-1]
+		case line == "":
+			key = ""
+		case key != "":
+			m[key] = append(m[key], line)
+		}
+	}
+	return m
+}
+
+func first(m map[string][]string, k string) string {
+	if v := m[k]; len(v) > 0 {
+		return v[0]
+	}
+	return ""
+}
+
+func atoms(l []string) []version.Constraint {
+	var out []version.Constraint
+	for _, a := range l {
+		if i := strings.Index(a, ": "); i > 0 { // optdepends description
+			a = a[:i]
+		}
+		out = append(out, version.ParseAtom(a))
+	}
+	return out
+}
+
+func applyDesc(p *pkg.Package, m map[string][]string) {
+	if v := first(m, "NAME"); v != "" {
+		p.Name = v
+	}
+	if v := first(m, "VERSION"); v != "" {
+		p.Version = v
+	}
+	if v := first(m, "FILENAME"); v != "" {
+		p.Filename = v
+	}
+	if v := first(m, "DESC"); v != "" {
+		p.Description = v
+	}
+	if v := first(m, "ARCH"); v != "" {
+		p.Arch = v
+	}
+	if v := first(m, "URL"); v != "" {
+		p.URL = v
+	}
+	if v := m["LICENSE"]; len(v) > 0 {
+		p.License = strings.Join(v, " ")
+	}
+	if v := first(m, "BASE"); v != "" {
+		p.Origin = v
+	}
+	if v := first(m, "PACKAGER"); v != "" {
+		p.Maintainer = v
+	}
+	if v := first(m, "CSIZE"); v != "" {
+		p.Size, _ = strconv.ParseInt(v, 10, 64)
+	}
+	if v := first(m, "ISIZE"); v != "" {
+		p.InstalledSize, _ = strconv.ParseInt(v, 10, 64)
+	}
+	if v := first(m, "SHA256SUM"); v != "" {
+		p.Checksum = "sha256:" + v
+	} else if v := first(m, "MD5SUM"); v != "" && p.Checksum == "" {
+		p.Checksum = "md5:" + v
+	}
+	if v := m["GROUPS"]; len(v) > 0 {
+		p.Groups = v
+	}
+	if v := m["DEPENDS"]; len(v) > 0 {
+		p.Depends = pkg.Single(atoms(v))
+	}
+	if v := m["PROVIDES"]; len(v) > 0 {
+		p.Provides = atoms(v)
+	}
+	if v := m["CONFLICTS"]; len(v) > 0 {
+		p.Conflicts = atoms(v)
+	}
+	if v := m["REPLACES"]; len(v) > 0 {
+		p.Replaces = atoms(v)
+	}
+	if v := m["FILES"]; len(v) > 0 {
+		p.Files = v
+	}
+}
+
+var fnRe = regexp.MustCompile(`(?m)^\s*(pre_install|post_install|pre_upgrade|post_upgrade|pre_remove|post_remove)\s*\(\)`)
+
+// Extract unpacks a .pkg.tar.* into root.
+func (Backend) Extract(env *backend.Env, src *config.Source, p *pkg.Package, file, root string) (*backend.Extracted, error) {
+	f, err := os.Open(file)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	x := &archive.Extractor{Root: root}
+	x.Capture = func(rel string) bool { return rel == ".INSTALL" }
+	x.Map = func(rel string) string {
+		if strings.HasPrefix(rel, ".") && !strings.Contains(rel, "/") {
+			return "" // .PKGINFO, .MTREE, .BUILDINFO
+		}
+		return rel
+	}
+	if err := x.Tar(f, nil); err != nil {
+		return nil, fmt.Errorf("%s: %w", p.NV(), err)
+	}
+	install := x.Captured[".INSTALL"]
+	ex := &backend.Extracted{Entries: x.Entries, Skipped: x.Skipped}
+	if len(install) > 0 {
+		phases := map[string]string{
+			"pre_install": "pre-install", "post_install": "post-install",
+			"pre_upgrade": "pre-upgrade", "post_upgrade": "post-upgrade",
+			"pre_remove": "pre-remove", "post_remove": "post-remove",
+		}
+		for _, m := range fnRe.FindAllStringSubmatch(string(install), -1) {
+			body := "#!/bin/sh\n" + string(install) + "\n" + m[1] + ` "$@"` + "\n"
+			ex.Scripts = append(ex.Scripts, backend.Script{Phase: phases[m[1]], Body: body, Args: []string{p.Version}})
+		}
+	}
+	return ex, nil
+}

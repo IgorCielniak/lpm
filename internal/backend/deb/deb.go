@@ -1,0 +1,286 @@
+// Package deb implements Debian-style apt repositories (Debian, Ubuntu, Termux).
+package deb
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/IgorCielniak/lpm/internal/archive"
+	"github.com/IgorCielniak/lpm/internal/backend"
+	"github.com/IgorCielniak/lpm/internal/config"
+	"github.com/IgorCielniak/lpm/internal/fetch"
+	"github.com/IgorCielniak/lpm/internal/pkg"
+	"github.com/IgorCielniak/lpm/internal/verify"
+)
+
+func init() { backend.Register(Backend{}) }
+
+// Backend is the deb backend.
+type Backend struct{}
+
+func (Backend) Name() string { return "deb" }
+
+func (Backend) BaseSet(src *config.Source) []string {
+	if src.Flavor == "termux" {
+		return []string{"termux-tools", "bash", "coreutils", "ca-certificates"}
+	}
+	return []string{"base-files", "base-passwd", "libc6", "libc-bin", "dash", "bash", "coreutils", "ca-certificates", "debianutils"}
+}
+
+// Stanza is one RFC822-style paragraph.
+type Stanza map[string]string
+
+// ParseStanzas parses a Packages/Release style file.
+func ParseStanzas(r io.Reader, fn func(Stanza)) error {
+	sc := bufio.NewScanner(r)
+	sc.Buffer(make([]byte, 1<<20), 1<<26)
+	st := Stanza{}
+	last := ""
+	for sc.Scan() {
+		line := sc.Text()
+		if strings.TrimSpace(line) == "" {
+			if len(st) > 0 {
+				fn(st)
+				st = Stanza{}
+			}
+			last = ""
+			continue
+		}
+		if line[0] == ' ' || line[0] == '\t' {
+			if last != "" {
+				st[last] += "\n" + strings.TrimSpace(line)
+			}
+			continue
+		}
+		k, v, ok := strings.Cut(line, ":")
+		if !ok {
+			continue
+		}
+		last = k
+		st[k] = strings.TrimSpace(v)
+	}
+	if len(st) > 0 {
+		fn(st)
+	}
+	return sc.Err()
+}
+
+type releaseFile struct {
+	path string
+	size int64
+	sum  string
+}
+
+func parseRelease(b []byte) (Stanza, map[string]releaseFile) {
+	var rel Stanza
+	ParseStanzas(bytes.NewReader(b), func(s Stanza) {
+		if rel == nil {
+			rel = s
+		}
+	})
+	files := map[string]releaseFile{}
+	for _, line := range strings.Split(rel["SHA256"], "\n") {
+		f := strings.Fields(line)
+		if len(f) == 3 {
+			sz, _ := strconv.ParseInt(f[1], 10, 64)
+			files[f[2]] = releaseFile{path: f[2], size: sz, sum: "sha256:" + f[0]}
+		}
+	}
+	return rel, files
+}
+
+func (b Backend) Sync(ctx context.Context, env *backend.Env, src *config.Source) (*pkg.Index, error) {
+	a := src.ArchName()
+	ix := &pkg.Index{Source: src.Name, Backend: "deb", Flavor: src.Flavor, Arch: a, Updated: time.Now()}
+	var bases []string
+	for _, u := range src.BaseURLs() {
+		bases = append(bases, strings.TrimRight(src.Expand(u, ""), "/"))
+	}
+	urls := func(rel string) []string {
+		var out []string
+		for _, b := range bases {
+			out = append(out, b+"/dists/"+src.Suite+"/"+rel)
+		}
+		return out
+	}
+	inrel := backend.HTTPCache(env.Paths, src.Name, "InRelease")
+	if _, err := env.Fetch.Fetch(ctx, urls("InRelease"), inrel, fetch.Opts{Conditional: true}); err != nil {
+		return nil, err
+	}
+	raw, err := os.ReadFile(inrel)
+	if err != nil {
+		return nil, err
+	}
+	var body []byte
+	if src.Verify == "strict" {
+		ring, err := verify.Keyring(src.Flavor)
+		if err != nil {
+			return nil, err
+		}
+		body, err = verify.ClearSigned(ring, raw)
+		if err != nil {
+			os.Remove(inrel + ".meta")
+			return nil, fmt.Errorf("%s InRelease: %w", src.Name, err)
+		}
+	} else {
+		body = stripClearsign(raw)
+	}
+	rel, files := parseRelease(body)
+	if vu := rel["Valid-Until"]; vu != "" && src.Verify == "strict" {
+		if t, err := time.Parse(time.RFC1123, vu); err == nil && time.Now().After(t) {
+			return nil, fmt.Errorf("%s: Release file expired on %s", src.Name, vu)
+		}
+	}
+	for _, comp := range src.Components {
+		var chosen *releaseFile
+		for _, ext := range []string{".xz", ".gz", ""} {
+			if f, ok := files[comp+"/binary-"+a+"/Packages"+ext]; ok {
+				chosen = &f
+				break
+			}
+		}
+		if chosen == nil {
+			env.Warnf("%s: no Packages for %s/%s", src.Name, comp, a)
+			continue
+		}
+		dest := backend.HTTPCache(env.Paths, src.Name, chosen.path)
+		if _, err := env.Fetch.Fetch(ctx, urls(chosen.path), dest, fetch.Opts{Checksum: chosen.sum, Size: chosen.size}); err != nil {
+			return nil, err
+		}
+		f, err := os.Open(dest)
+		if err != nil {
+			return nil, err
+		}
+		r, err := archive.Decompress(f)
+		if err != nil {
+			f.Close()
+			return nil, err
+		}
+		err = ParseStanzas(r, func(s Stanza) {
+			if p := stanzaToPkg(s); p != nil {
+				p.Source, p.Repo, p.BaseURL = src.Name, comp, bases[0]
+				ix.Packages = append(ix.Packages, p)
+			}
+		})
+		r.Close()
+		f.Close()
+		if err != nil {
+			return nil, err
+		}
+	}
+	if len(ix.Packages) == 0 {
+		return nil, errors.New("no packages found")
+	}
+	return ix, nil
+}
+
+func stripClearsign(b []byte) []byte {
+	s := string(b)
+	if i := strings.Index(s, "\n\n"); strings.HasPrefix(s, "-----BEGIN PGP SIGNED") && i > 0 {
+		s = s[i+2:]
+		if j := strings.Index(s, "-----BEGIN PGP SIGNATURE"); j > 0 {
+			s = s[:j]
+		}
+	}
+	return []byte(s)
+}
+
+func stanzaToPkg(s Stanza) *pkg.Package {
+	if s["Package"] == "" || s["Filename"] == "" {
+		return nil
+	}
+	p := &pkg.Package{
+		Name: s["Package"], Version: s["Version"], Arch: s["Architecture"],
+		Filename: s["Filename"], Section: s["Section"], Priority: s["Priority"],
+		URL: s["Homepage"], Maintainer: s["Maintainer"], Essential: s["Essential"] == "yes",
+	}
+	if d := s["Description"]; d != "" {
+		p.Description, _, _ = strings.Cut(d, "\n")
+	}
+	if src := s["Source"]; src != "" {
+		p.Origin, _, _ = strings.Cut(src, " ")
+	}
+	p.Size, _ = strconv.ParseInt(s["Size"], 10, 64)
+	if is, err := strconv.ParseInt(s["Installed-Size"], 10, 64); err == nil {
+		p.InstalledSize = is * 1024
+	}
+	switch {
+	case s["SHA256"] != "":
+		p.Checksum = "sha256:" + s["SHA256"]
+	case s["SHA512"] != "":
+		p.Checksum = "sha512:" + s["SHA512"]
+	case s["MD5sum"] != "":
+		p.Checksum = "md5:" + s["MD5sum"]
+	}
+	p.Depends = append(pkg.ParseDepList(s["Pre-Depends"]), pkg.ParseDepList(s["Depends"])...)
+	p.Provides = pkg.ParseAtomList(s["Provides"])
+	p.Conflicts = append(pkg.ParseAtomList(s["Conflicts"]), pkg.ParseAtomList(s["Breaks"])...)
+	p.Replaces = pkg.ParseAtomList(s["Replaces"])
+	return p
+}
+
+// Extract unpacks a .deb into root.
+func (Backend) Extract(env *backend.Env, src *config.Source, p *pkg.Package, file, root string) (*backend.Extracted, error) {
+	f, err := os.Open(file)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	x := &archive.Extractor{Root: root}
+	ex := &backend.Extracted{}
+	var ctrl map[string][]byte
+	gotData := false
+	err = archive.ReadAr(f, func(e *archive.ArEntry) error {
+		switch {
+		case strings.HasPrefix(e.Name, "control.tar"):
+			c, err := archive.ReadTarFiles(e.Data, func(string) bool { return true })
+			if err != nil {
+				return fmt.Errorf("control: %w", err)
+			}
+			ctrl = c
+		case strings.HasPrefix(e.Name, "data.tar"):
+			gotData = true
+			if err := x.Tar(e.Data, nil); err != nil {
+				return fmt.Errorf("data: %w", err)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", p.NV(), err)
+	}
+	if !gotData {
+		return nil, fmt.Errorf("%s: no data member", p.NV())
+	}
+	ex.Entries, ex.Skipped = x.Entries, x.Skipped
+	scripts := []struct {
+		file, phase string
+		args        []string
+	}{
+		{"preinst", "pre-install", []string{"install"}},
+		{"postinst", "post-install", []string{"configure", ""}},
+		{"prerm", "pre-remove", []string{"remove"}},
+		{"postrm", "post-remove", []string{"remove"}},
+	}
+	for _, s := range scripts {
+		if b, ok := ctrl[s.file]; ok {
+			ex.Scripts = append(ex.Scripts, backend.Script{Phase: s.phase, Body: string(b), Args: s.args})
+		}
+	}
+	if c, ok := ctrl["conffiles"]; ok {
+		for _, l := range strings.Split(string(c), "\n") {
+			if l = strings.TrimSpace(l); l != "" {
+				ex.Conffiles = append(ex.Conffiles, strings.TrimPrefix(l, "/"))
+			}
+		}
+	}
+	return ex, nil
+}
