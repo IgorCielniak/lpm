@@ -38,7 +38,7 @@ func init() {
 		help: "Delete cached package files (--all also drops indexes and metadata)", run: cmdClean})
 	register(&command{name: "destroy", lock: true, args: "<source>",
 		help: "Delete a store with everything installed in it", run: cmdDestroy})
-	register(&command{name: "doctor", aliases: []string{"status"}, help: "Check the environment and show what lpm detected", run: cmdDoctor})
+	register(&command{name: "doctor", aliases: []string{"status"}, lock: true, args: "[--fix] [--proot]", help: "Check the environment and show what lpm detected\n\n--fix fetches proot when no isolating runtime exists and rewrites shims; --proot forces fetching proot.", run: cmdDoctor})
 	register(&command{name: "version", help: "Print the version", run: func(a *App) error {
 		fmt.Printf("lpm %s (%s)\n", Version, arch.Host())
 		return nil
@@ -467,8 +467,16 @@ func cmdDoctor(a *App) error {
 	for _, k := range []string{"bwrap", "proot"} {
 		fmt.Printf("    %-6s %s\n", k, info[k])
 	}
-	if avail[0] == runtime.Direct {
-		fmt.Println("    install bubblewrap (or proot) for isolated stores and maintainer scripts")
+	if avail[0] == runtime.Direct || a.Opts.Bool("proot") {
+		if a.Opts.Bool("fix") || a.Opts.Bool("proot") {
+			if err := a.ensureProot(); err != nil {
+				fmt.Printf("%s could not install proot: %v\n", ok(false), err)
+			} else {
+				fmt.Printf("%s proot installed to %s\n", ok(true), filepath.Join(a.Cfg.Paths.Data, "tools", "proot"))
+			}
+		} else {
+			fmt.Println("    install bubblewrap or proot, or run `lpm doctor --fix` to fetch proot automatically")
+		}
 	}
 	fmt.Printf("%s shim directory %s %s\n", ok(inPath(a.Cfg.Paths.Bin)), a.Cfg.Paths.Bin,
 		map[bool]string{true: "is in PATH", false: "is NOT in PATH"}[inPath(a.Cfg.Paths.Bin)])
