@@ -1,0 +1,271 @@
+// Package config loads lpm's configuration and the list of package sources.
+package config
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	"github.com/IgorCielniak/lpm/internal/arch"
+)
+
+// Source is one repository (or group of repositories of one distro).
+type Source struct {
+	Name       string   // unique id, used as prefix "name:pkg"
+	Backend    string   // apk | deb | pacman | rpm | xbps
+	Flavor     string   // distro flavour: alpine, debian, ubuntu, termux, arch, archarm, fedora, void, void-musl
+	URL        string   // base URL; may contain {arch}, {suite}, {repo}
+	Mirrors    []string // fallback base URLs
+	Suite      string   // release/branch (deb suite, alpine branch, fedora version)
+	Components []string // deb components, apk repos, pacman repos
+	Arch       string   // override host arch (ecosystem spelling)
+	Priority   int      // higher wins when a package exists in several sources
+	Enabled    bool
+	Runtime    string   // auto | bwrap | proot | direct | host
+	Verify     string   // strict | hash | none
+	Hosts      []string // linux, android — where installs make sense
+}
+
+// Settings are global options.
+type Settings struct {
+	Runtime        string // default runtime: auto|bwrap|proot|direct
+	NativeFallback bool   // route system packages to the native PM
+	PreferNative   bool   // prefer native PM for bare names when it has the package
+	Color          string // auto|always|never
+	Parallel       int    // parallel downloads
+	ExportDesktop  bool
+	Escalate       string // auto | sudo | doas | run0 | pkexec | none
+}
+
+// Route holds user overrides for native/foreign routing.
+type Route struct {
+	ForceNative  []string
+	ForceForeign []string
+}
+
+// Config is the whole configuration.
+type Config struct {
+	Settings Settings
+	Route    Route
+	Sources  []*Source
+	Paths    Paths
+}
+
+// Load reads lpm.toml, creating it with defaults on first use.
+func Load() (*Config, error) {
+	p := DefaultPaths()
+	if err := p.Ensure(); err != nil {
+		return nil, err
+	}
+	cfg := &Config{Paths: p}
+	data, err := os.ReadFile(p.ConfigFile())
+	if errors.Is(err, os.ErrNotExist) {
+		cfg.Settings = DefaultSettings()
+		cfg.Sources = DefaultSources(arch.Host(), p.Termux)
+		if err := cfg.Save(); err != nil {
+			return nil, err
+		}
+		return cfg, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := cfg.parse(string(data)); err != nil {
+		return nil, fmt.Errorf("%s: %w", p.ConfigFile(), err)
+	}
+	return cfg, nil
+}
+
+// DefaultSettings returns built-in settings.
+func DefaultSettings() Settings {
+	return Settings{Runtime: "auto", NativeFallback: true, PreferNative: true, Color: "auto", Parallel: 4, ExportDesktop: true, Escalate: "auto"}
+}
+
+func (c *Config) parse(src string) error {
+	doc, err := parseTOML(src)
+	if err != nil {
+		return err
+	}
+	c.Settings = DefaultSettings()
+	if s := doc.Tables["settings"]; s != nil {
+		getStr(s, "runtime", &c.Settings.Runtime)
+		getBool(s, "native_fallback", &c.Settings.NativeFallback)
+		getBool(s, "prefer_native", &c.Settings.PreferNative)
+		getStr(s, "color", &c.Settings.Color)
+		getInt(s, "parallel", &c.Settings.Parallel)
+		getBool(s, "export_desktop", &c.Settings.ExportDesktop)
+		getStr(s, "escalate", &c.Settings.Escalate)
+	}
+	if r := doc.Tables["route"]; r != nil {
+		c.Route.ForceNative = getList(r, "force_native")
+		c.Route.ForceForeign = getList(r, "force_foreign")
+	}
+	seen := map[string]bool{}
+	for i, t := range doc.Arrays["source"] {
+		s := &Source{Enabled: true, Runtime: "auto", Verify: "strict", Priority: 50}
+		getStr(t, "name", &s.Name)
+		getStr(t, "backend", &s.Backend)
+		getStr(t, "flavor", &s.Flavor)
+		getStr(t, "url", &s.URL)
+		getStr(t, "suite", &s.Suite)
+		getStr(t, "arch", &s.Arch)
+		getInt(t, "priority", &s.Priority)
+		getBool(t, "enabled", &s.Enabled)
+		getStr(t, "runtime", &s.Runtime)
+		getStr(t, "verify", &s.Verify)
+		s.Components = getList(t, "components")
+		s.Mirrors = getList(t, "mirrors")
+		s.Hosts = getList(t, "hosts")
+		if s.Name == "" || s.Backend == "" || s.URL == "" {
+			return fmt.Errorf("source #%d: name, backend and url are required", i+1)
+		}
+		if seen[s.Name] {
+			return fmt.Errorf("duplicate source %q", s.Name)
+		}
+		seen[s.Name] = true
+		if s.Flavor == "" {
+			s.Flavor = s.Name
+		}
+		c.Sources = append(c.Sources, s)
+	}
+	return nil
+}
+
+// Save writes the configuration atomically.
+func (c *Config) Save() error {
+	var b strings.Builder
+	b.WriteString("# lpm configuration\n\n[settings]\n")
+	fmt.Fprintf(&b, "runtime = %s          # auto | bwrap | proot | direct\n", tomlString(c.Settings.Runtime))
+	fmt.Fprintf(&b, "native_fallback = %v     # send drivers/kernels/services to the native package manager\n", c.Settings.NativeFallback)
+	fmt.Fprintf(&b, "prefer_native = %v       # bare package names try the native package manager first\n", c.Settings.PreferNative)
+	fmt.Fprintf(&b, "color = %s\n", tomlString(c.Settings.Color))
+	fmt.Fprintf(&b, "parallel = %d\n", c.Settings.Parallel)
+	fmt.Fprintf(&b, "export_desktop = %v\n", c.Settings.ExportDesktop)
+	fmt.Fprintf(&b, "escalate = %s          # auto | sudo | doas | run0 | pkexec | none\n", tomlString(c.Settings.Escalate))
+	b.WriteString("\n[route]\n")
+	fmt.Fprintf(&b, "force_native = %s\n", tomlList(c.Route.ForceNative))
+	fmt.Fprintf(&b, "force_foreign = %s\n", tomlList(c.Route.ForceForeign))
+	for _, s := range c.Sources {
+		b.WriteString("\n[[source]]\n")
+		fmt.Fprintf(&b, "name = %s\n", tomlString(s.Name))
+		fmt.Fprintf(&b, "backend = %s\n", tomlString(s.Backend))
+		fmt.Fprintf(&b, "flavor = %s\n", tomlString(s.Flavor))
+		fmt.Fprintf(&b, "url = %s\n", tomlString(s.URL))
+		if len(s.Mirrors) > 0 {
+			fmt.Fprintf(&b, "mirrors = %s\n", tomlList(s.Mirrors))
+		}
+		if s.Suite != "" {
+			fmt.Fprintf(&b, "suite = %s\n", tomlString(s.Suite))
+		}
+		if len(s.Components) > 0 {
+			fmt.Fprintf(&b, "components = %s\n", tomlList(s.Components))
+		}
+		if s.Arch != "" {
+			fmt.Fprintf(&b, "arch = %s\n", tomlString(s.Arch))
+		}
+		if len(s.Hosts) > 0 {
+			fmt.Fprintf(&b, "hosts = %s\n", tomlList(s.Hosts))
+		}
+		fmt.Fprintf(&b, "priority = %d\n", s.Priority)
+		fmt.Fprintf(&b, "enabled = %v\n", s.Enabled)
+		fmt.Fprintf(&b, "runtime = %s\n", tomlString(s.Runtime))
+		fmt.Fprintf(&b, "verify = %s\n", tomlString(s.Verify))
+	}
+	tmp := c.Paths.ConfigFile() + ".tmp"
+	if err := os.MkdirAll(filepath.Dir(tmp), 0o755); err != nil {
+		return err
+	}
+	if err := os.WriteFile(tmp, []byte(b.String()), 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, c.Paths.ConfigFile())
+}
+
+// Source returns the source with the given name.
+func (c *Config) Source(name string) *Source {
+	for _, s := range c.Sources {
+		if s.Name == name {
+			return s
+		}
+	}
+	return nil
+}
+
+// EnabledSources returns enabled sources sorted by descending priority.
+func (c *Config) EnabledSources() []*Source {
+	var out []*Source
+	for _, s := range c.Sources {
+		if s.Enabled {
+			out = append(out, s)
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Priority > out[j].Priority })
+	return out
+}
+
+// Installable reports whether packages from s can run on this host.
+func (s *Source) Installable(termux bool) bool {
+	if len(s.Hosts) == 0 {
+		return true
+	}
+	want := "linux"
+	if termux {
+		want = "android"
+	}
+	for _, h := range s.Hosts {
+		if h == want {
+			return true
+		}
+	}
+	return false
+}
+
+// ArchName returns the ecosystem arch spelling for this source.
+func (s *Source) ArchName() string {
+	if s.Arch != "" {
+		return s.Arch
+	}
+	eco := arch.Ecosystem(s.Backend)
+	if s.Flavor == "termux" {
+		eco = arch.Termux
+	}
+	return arch.For(eco, arch.Host())
+}
+
+// Expand substitutes {arch}, {suite} and {repo} in a URL template.
+func (s *Source) Expand(tmpl, repo string) string {
+	r := strings.NewReplacer("{arch}", s.ArchName(), "{suite}", s.Suite, "{repo}", repo)
+	return strings.TrimRight(r.Replace(tmpl), "/")
+}
+
+// BaseURLs returns the primary URL followed by mirrors.
+func (s *Source) BaseURLs() []string { return append([]string{s.URL}, s.Mirrors...) }
+
+func getStr(m map[string]any, k string, dst *string) {
+	if v, ok := m[k].(string); ok {
+		*dst = v
+	}
+}
+func getBool(m map[string]any, k string, dst *bool) {
+	if v, ok := m[k].(bool); ok {
+		*dst = v
+	}
+}
+func getInt(m map[string]any, k string, dst *int) {
+	if v, ok := m[k].(int64); ok {
+		*dst = int(v)
+	}
+}
+func getList(m map[string]any, k string) []string {
+	l, _ := m[k].([]any)
+	var out []string
+	for _, x := range l {
+		if s, ok := x.(string); ok {
+			out = append(out, s)
+		}
+	}
+	return out
+}

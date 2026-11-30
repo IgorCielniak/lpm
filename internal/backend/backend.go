@@ -1,0 +1,129 @@
+// Package backend defines the interface every repository format implements
+// and a registry of the available backends.
+package backend
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	"github.com/IgorCielniak/lpm/internal/archive"
+	"github.com/IgorCielniak/lpm/internal/config"
+	"github.com/IgorCielniak/lpm/internal/fetch"
+	"github.com/IgorCielniak/lpm/internal/pkg"
+)
+
+// Env carries shared services.
+type Env struct {
+	Fetch    *fetch.Client
+	Paths    config.Paths
+	Parallel int
+	Log      io.Writer
+	Verbose  bool
+}
+
+// Logf prints a verbose message.
+func (e *Env) Logf(format string, a ...any) {
+	if e.Verbose && e.Log != nil {
+		fmt.Fprintf(e.Log, format+"\n", a...)
+	}
+}
+
+// Warnf prints a warning.
+func (e *Env) Warnf(format string, a ...any) {
+	if e.Log != nil {
+		fmt.Fprintf(e.Log, "warning: "+format+"\n", a...)
+	}
+}
+
+// Script is a maintainer script extracted from a package.
+type Script struct {
+	Phase string   // pre-install, post-install, pre-upgrade, post-upgrade, pre-remove, post-remove
+	Body  string   // full script text (shebang optional; /bin/sh assumed)
+	Args  []string // arguments to pass
+}
+
+// Extracted is the result of unpacking a package into a root.
+type Extracted struct {
+	Entries   []archive.Entry
+	Scripts   []Script
+	Conffiles []string
+	Skipped   []string
+}
+
+// Backend is a repository/package format implementation.
+type Backend interface {
+	Name() string
+	// Sync downloads and verifies metadata and returns the parsed index.
+	Sync(ctx context.Context, env *Env, src *config.Source) (*pkg.Index, error)
+	// Extract unpacks a downloaded package file into root.
+	Extract(env *Env, src *config.Source, p *pkg.Package, file, root string) (*Extracted, error)
+	// BaseSet returns the packages needed for a minimal usable store.
+	BaseSet(src *config.Source) []string
+}
+
+var registry = map[string]Backend{}
+
+// Register adds a backend (called from init functions).
+func Register(b Backend) { registry[b.Name()] = b }
+
+// Get returns a backend by name.
+func Get(name string) (Backend, error) {
+	b, ok := registry[name]
+	if !ok {
+		return nil, fmt.Errorf("unknown backend %q", name)
+	}
+	return b, nil
+}
+
+// Names lists registered backends.
+func Names() []string {
+	var n []string
+	for k := range registry {
+		n = append(n, k)
+	}
+	sort.Strings(n)
+	return n
+}
+
+// IndexPath is where a source's parsed index is cached.
+func IndexPath(p config.Paths, src string) string {
+	return filepath.Join(p.IndexDir(), src+".gob")
+}
+
+// LoadIndex loads a cached index, or returns an error asking for update.
+func LoadIndex(p config.Paths, src string) (*pkg.Index, error) {
+	ix, err := pkg.LoadIndex(IndexPath(p, src))
+	if os.IsNotExist(err) {
+		return nil, fmt.Errorf("no index for %s; run `lpm update`", src)
+	}
+	return ix, err
+}
+
+// PackageURLs returns candidate download URLs for p, using mirrors.
+func PackageURLs(src *config.Source, p *pkg.Package) []string {
+	primary := strings.TrimRight(p.BaseURL, "/") + "/" + strings.TrimLeft(p.Filename, "/")
+	urls := []string{primary}
+	main := src.Expand(src.URL, p.Repo)
+	for _, m := range src.Mirrors {
+		alt := src.Expand(m, p.Repo)
+		if strings.HasPrefix(primary, main) {
+			urls = append(urls, alt+primary[len(main):])
+		}
+	}
+	return urls
+}
+
+// CacheFile is where a downloaded package is stored.
+func CacheFile(p config.Paths, src string, pk *pkg.Package) string {
+	return filepath.Join(p.PkgCacheDir(), src, filepath.Base(pk.Filename))
+}
+
+// HTTPCache returns a path for a cached metadata file of a source.
+func HTTPCache(p config.Paths, src string, name string) string {
+	return filepath.Join(p.HTTPCacheDir(), src, strings.NewReplacer("/", "_", ":", "_").Replace(name))
+}
