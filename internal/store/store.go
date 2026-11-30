@@ -1,0 +1,869 @@
+// Package store manages per-source root filesystems ("stores"): installing,
+// upgrading and removing packages, maintainer scripts and generations.
+package store
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/IgorCielniak/lpm/internal/archive"
+	"github.com/IgorCielniak/lpm/internal/backend"
+	"github.com/IgorCielniak/lpm/internal/config"
+	"github.com/IgorCielniak/lpm/internal/db"
+	"github.com/IgorCielniak/lpm/internal/fetch"
+	"github.com/IgorCielniak/lpm/internal/pkg"
+	"github.com/IgorCielniak/lpm/internal/runtime"
+	"github.com/IgorCielniak/lpm/internal/solver"
+	"github.com/IgorCielniak/lpm/internal/version"
+)
+
+// Installed is the record of one package in a store.
+type Installed struct {
+	Pkg       *pkg.Package      `json:"pkg"`
+	Explicit  bool              `json:"explicit"`
+	Base      bool              `json:"base,omitempty"`
+	Time      time.Time         `json:"time"`
+	Files     []string          `json:"files"`
+	Dirs      []string          `json:"dirs"`
+	Conffiles map[string]string `json:"conffiles,omitempty"`
+	Scripts   []backend.Script  `json:"scripts,omitempty"`
+}
+
+// Journal records an in-progress transaction for crash recovery.
+type Journal struct {
+	Started time.Time `json:"started"`
+	Install []string  `json:"install"`
+	Remove  []string  `json:"remove"`
+}
+
+// State is persisted in <store>/state.json.
+type State struct {
+	Source       string                `json:"source"`
+	Backend      string                `json:"backend"`
+	Flavor       string                `json:"flavor"`
+	Generation   int                   `json:"generation"`
+	Bootstrapped bool                  `json:"bootstrapped"`
+	Packages     map[string]*Installed `json:"packages"`
+	Pending      *Journal              `json:"pending,omitempty"`
+}
+
+// Store is an open store.
+type Store struct {
+	Src           *config.Source
+	B             backend.Backend
+	Env           *backend.Env
+	Dir           string
+	Root          string
+	State         *State
+	Scheme        version.Scheme
+	Termux        bool
+	warnedScripts bool
+}
+
+// Open loads (or initialises) the store for src.
+func Open(env *backend.Env, src *config.Source) (*Store, error) {
+	b, err := backend.Get(src.Backend)
+	if err != nil {
+		return nil, err
+	}
+	dir := env.Paths.StoreDir(src.Name)
+	s := &Store{Src: src, B: b, Env: env, Dir: dir, Root: filepath.Join(dir, "root"),
+		Scheme: version.ForBackend(src.Backend), Termux: env.Paths.Termux}
+	st := &State{Source: src.Name, Backend: src.Backend, Flavor: src.Flavor, Packages: map[string]*Installed{}}
+	if err := db.Load(filepath.Join(dir, "state.json"), st); err != nil {
+		return nil, err
+	}
+	if st.Packages == nil {
+		st.Packages = map[string]*Installed{}
+	}
+	s.State = st
+	return s, nil
+}
+
+// Exists reports whether a store has any installed packages.
+func Exists(p config.Paths, src string) bool {
+	_, err := os.Stat(filepath.Join(p.StoreDir(src), "state.json"))
+	return err == nil
+}
+
+// Save persists state.json.
+func (s *Store) Save() error { return db.Save(filepath.Join(s.Dir, "state.json"), s.State) }
+
+func (s *Store) snapshot() error {
+	return db.Save(filepath.Join(s.Dir, "generations", strconv.Itoa(s.State.Generation)+".json"), s.State)
+}
+
+// InstalledMap returns name -> package for the solver.
+func (s *Store) InstalledMap() map[string]*pkg.Package {
+	m := map[string]*pkg.Package{}
+	for n, i := range s.State.Packages {
+		m[n] = i.Pkg
+	}
+	return m
+}
+
+// Names returns installed package names, sorted.
+func (s *Store) Names() []string {
+	var n []string
+	for k := range s.State.Packages {
+		n = append(n, k)
+	}
+	sort.Strings(n)
+	return n
+}
+
+// ---------------------------------------------------------------- planning
+
+// Plan is a computed transaction.
+type Plan struct {
+	Install  []*pkg.Package // new or changed packages, in install order
+	Keep     []*pkg.Package // already satisfied
+	Remove   []string
+	Explicit map[string]bool
+	Base     map[string]bool
+	Reason   map[string]string
+}
+
+// Empty reports whether the plan does nothing.
+func (p *Plan) Empty() bool { return len(p.Install) == 0 && len(p.Remove) == 0 }
+
+// PlanInstall resolves reqs (plus the base set on first use) against ix.
+func (s *Store) PlanInstall(ix *pkg.Index, reqs []version.Constraint, upgrade bool) (*Plan, error) {
+	plan := &Plan{Explicit: map[string]bool{}, Base: map[string]bool{}}
+	all := append([]version.Constraint{}, reqs...)
+	for _, r := range reqs {
+		plan.Explicit[r.Name] = true
+	}
+	if !s.State.Bootstrapped {
+		for _, n := range s.B.BaseSet(s.Src) {
+			if ix.Newest(n) != nil {
+				all = append(all, version.Constraint{Name: n})
+				plan.Base[n] = true
+			}
+		}
+	}
+	if upgrade {
+		// keep every installed package, allowing newer versions
+		for n, i := range s.State.Packages {
+			if i.Explicit || i.Base {
+				all = append(all, version.Constraint{Name: n})
+			}
+		}
+	}
+	res, err := solver.Resolve(ix, s.Scheme, all, solver.Options{
+		Installed: s.InstalledMap(), PreferInstalled: !upgrade,
+	})
+	if err != nil {
+		return nil, err
+	}
+	plan.Reason = res.Reason
+	for _, p := range res.Packages {
+		if cur := s.State.Packages[p.Name]; cur != nil && cur.Pkg.Version == p.Version {
+			plan.Keep = append(plan.Keep, p)
+			continue
+		}
+		plan.Install = append(plan.Install, p)
+	}
+	// Requested names that resolved to a provider (virtual names): mark the
+	// provider explicit instead.
+	for _, r := range reqs {
+		if res.Reason[r.Name] == "" && containsPkg(res.Packages, r.Name) {
+			continue
+		}
+		for _, p := range res.Packages {
+			for _, pr := range p.Provides {
+				if pr.Name == r.Name && res.Reason[p.Name] == "" {
+					plan.Explicit[p.Name] = true
+				}
+			}
+		}
+	}
+	return plan, nil
+}
+
+func containsPkg(l []*pkg.Package, name string) bool {
+	for _, p := range l {
+		if p.Name == name {
+			return true
+		}
+	}
+	return false
+}
+
+// PlanRemove computes a removal; cascade also removes dependents.
+func (s *Store) PlanRemove(names []string, cascade, autoremove bool) (*Plan, error) {
+	plan := &Plan{}
+	rm := map[string]bool{}
+	for _, n := range names {
+		if s.State.Packages[n] == nil {
+			return nil, fmt.Errorf("%s is not installed in %s", n, s.Src.Name)
+		}
+		rm[n] = true
+	}
+	inst := s.InstalledMap()
+	for {
+		broken := solver.ReverseDeps(s.Scheme, inst, rm)
+		if len(broken) == 0 {
+			break
+		}
+		if !cascade {
+			var msgs []string
+			for n, by := range broken {
+				sort.Strings(by)
+				msgs = append(msgs, fmt.Sprintf("%s is required by %s", n, strings.Join(dedupe(by), ", ")))
+			}
+			sort.Strings(msgs)
+			return nil, fmt.Errorf("%s (use --cascade)", strings.Join(msgs, "; "))
+		}
+		grew := false
+		for _, by := range broken {
+			for _, n := range by {
+				if !rm[n] {
+					rm[n] = true
+					grew = true
+				}
+			}
+		}
+		if !grew {
+			break
+		}
+	}
+	if autoremove {
+		var roots []string
+		for n, i := range s.State.Packages {
+			if (i.Explicit || i.Base) && !rm[n] {
+				roots = append(roots, n)
+			}
+		}
+		keep := solver.Reachable(s.Scheme, inst, roots)
+		for n := range s.State.Packages {
+			if !keep[n] {
+				rm[n] = true
+			}
+		}
+	}
+	for n := range rm {
+		plan.Remove = append(plan.Remove, n)
+	}
+	sort.Strings(plan.Remove)
+	return plan, nil
+}
+
+func dedupe(l []string) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, x := range l {
+		if !seen[x] {
+			seen[x] = true
+			out = append(out, x)
+		}
+	}
+	return out
+}
+
+// ---------------------------------------------------------------- applying
+
+// ApplyOpts tune a transaction.
+type ApplyOpts struct {
+	NoScripts    bool
+	DownloadOnly bool
+	Parallel     int
+	Progress     bool
+}
+
+// Download fetches all packages in the plan.
+func (s *Store) Download(ctx context.Context, pkgs []*pkg.Package, o ApplyOpts) (map[string]string, error) {
+	files := map[string]string{}
+	var jobs []fetch.Job
+	var total int64
+	for _, p := range pkgs {
+		dest := backend.CacheFile(s.Env.Paths, s.Src.Name, p)
+		files[p.Name] = dest
+		jobs = append(jobs, fetch.Job{URLs: backend.PackageURLs(s.Src, p), Dest: dest,
+			Opts: fetch.Opts{Checksum: p.Checksum, Size: p.Size, Label: p.Name}})
+		total += p.Size
+	}
+	if len(jobs) == 0 {
+		return files, nil
+	}
+	if o.Progress {
+		pr := fetch.NewProgress(fmt.Sprintf("Downloading %d packages", len(jobs)), total, os.Stderr)
+		s.Env.Fetch.Progress = pr
+		defer func() { pr.Finish(); s.Env.Fetch.Progress = nil }()
+	}
+	err := s.Env.Fetch.FetchAll(ctx, jobs, o.Parallel)
+	return files, err
+}
+
+// Apply executes a plan.
+func (s *Store) Apply(ctx context.Context, plan *Plan, o ApplyOpts) error {
+	files, err := s.Download(ctx, plan.Install, o)
+	if err != nil {
+		return err
+	}
+	if o.DownloadOnly {
+		return nil
+	}
+	return s.applyFiles(plan, files, o)
+}
+
+func (s *Store) applyFiles(plan *Plan, files map[string]string, o ApplyOpts) error {
+	j := &Journal{Started: time.Now(), Remove: plan.Remove}
+	for _, p := range plan.Install {
+		j.Install = append(j.Install, p.Name)
+	}
+	s.State.Pending = j
+	if err := s.Save(); err != nil {
+		return err
+	}
+	if !s.State.Bootstrapped {
+		if err := s.prepareRoot(); err != nil {
+			return err
+		}
+	}
+	// Removals first (pre-remove scripts run while files still exist).
+	for _, n := range plan.Remove {
+		if err := s.removeOne(n, o); err != nil {
+			return err
+		}
+	}
+	owners := s.owners()
+	var post []postItem
+	for _, p := range plan.Install {
+		old := s.State.Packages[p.Name]
+		if old != nil && !o.NoScripts {
+			s.runScripts(old.Scripts, "pre-remove", nil) // old version leaving (upgrade)
+		}
+		saved := s.saveConffiles(old)
+		ex, err := s.B.Extract(s.Env, s.Src, p, files[p.Name], s.Root)
+		if err != nil {
+			return fmt.Errorf("installing %s: %w", p.NV(), err)
+		}
+		inst := &Installed{Pkg: p, Time: time.Now(), Scripts: ex.Scripts,
+			Explicit: plan.Explicit[p.Name] || (old != nil && old.Explicit),
+			Base:     plan.Base[p.Name] || (old != nil && old.Base)}
+		newSet := map[string]bool{}
+		for _, e := range ex.Entries {
+			if e.Kind == archive.KDir {
+				inst.Dirs = append(inst.Dirs, e.Path)
+			} else {
+				inst.Files = append(inst.Files, e.Path)
+				newSet[e.Path] = true
+				if o := owners[e.Path]; o != "" && o != p.Name {
+					s.Env.Logf("%s: taking over %s from %s", p.Name, e.Path, o)
+					if oi := s.State.Packages[o]; oi != nil {
+						oi.Files = without(oi.Files, e.Path)
+					}
+				}
+				owners[e.Path] = p.Name
+			}
+		}
+		if old != nil {
+			for _, f := range old.Files {
+				if !newSet[f] && owners[f] == p.Name {
+					s.removePath(f)
+					delete(owners, f)
+				}
+			}
+		}
+		s.restoreConffiles(saved, ex.Conffiles)
+		inst.Conffiles = s.hashConffiles(ex.Conffiles)
+		s.State.Packages[p.Name] = inst
+		phase := "post-install"
+		if old != nil {
+			phase = "post-upgrade"
+		}
+		post = append(post, postItem{inst, phase})
+	}
+	s.writeHostFiles()
+	if !o.NoScripts {
+		for _, it := range post {
+			if !s.runScripts(it.inst.Scripts, it.phase, nil) && it.phase == "post-upgrade" {
+				s.runScripts(it.inst.Scripts, "post-install", nil)
+			}
+		}
+		s.triggers()
+	}
+	s.State.Pending = nil
+	s.State.Bootstrapped = true
+	s.State.Generation++
+	if err := s.Save(); err != nil {
+		return err
+	}
+	return s.snapshot()
+}
+
+type postItem struct {
+	inst  *Installed
+	phase string
+}
+
+func without(l []string, x string) []string {
+	out := l[:0]
+	for _, y := range l {
+		if y != x {
+			out = append(out, y)
+		}
+	}
+	return out
+}
+
+func (s *Store) owners() map[string]string {
+	m := map[string]string{}
+	for n, i := range s.State.Packages {
+		for _, f := range i.Files {
+			m[f] = n
+		}
+	}
+	return m
+}
+
+// prepareRoot creates the directory skeleton (incl. usr-merge links).
+func (s *Store) prepareRoot() error {
+	if err := os.MkdirAll(s.Root, 0o755); err != nil {
+		return err
+	}
+	links := map[string]string{}
+	switch s.Src.Flavor {
+	case "debian", "ubuntu", "fedora":
+		links = map[string]string{"bin": "usr/bin", "sbin": "usr/sbin", "lib": "usr/lib", "lib64": "usr/lib64"}
+	case "arch", "archarm", "void", "void-musl":
+		links = map[string]string{"bin": "usr/bin", "sbin": "usr/bin", "lib": "usr/lib", "lib64": "usr/lib",
+			"usr/sbin": "bin", "usr/lib64": "lib"}
+	}
+	for l, t := range links {
+		p := filepath.Join(s.Root, l)
+		if _, err := os.Lstat(p); err == nil {
+			continue
+		}
+		os.MkdirAll(filepath.Join(s.Root, filepath.Dir(l), t), 0o755)
+		if err := os.Symlink(t, p); err != nil {
+			return err
+		}
+	}
+	for _, d := range []string{"etc", "tmp", "var/tmp", "root", "dev", "proc", "sys", "run", "home"} {
+		os.MkdirAll(filepath.Join(s.Root, d), 0o755)
+	}
+	os.Chmod(filepath.Join(s.Root, "tmp"), 0o1777)
+	if s.Src.Backend == "deb" {
+		os.MkdirAll(filepath.Join(s.Root, "var/lib/dpkg/info"), 0o755)
+		os.MkdirAll(filepath.Join(s.Root, "var/lib/dpkg/updates"), 0o755)
+		touch(filepath.Join(s.Root, "var/lib/dpkg/status"))
+		touch(filepath.Join(s.Root, "var/lib/dpkg/available"))
+	}
+	return nil
+}
+
+func touch(p string) {
+	if _, err := os.Stat(p); err != nil {
+		os.WriteFile(p, nil, 0o644)
+	}
+}
+
+// writeHostFiles copies resolver config into the store (used when not bound).
+func (s *Store) writeHostFiles() {
+	for _, f := range []string{"etc/resolv.conf", "etc/hosts"} {
+		dst := filepath.Join(s.Root, f)
+		if fi, err := os.Lstat(dst); err == nil && fi.Mode().IsRegular() && fi.Size() > 0 {
+			continue
+		}
+		src := "/" + f
+		if s.Termux && f == "etc/resolv.conf" {
+			src = filepath.Join(s.Env.Paths.TermuxPrefix, f)
+		}
+		if b, err := os.ReadFile(src); err == nil {
+			os.Remove(dst)
+			os.WriteFile(dst, b, 0o644)
+		} else if f == "etc/resolv.conf" {
+			os.Remove(dst)
+			os.WriteFile(dst, []byte("nameserver 1.1.1.1\nnameserver 8.8.8.8\n"), 0o644)
+		}
+	}
+}
+
+// ---------------------------------------------------------------- conffiles
+
+func hashFile(p string) string {
+	f, err := os.Open(p)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	h := sha256.New()
+	io.Copy(h, f)
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+func (s *Store) hashConffiles(l []string) map[string]string {
+	if len(l) == 0 {
+		return nil
+	}
+	m := map[string]string{}
+	for _, c := range l {
+		if p, err := archive.Resolve(s.Root, c); err == nil {
+			m[c] = hashFile(p)
+		}
+	}
+	return m
+}
+
+// saveConffiles keeps user-modified config files of old in memory.
+func (s *Store) saveConffiles(old *Installed) map[string][]byte {
+	if old == nil {
+		return nil
+	}
+	saved := map[string][]byte{}
+	for c, h := range old.Conffiles {
+		p, err := archive.Resolve(s.Root, c)
+		if err != nil {
+			continue
+		}
+		if cur := hashFile(p); cur != "" && cur != h {
+			if b, err := os.ReadFile(p); err == nil {
+				saved[c] = b
+			}
+		}
+	}
+	return saved
+}
+
+func (s *Store) restoreConffiles(saved map[string][]byte, newConf []string) {
+	for c, b := range saved {
+		p, err := archive.Resolve(s.Root, c)
+		if err != nil {
+			continue
+		}
+		if _, err := os.Stat(p); err == nil {
+			os.Rename(p, p+".lpmnew")
+			s.Env.Warnf("%s: kept your modified %s; new version saved as %s.lpmnew", s.Src.Name, "/"+c, "/"+c)
+		}
+		os.WriteFile(p, b, 0o644)
+	}
+}
+
+// ---------------------------------------------------------------- removal
+
+// Remove applies a removal plan.
+func (s *Store) Remove(plan *Plan, o ApplyOpts) error {
+	s.State.Pending = &Journal{Started: time.Now(), Remove: plan.Remove}
+	if err := s.Save(); err != nil {
+		return err
+	}
+	for _, n := range plan.Remove {
+		if err := s.removeOne(n, o); err != nil {
+			return err
+		}
+	}
+	s.State.Pending = nil
+	s.State.Generation++
+	if err := s.Save(); err != nil {
+		return err
+	}
+	return s.snapshot()
+}
+
+func (s *Store) removeOne(name string, o ApplyOpts) error {
+	inst := s.State.Packages[name]
+	if inst == nil {
+		return nil
+	}
+	if !o.NoScripts {
+		s.runScripts(inst.Scripts, "pre-remove", nil)
+	}
+	owners := s.owners()
+	dirOwners := map[string]int{}
+	for n, i := range s.State.Packages {
+		if n == name {
+			continue
+		}
+		for _, d := range i.Dirs {
+			dirOwners[d]++
+		}
+	}
+	for _, f := range inst.Files {
+		if owners[f] != name {
+			continue
+		}
+		if h, ok := inst.Conffiles[f]; ok {
+			if p, err := archive.Resolve(s.Root, f); err == nil {
+				if cur := hashFile(p); cur != "" && cur != h {
+					os.Rename(p, p+".lpmsave")
+					continue
+				}
+			}
+		}
+		s.removePath(f)
+	}
+	dirs := append([]string{}, inst.Dirs...)
+	sort.Slice(dirs, func(i, j int) bool { return len(dirs[i]) > len(dirs[j]) })
+	for _, d := range dirs {
+		if dirOwners[d] == 0 {
+			if p, err := archive.Resolve(s.Root, d); err == nil {
+				if fi, err := os.Lstat(p); err == nil && fi.IsDir() {
+					os.Remove(p) // only succeeds when empty
+				}
+			}
+		}
+	}
+	if !o.NoScripts {
+		s.runScripts(inst.Scripts, "post-remove", nil)
+	}
+	delete(s.State.Packages, name)
+	return nil
+}
+
+func (s *Store) removePath(rel string) {
+	p, err := archive.Resolve(s.Root, rel)
+	if err != nil {
+		return
+	}
+	if fi, err := os.Lstat(p); err == nil && !fi.IsDir() {
+		os.Remove(p)
+	}
+}
+
+// ---------------------------------------------------------------- scripts
+
+// runScripts runs the scripts of the given phase; returns whether any ran.
+func (s *Store) runScripts(scripts []backend.Script, phase string, extra []string) bool {
+	ran := false
+	for _, sc := range scripts {
+		if sc.Phase != phase {
+			continue
+		}
+		ran = true
+		if s.Src.Flavor == "termux" && !s.Termux {
+			continue // Termux scripts only work on Android
+		}
+		kind := runtime.ChooseForScripts()
+		if kind == "" {
+			if !s.warnedScripts {
+				s.Env.Warnf("no bwrap/proot available: skipping maintainer scripts")
+				s.warnedScripts = true
+			}
+			return ran
+		}
+		body := sc.Body
+		if !strings.HasPrefix(body, "#!") {
+			body = "#!/bin/sh\n" + body
+		}
+		if interp := strings.Fields(strings.SplitN(body[2:], "\n", 2)[0]); len(interp) > 0 {
+			if p, err := archive.ResolveAll(s.Root, strings.TrimPrefix(interp[0], "/")); err != nil || !fileExists(p) {
+				s.Env.Logf("%s: interpreter %s missing, skipping %s script", s.Src.Name, interp[0], phase)
+				continue
+			}
+		}
+		dir := filepath.Join(s.Root, "var/lib/lpm/scripts")
+		os.MkdirAll(dir, 0o755)
+		name := fmt.Sprintf("%s.%d", phase, time.Now().UnixNano())
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o755); err != nil {
+			continue
+		}
+		args := append([]string{"/var/lib/lpm/scripts/" + name}, sc.Args...)
+		args = append(args, extra...)
+		var out strings.Builder
+		pw := newPipeWriter(&out)
+		code, err := runtime.Run(kind, runtime.Spec{Root: s.Root, Argv: args, AsRoot: true, Isolate: true,
+			Termux: s.Termux, Stdout: pw.f, Stderr: pw.f, Stdin: devNull()})
+		pw.close()
+		os.Remove(filepath.Join(dir, name))
+		if err != nil || code != 0 {
+			msg := strings.TrimSpace(out.String())
+			if len(msg) > 600 {
+				msg = "…" + msg[len(msg)-600:]
+			}
+			s.Env.Logf("%s: %s script exited %d: %v %s", s.Src.Name, phase, code, err, msg)
+		}
+	}
+	return ran
+}
+
+func fileExists(p string) bool { _, err := os.Stat(p); return err == nil }
+
+func devNull() *os.File {
+	f, _ := os.Open(os.DevNull)
+	return f
+}
+
+type pipeWriter struct {
+	f    *os.File
+	r    *os.File
+	done chan struct{}
+}
+
+func newPipeWriter(sb *strings.Builder) *pipeWriter {
+	r, w, err := os.Pipe()
+	if err != nil {
+		return &pipeWriter{f: devNull()}
+	}
+	pw := &pipeWriter{f: w, r: r, done: make(chan struct{})}
+	go func() {
+		io.Copy(sb, r)
+		close(pw.done)
+	}()
+	return pw
+}
+
+func (p *pipeWriter) close() {
+	p.f.Close()
+	if p.done != nil {
+		<-p.done
+		p.r.Close()
+	}
+}
+
+// triggers performs common post-transaction housekeeping.
+func (s *Store) triggers() {
+	kind := runtime.ChooseForScripts()
+	if kind == "" || (s.Src.Flavor == "termux" && !s.Termux) {
+		return
+	}
+	run := func(argv ...string) {
+		p, err := archive.ResolveAll(s.Root, strings.TrimPrefix(argv[0], "/"))
+		if err != nil || !fileExists(p) {
+			return
+		}
+		runtime.Run(kind, runtime.Spec{Root: s.Root, Argv: argv, AsRoot: true, Isolate: true,
+			Stdout: devNull(), Stderr: devNull(), Stdin: devNull()})
+	}
+	run("/sbin/ldconfig")
+	run("/usr/bin/update-ca-certificates")
+	if fileExists(filepath.Join(s.Root, "usr/share/glib-2.0/schemas")) {
+		run("/usr/bin/glib-compile-schemas", "/usr/share/glib-2.0/schemas")
+	}
+	run("/usr/bin/fc-cache", "-s")
+}
+
+// ---------------------------------------------------------------- queries
+
+// Owner returns the package owning a path inside the store.
+func (s *Store) Owner(rel string) string {
+	rel = strings.TrimPrefix(filepath.Clean("/"+rel), "/")
+	for n, i := range s.State.Packages {
+		for _, f := range i.Files {
+			if f == rel {
+				return n
+			}
+		}
+	}
+	return ""
+}
+
+// Generations lists saved generation numbers.
+func (s *Store) Generations() []int {
+	ents, _ := os.ReadDir(filepath.Join(s.Dir, "generations"))
+	var out []int
+	for _, e := range ents {
+		if n, err := strconv.Atoi(strings.TrimSuffix(e.Name(), ".json")); err == nil {
+			out = append(out, n)
+		}
+	}
+	sort.Ints(out)
+	return out
+}
+
+// LoadGeneration reads a saved generation.
+func (s *Store) LoadGeneration(n int) (*State, error) {
+	st := &State{}
+	p := filepath.Join(s.Dir, "generations", strconv.Itoa(n)+".json")
+	if _, err := os.Stat(p); err != nil {
+		return nil, fmt.Errorf("generation %d not found", n)
+	}
+	if err := db.Load(p, st); err != nil {
+		return nil, err
+	}
+	return st, nil
+}
+
+// PlanRollback computes the plan to return to generation n. Packages are
+// re-extracted from the download cache.
+func (s *Store) PlanRollback(n int) (*Plan, error) {
+	target, err := s.LoadGeneration(n)
+	if err != nil {
+		return nil, err
+	}
+	plan := &Plan{Explicit: map[string]bool{}, Base: map[string]bool{}}
+	for name, ti := range target.Packages {
+		cur := s.State.Packages[name]
+		if cur == nil || cur.Pkg.Version != ti.Pkg.Version {
+			plan.Install = append(plan.Install, ti.Pkg)
+		}
+		if ti.Explicit {
+			plan.Explicit[name] = true
+		}
+		if ti.Base {
+			plan.Base[name] = true
+		}
+	}
+	for name := range s.State.Packages {
+		if target.Packages[name] == nil {
+			plan.Remove = append(plan.Remove, name)
+		}
+	}
+	sort.Strings(plan.Remove)
+	// order: reuse the order recorded in the target generation is not
+	// available; dependencies-first by a quick topological pass.
+	ix := &pkg.Index{Backend: s.Src.Backend}
+	for _, ti := range target.Packages {
+		ix.Packages = append(ix.Packages, ti.Pkg)
+	}
+	ix.Build()
+	var names []version.Constraint
+	for _, p := range plan.Install {
+		names = append(names, version.Constraint{Name: p.Name, Op: version.EQ, Version: p.Version})
+	}
+	if len(names) > 0 {
+		res, err := solver.Resolve(ix, s.Scheme, names, solver.Options{})
+		if err == nil {
+			want := map[string]bool{}
+			for _, p := range plan.Install {
+				want[p.Name] = true
+			}
+			plan.Install = plan.Install[:0]
+			for _, p := range res.Packages {
+				if want[p.Name] {
+					plan.Install = append(plan.Install, p)
+				}
+			}
+		}
+	}
+	return plan, nil
+}
+
+// ApplyCached applies a plan using only cached package files.
+func (s *Store) ApplyCached(plan *Plan, o ApplyOpts) error {
+	files := map[string]string{}
+	for _, p := range plan.Install {
+		f := backend.CacheFile(s.Env.Paths, s.Src.Name, p)
+		if _, err := os.Stat(f); err != nil {
+			return fmt.Errorf("%s %s is no longer in the package cache", p.Name, p.Version)
+		}
+		files[p.Name] = f
+	}
+	return s.applyFiles(plan, files, o)
+}
+
+// Destroy deletes the whole store.
+func (s *Store) Destroy() error {
+	// make everything writable first (packages may ship read-only dirs)
+	filepath.Walk(s.Dir, func(p string, fi os.FileInfo, err error) error {
+		if err == nil && fi.IsDir() {
+			os.Chmod(p, 0o755)
+		}
+		return nil
+	})
+	return os.RemoveAll(s.Dir)
+}
+
+// ErrNotInstalled is returned for unknown packages.
+var ErrNotInstalled = errors.New("not installed")

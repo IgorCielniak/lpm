@@ -1,0 +1,420 @@
+// Package runtime runs programs inside a store root using bubblewrap,
+// proot, or directly through the store's dynamic loader.
+package runtime
+
+import (
+	"bufio"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"syscall"
+
+	"github.com/IgorCielniak/lpm/internal/archive"
+)
+
+// Kind is a runtime implementation.
+type Kind string
+
+const (
+	Bwrap  Kind = "bwrap"
+	Proot  Kind = "proot"
+	Direct Kind = "direct"
+	Host   Kind = "host"
+)
+
+// Spec describes one program execution.
+type Spec struct {
+	Root    string   // store rootfs
+	Argv    []string // program and arguments (program resolved inside root)
+	Env     []string // extra environment (KEY=VAL)
+	Dir     string   // working directory (default: current)
+	AsRoot  bool     // fake root (uid 0) — for maintainer scripts
+	Isolate bool     // do not bind $HOME etc. (maintainer scripts)
+	Termux  bool     // running on Android
+	Stdin   *os.File
+	Stdout  *os.File
+	Stderr  *os.File
+	Exec    bool // replace current process (syscall.Exec) when possible
+}
+
+var (
+	detectOnce sync.Once
+	bwrapPath  string
+	bwrapOK    bool
+	prootPath  string
+)
+
+// ExtraProot can point at a proot binary lpm installed itself.
+var ExtraProot string
+
+func detect() {
+	detectOnce.Do(func() {
+		if p, err := exec.LookPath("bwrap"); err == nil {
+			bwrapPath = p
+			// probe: can we create a user namespace?
+			cmd := exec.Command(p, "--ro-bind", "/", "/", "--unshare-user", "--uid", "0", "true")
+			bwrapOK = cmd.Run() == nil
+		}
+		if p, err := exec.LookPath("proot"); err == nil {
+			prootPath = p
+		} else if ExtraProot != "" {
+			if _, err := os.Stat(ExtraProot); err == nil {
+				prootPath = ExtraProot
+			}
+		}
+	})
+}
+
+// Available returns the usable runtimes in preference order.
+func Available() []Kind {
+	detect()
+	var out []Kind
+	if bwrapOK {
+		out = append(out, Bwrap)
+	}
+	if prootPath != "" {
+		out = append(out, Proot)
+	}
+	return append(out, Direct)
+}
+
+// Choose resolves "auto" (or an unavailable preference) to a runtime.
+func Choose(pref string) (Kind, error) {
+	detect()
+	switch Kind(pref) {
+	case Bwrap:
+		if !bwrapOK {
+			return "", errors.New("bubblewrap unavailable (not installed or user namespaces disabled)")
+		}
+		return Bwrap, nil
+	case Proot:
+		if prootPath == "" {
+			return "", errors.New("proot not installed")
+		}
+		return Proot, nil
+	case Direct, Host:
+		return Kind(pref), nil
+	}
+	return Available()[0], nil
+}
+
+// ChooseForScripts picks a runtime able to fake root; "" if none.
+func ChooseForScripts() Kind {
+	detect()
+	if bwrapOK {
+		return Bwrap
+	}
+	if prootPath != "" {
+		return Proot
+	}
+	return ""
+}
+
+// Info describes detected runtimes (for `lpm doctor`).
+func Info() map[string]string {
+	detect()
+	m := map[string]string{}
+	if bwrapPath == "" {
+		m["bwrap"] = "not installed"
+	} else if !bwrapOK {
+		m["bwrap"] = bwrapPath + " (user namespaces unavailable)"
+	} else {
+		m["bwrap"] = bwrapPath + " (ok)"
+	}
+	if prootPath == "" {
+		m["proot"] = "not installed"
+	} else {
+		m["proot"] = prootPath + " (ok)"
+	}
+	return m
+}
+
+const storePath = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+
+// Command builds the exec.Cmd for spec under kind.
+func Command(kind Kind, s Spec) (*exec.Cmd, error) {
+	if len(s.Argv) == 0 {
+		return nil, errors.New("no command")
+	}
+	dir := s.Dir
+	if dir == "" {
+		dir, _ = os.Getwd()
+	}
+	env := baseEnv(s)
+	var argv []string
+	switch kind {
+	case Bwrap:
+		argv = bwrapArgs(s, dir)
+	case Proot:
+		argv = prootArgs(s, dir)
+	case Direct, Host:
+		return directCmd(s, env, dir)
+	default:
+		return nil, fmt.Errorf("unknown runtime %q", kind)
+	}
+	argv = append(argv, s.Argv...)
+	cmd := exec.Command(argv[0], argv[1:]...)
+	cmd.Env = env
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = pick(s.Stdin, os.Stdin), pick(s.Stdout, os.Stdout), pick(s.Stderr, os.Stderr)
+	return cmd, nil
+}
+
+func pick(f, def *os.File) *os.File {
+	if f != nil {
+		return f
+	}
+	return def
+}
+
+func baseEnv(s Spec) []string {
+	keep := []string{"HOME", "USER", "LOGNAME", "TERM", "LANG", "LC_ALL", "LC_CTYPE", "LANGUAGE", "DISPLAY",
+		"WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "XDG_SESSION_TYPE", "XDG_CURRENT_DESKTOP", "DBUS_SESSION_BUS_ADDRESS",
+		"PULSE_SERVER", "XAUTHORITY", "COLORTERM", "TZ", "EDITOR", "VISUAL", "PAGER", "SSH_AUTH_SOCK", "NO_COLOR",
+		"http_proxy", "https_proxy", "no_proxy", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY"}
+	var env []string
+	if !s.Isolate {
+		for _, k := range keep {
+			if v, ok := os.LookupEnv(k); ok {
+				env = append(env, k+"="+v)
+			}
+		}
+	} else {
+		env = append(env, "HOME=/root", "TERM=dumb", "LANG=C.UTF-8")
+		env = append(env, "DEBIAN_FRONTEND=noninteractive", "DPKG_MAINTSCRIPT_NAME=lpm")
+	}
+	env = append(env, "PATH="+storePath, "LPM_STORE=1")
+	return append(env, s.Env...)
+}
+
+func exists(p string) bool { _, err := os.Stat(p); return err == nil }
+
+func bwrapArgs(s Spec, dir string) []string {
+	a := []string{bwrapPath, "--bind", s.Root, "/", "--dev-bind", "/dev", "/dev", "--proc", "/proc",
+		"--ro-bind", "/sys", "/sys", "--die-with-parent"}
+	if s.AsRoot {
+		a = append(a, "--unshare-user", "--uid", "0", "--gid", "0")
+	}
+	for _, f := range []string{"/etc/resolv.conf", "/etc/hosts", "/etc/localtime"} {
+		if exists(f) {
+			a = append(a, "--ro-bind-try", realOr(f), f)
+		}
+	}
+	if s.Isolate {
+		a = append(a, "--tmpfs", "/tmp", "--chdir", "/")
+		return append(a, "--")
+	}
+	for _, f := range []string{"/etc/passwd", "/etc/group", "/etc/machine-id"} {
+		if exists(f) {
+			a = append(a, "--ro-bind-try", f, f)
+		}
+	}
+	a = append(a, "--bind", "/tmp", "/tmp")
+	home, _ := os.UserHomeDir()
+	if home != "" && exists(home) {
+		a = append(a, "--bind", home, home)
+	}
+	if rd := os.Getenv("XDG_RUNTIME_DIR"); rd != "" && exists(rd) {
+		a = append(a, "--bind", rd, rd)
+	}
+	for _, d := range []string{"/run/dbus", "/run/systemd/resolve", "/media", "/mnt", "/run/media", "/srv", "/var/run/dbus"} {
+		if exists(d) {
+			a = append(a, "--bind-try", d, d)
+		}
+	}
+	for _, d := range []string{"/usr/share/fonts", "/usr/share/icons", "/usr/share/themes"} {
+		if exists(d) {
+			a = append(a, "--ro-bind-try", d, "/run/host"+d)
+		}
+	}
+	a = append(a, "--ro-bind", "/", "/run/host/root")
+	if dir != "" && exists(dir) && !strings.HasPrefix(dir, home) && !strings.HasPrefix(dir, "/tmp") {
+		a = append(a, "--bind-try", dir, dir)
+	}
+	a = append(a, "--chdir", dir, "--")
+	return a
+}
+
+func realOr(p string) string {
+	if r, err := filepath.EvalSymlinks(p); err == nil {
+		return r
+	}
+	return p
+}
+
+func prootArgs(s Spec, dir string) []string {
+	a := []string{prootPath, "-r", s.Root, "--link2symlink", "--kill-on-exit"}
+	if s.AsRoot {
+		a = append(a, "-0")
+	}
+	binds := []string{"/dev", "/proc", "/sys"}
+	if !s.Isolate {
+		binds = append(binds, "/tmp")
+		if home, _ := os.UserHomeDir(); home != "" {
+			binds = append(binds, home)
+		}
+		if rd := os.Getenv("XDG_RUNTIME_DIR"); rd != "" {
+			binds = append(binds, rd)
+		}
+		binds = append(binds, "/etc/passwd", "/etc/group")
+		if s.Termux {
+			binds = append(binds, "/storage", "/sdcard", "/data/data/com.termux", "/system", "/apex", "/linkerconfig/ld.config.txt")
+		}
+		a = append(a, "-w", dir)
+	} else {
+		a = append(a, "-w", "/")
+	}
+	for _, f := range []string{"/etc/resolv.conf", "/etc/hosts"} {
+		binds = append(binds, f)
+	}
+	for _, b := range binds {
+		if exists(b) {
+			a = append(a, "-b", b)
+		}
+	}
+	if s.Termux && !exists("/etc/resolv.conf") {
+		// Android has no /etc/resolv.conf: provide Termux's copy if present
+		if p := os.Getenv("PREFIX") + "/etc/resolv.conf"; exists(p) {
+			a = append(a, "-b", p+":/etc/resolv.conf")
+		}
+	}
+	return a
+}
+
+// directCmd runs the program through the store's ELF interpreter with an
+// explicit library path. No isolation: absolute paths refer to the host.
+func directCmd(s Spec, env []string, dir string) (*exec.Cmd, error) {
+	prog, err := Which(s.Root, s.Argv[0])
+	if err != nil {
+		return nil, err
+	}
+	interp, err := ElfInterp(prog)
+	var argv []string
+	if err == nil && interp != "" {
+		ld, err := archive.ResolveAll(s.Root, strings.TrimPrefix(interp, "/"))
+		if err != nil {
+			return nil, err
+		}
+		argv = []string{ld, "--library-path", strings.Join(LibDirs(s.Root), ":"), "--argv0", s.Argv[0], prog}
+	} else {
+		argv = []string{prog} // static binary or script
+	}
+	argv = append(argv, s.Argv[1:]...)
+	cmd := exec.Command(argv[0], argv[1:]...)
+	var penv []string
+	for _, e := range env {
+		if strings.HasPrefix(e, "PATH=") {
+			var dirs []string
+			for _, d := range strings.Split(storePath, ":") {
+				dirs = append(dirs, filepath.Join(s.Root, d))
+			}
+			e = "PATH=" + strings.Join(dirs, ":") + ":" + os.Getenv("PATH")
+		}
+		penv = append(penv, e)
+	}
+	cmd.Env = penv
+	cmd.Dir = dir
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = pick(s.Stdin, os.Stdin), pick(s.Stdout, os.Stdout), pick(s.Stderr, os.Stderr)
+	return cmd, nil
+}
+
+// Which finds cmd in the store's PATH and returns the host path.
+func Which(root, cmd string) (string, error) {
+	if strings.Contains(cmd, "/") {
+		return archive.ResolveAll(root, strings.TrimPrefix(cmd, "/"))
+	}
+	for _, d := range strings.Split(storePath, ":") {
+		r, err := archive.ResolveAll(root, strings.TrimPrefix(d, "/")+"/"+cmd)
+		if err != nil {
+			continue
+		}
+		if fi, err := os.Stat(r); err == nil && !fi.IsDir() && fi.Mode()&0o111 != 0 {
+			return r, nil
+		}
+	}
+	return "", fmt.Errorf("%s: command not found in store", cmd)
+}
+
+// LibDirs lists library directories of a store (ld.so.conf + defaults).
+func LibDirs(root string) []string {
+	var dirs []string
+	seen := map[string]bool{}
+	add := func(d string) {
+		d = strings.TrimSpace(d)
+		if d == "" || seen[d] {
+			return
+		}
+		seen[d] = true
+		if p, err := archive.ResolveAll(root, strings.TrimPrefix(d, "/")); err == nil {
+			if exists(p) {
+				dirs = append(dirs, p)
+			}
+		}
+	}
+	var readConf func(f string, depth int)
+	readConf = func(f string, depth int) {
+		if depth > 4 {
+			return
+		}
+		fh, err := os.Open(filepath.Join(root, f))
+		if err != nil {
+			return
+		}
+		defer fh.Close()
+		sc := bufio.NewScanner(fh)
+		for sc.Scan() {
+			l := strings.TrimSpace(sc.Text())
+			if i := strings.IndexByte(l, '#'); i >= 0 {
+				l = strings.TrimSpace(l[:i])
+			}
+			if strings.HasPrefix(l, "include ") {
+				pat := strings.TrimSpace(strings.TrimPrefix(l, "include "))
+				matches, _ := filepath.Glob(filepath.Join(root, pat))
+				for _, m := range matches {
+					rel, _ := filepath.Rel(root, m)
+					readConf(rel, depth+1)
+				}
+			} else if l != "" {
+				add(l)
+			}
+		}
+	}
+	readConf("etc/ld.so.conf", 0)
+	if b, err := os.ReadFile(filepath.Join(root, "etc/ld-musl-"+muslArch()+".path")); err == nil {
+		for _, d := range strings.FieldsFunc(string(b), func(r rune) bool { return r == ':' || r == '\n' }) {
+			add(d)
+		}
+	}
+	for _, d := range []string{"/lib", "/usr/lib", "/lib64", "/usr/lib64", "/usr/local/lib",
+		"/lib/x86_64-linux-gnu", "/usr/lib/x86_64-linux-gnu", "/lib/aarch64-linux-gnu", "/usr/lib/aarch64-linux-gnu",
+		"/lib/arm-linux-gnueabihf", "/usr/lib/arm-linux-gnueabihf", "/lib/i386-linux-gnu", "/usr/lib/i386-linux-gnu"} {
+		add(d)
+	}
+	return dirs
+}
+
+// Run executes spec and returns the exit code.
+func Run(kind Kind, s Spec) (int, error) {
+	cmd, err := Command(kind, s)
+	if err != nil {
+		return 127, err
+	}
+	if s.Exec {
+		path := cmd.Path
+		if err := syscall.Exec(path, cmd.Args, cmd.Env); err != nil {
+			return 126, err
+		}
+	}
+	err = cmd.Run()
+	var ee *exec.ExitError
+	if errors.As(err, &ee) {
+		return ee.ExitCode(), nil
+	}
+	if err != nil {
+		return 127, err
+	}
+	return 0, nil
+}
