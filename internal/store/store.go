@@ -146,9 +146,17 @@ func (s *Store) PlanInstall(ix *pkg.Index, reqs []version.Constraint, upgrade bo
 	}
 	if !s.State.Bootstrapped {
 		for _, n := range s.B.BaseSet(s.Src) {
-			if ix.Newest(n) != nil {
+			if ix.Newest(n) != nil && !plan.Base[n] {
 				all = append(all, version.Constraint{Name: n})
 				plan.Base[n] = true
+			}
+		}
+		if s.Src.Backend == "deb" && s.Src.Flavor != "termux" {
+			for _, p := range ix.Packages {
+				if p.Essential && !plan.Base[p.Name] && ix.Newest(p.Name) == p {
+					all = append(all, version.Constraint{Name: p.Name})
+					plan.Base[p.Name] = true
+				}
 			}
 		}
 	}
@@ -386,6 +394,8 @@ func (s *Store) applyFiles(plan *Plan, files map[string]string, o ApplyOpts) err
 		post = append(post, postItem{inst, phase})
 	}
 	s.writeHostFiles()
+	s.seedAccounts()
+	s.writeNativeDB(plan.Explicit)
 	if !o.NoScripts {
 		for _, it := range post {
 			if !s.runScripts(it.inst.Scripts, it.phase, nil) && it.phase == "post-upgrade" {
@@ -451,7 +461,8 @@ func (s *Store) prepareRoot() error {
 			return err
 		}
 	}
-	for _, d := range []string{"etc", "tmp", "var/tmp", "root", "dev", "proc", "sys", "run", "home"} {
+	for _, d := range []string{"etc", "tmp", "var/tmp", "root", "dev", "proc", "sys", "run", "home",
+		"usr/local/bin", "usr/local/sbin", "usr/local/lib", "usr/local/share", "usr/local/include"} {
 		os.MkdirAll(filepath.Join(s.Root, d), 0o755)
 	}
 	os.Chmod(filepath.Join(s.Root, "tmp"), 0o1777)
@@ -488,6 +499,29 @@ func (s *Store) writeHostFiles() {
 			os.Remove(dst)
 			os.WriteFile(dst, []byte("nameserver 1.1.1.1\nnameserver 8.8.8.8\n"), 0o644)
 		}
+	}
+}
+
+// seedAccounts makes sure root exists in the store's passwd/group files
+// (scripts chown files to root:root before the distro's own setup ran).
+func (s *Store) seedAccounts() {
+	seed := map[string][]string{
+		"etc/passwd": {"usr/share/base-passwd/passwd.master", "root:x:0:0:root:/root:/bin/sh\nnobody:x:65534:65534:nobody:/nonexistent:/usr/sbin/nologin\n"},
+		"etc/group":  {"usr/share/base-passwd/group.master", "root:x:0:\nnogroup:x:65534:\n"},
+	}
+	for f, src := range seed {
+		dst := filepath.Join(s.Root, f)
+		if b, err := os.ReadFile(dst); err == nil && strings.Contains(string(b), "root:") {
+			continue
+		}
+		if b, err := os.ReadFile(filepath.Join(s.Root, src[0])); err == nil {
+			os.WriteFile(dst, b, 0o644)
+			continue
+		}
+		os.WriteFile(dst, []byte(src[1]), 0o644)
+	}
+	if _, err := os.Stat(filepath.Join(s.Root, "etc/shadow")); err != nil {
+		os.WriteFile(filepath.Join(s.Root, "etc/shadow"), []byte("root:*:19000:0:99999:7:::\n"), 0o640)
 	}
 }
 
@@ -564,6 +598,7 @@ func (s *Store) Remove(plan *Plan, o ApplyOpts) error {
 			return err
 		}
 	}
+	s.writeNativeDB(nil)
 	s.State.Pending = nil
 	s.State.Generation++
 	if err := s.Save(); err != nil {

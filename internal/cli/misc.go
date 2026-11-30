@@ -372,7 +372,7 @@ func cmdRollback(a *App) error {
 	}
 	for _, inst := range st.State.Packages {
 		if inst.Explicit {
-			export.Shims(a.Global, a.Cfg.Paths, s.Name, inst.Pkg.Name, export.Commands(inst.Files), false)
+			export.Shims(a.Global, a.Cfg.Paths, s.Name, inst.Pkg.Name, export.Commands(commandFiles(st, inst)), false)
 		}
 	}
 	return a.saveGlobal()

@@ -186,6 +186,13 @@ func baseEnv(s Spec) []string {
 		env = append(env, "HOME=/root", "TERM=dumb", "LANG=C.UTF-8")
 		env = append(env, "DEBIAN_FRONTEND=noninteractive", "DPKG_MAINTSCRIPT_NAME=lpm")
 	}
+	if os.Getenv("TZ") == "" {
+		if t, err := os.Readlink("/etc/localtime"); err == nil {
+			if i := strings.Index(t, "zoneinfo/"); i >= 0 {
+				env = append(env, "TZ="+t[i+len("zoneinfo/"):])
+			}
+		}
+	}
 	env = append(env, "PATH="+storePath, "LPM_STORE=1")
 	return append(env, s.Env...)
 }
@@ -198,17 +205,27 @@ func bwrapArgs(s Spec, dir string) []string {
 	if s.AsRoot {
 		a = append(a, "--unshare-user", "--uid", "0", "--gid", "0")
 	}
-	for _, f := range []string{"/etc/resolv.conf", "/etc/hosts", "/etc/localtime"} {
-		if exists(f) {
-			a = append(a, "--ro-bind-try", realOr(f), f)
+	hostFiles := []string{"/etc/resolv.conf", "/etc/hosts", "/etc/localtime"}
+	if s.Isolate {
+		hostFiles = []string{"/etc/resolv.conf"}
+	}
+	for _, f := range hostFiles {
+		if !exists(f) {
+			continue
 		}
+		// a symlink inside the store (possibly dangling) cannot be a mount
+		// target; keep the store's own file in that case.
+		if isSymlink(filepath.Join(s.Root, f)) {
+			continue
+		}
+		a = append(a, "--ro-bind-try", realOr(f), f)
 	}
 	if s.Isolate {
 		a = append(a, "--tmpfs", "/tmp", "--chdir", "/")
 		return append(a, "--")
 	}
 	for _, f := range []string{"/etc/passwd", "/etc/group", "/etc/machine-id"} {
-		if exists(f) {
+		if exists(f) && !isSymlink(filepath.Join(s.Root, f)) {
 			a = append(a, "--ro-bind-try", f, f)
 		}
 	}
@@ -417,4 +434,9 @@ func Run(kind Kind, s Spec) (int, error) {
 		return 127, err
 	}
 	return 0, nil
+}
+
+func isSymlink(p string) bool {
+	fi, err := os.Lstat(p)
+	return err == nil && fi.Mode()&os.ModeSymlink != 0
 }
