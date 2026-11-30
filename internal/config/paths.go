@@ -1,0 +1,104 @@
+package config
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+// Paths holds every filesystem location lpm uses.
+type Paths struct {
+	Config       string // directory with lpm.toml
+	Data         string // stores, db
+	Cache        string // downloads, parsed indexes
+	Bin          string // shim directory
+	Apps         string // .desktop export directory
+	Icons        string // icon export directory
+	Termux       bool
+	Root         bool // system-wide mode
+	TermuxPrefix string
+}
+
+// IsTermux reports whether lpm runs inside Termux on Android.
+func IsTermux() bool {
+	if os.Getenv("LPM_FAKE_TERMUX") == "1" {
+		return true
+	}
+	if os.Getenv("TERMUX_VERSION") != "" {
+		return true
+	}
+	return strings.Contains(os.Getenv("PREFIX"), "com.termux")
+}
+
+// TermuxPrefix is Termux's usr prefix.
+const TermuxPrefix = "/data/data/com.termux/files/usr"
+
+// DefaultPaths resolves paths for the current environment. LPM_ROOT puts
+// everything under a single directory (used by tests and portable installs).
+func DefaultPaths() Paths {
+	home, _ := os.UserHomeDir()
+	if r := os.Getenv("LPM_ROOT"); r != "" {
+		r, _ = filepath.Abs(r)
+		return Paths{
+			Config: filepath.Join(r, "etc"), Data: filepath.Join(r, "data"), Cache: filepath.Join(r, "cache"),
+			Bin: filepath.Join(r, "bin"), Apps: filepath.Join(r, "share/applications"), Icons: filepath.Join(r, "share/icons"),
+			Termux: IsTermux(), TermuxPrefix: termuxPrefix(),
+		}
+	}
+	if IsTermux() {
+		p := termuxPrefix()
+		return Paths{
+			Config: filepath.Join(p, "etc/lpm"), Data: filepath.Join(p, "var/lib/lpm"), Cache: filepath.Join(p, "var/cache/lpm"),
+			Bin: filepath.Join(p, "bin"), Apps: filepath.Join(p, "share/applications"), Icons: filepath.Join(p, "share/icons"),
+			Termux: true, TermuxPrefix: p,
+		}
+	}
+	if os.Geteuid() == 0 && os.Getenv("LPM_USER_MODE") == "" {
+		return Paths{
+			Config: "/etc/lpm", Data: "/var/lib/lpm", Cache: "/var/cache/lpm",
+			Bin: "/usr/local/bin", Apps: "/usr/local/share/applications", Icons: "/usr/local/share/icons",
+			Root: true,
+		}
+	}
+	return Paths{
+		Config: xdg("XDG_CONFIG_HOME", filepath.Join(home, ".config"), "lpm"),
+		Data:   xdg("XDG_DATA_HOME", filepath.Join(home, ".local/share"), "lpm"),
+		Cache:  xdg("XDG_CACHE_HOME", filepath.Join(home, ".cache"), "lpm"),
+		Bin:    filepath.Join(home, ".local/bin"),
+		Apps:   xdg("XDG_DATA_HOME", filepath.Join(home, ".local/share"), "applications"),
+		Icons:  xdg("XDG_DATA_HOME", filepath.Join(home, ".local/share"), "icons"),
+	}
+}
+
+func termuxPrefix() string {
+	if p := os.Getenv("PREFIX"); p != "" {
+		return p
+	}
+	return TermuxPrefix
+}
+
+func xdg(env, def, sub string) string {
+	if v := os.Getenv(env); v != "" {
+		return filepath.Join(v, sub)
+	}
+	return filepath.Join(def, sub)
+}
+
+// Ensure creates all directories.
+func (p Paths) Ensure() error {
+	for _, d := range []string{p.Config, p.Data, p.Cache, p.Bin} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (p Paths) ConfigFile() string         { return filepath.Join(p.Config, "lpm.toml") }
+func (p Paths) StoresDir() string          { return filepath.Join(p.Data, "stores") }
+func (p Paths) StoreDir(src string) string { return filepath.Join(p.Data, "stores", src) }
+func (p Paths) DBFile() string             { return filepath.Join(p.Data, "db.json") }
+func (p Paths) LockFile() string           { return filepath.Join(p.Data, "lock") }
+func (p Paths) IndexDir() string           { return filepath.Join(p.Cache, "index") }
+func (p Paths) PkgCacheDir() string        { return filepath.Join(p.Cache, "pkgs") }
+func (p Paths) HTTPCacheDir() string       { return filepath.Join(p.Cache, "http") }
