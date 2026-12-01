@@ -42,9 +42,26 @@ Status of the roadmap in ROADMAP.md. Updated as work lands.
   fzf (alpine) install and run; recovery from transactions interrupted by a full disk works;
   a real upgrade (Alpine v3.23 → latest-stable) works.
 
-## Open
-- Package signature checks for rpm / pacman `.sig` / xbps `.sig2` (metadata hashes are checked).
-- pacman `.files` / Debian `Contents` for routing and searching by file before install.
-- Merged native search results (reuse lpm backends with the host's repo config).
-- Run on a real Android device and real ARM hardware.
-- Release binaries + install.sh.
+## Since then (2026-12-01, second round)
+- Package signatures: pacman %PGPSIG% (Arch, Arch Linux ARM), rpm header signatures incl. OpenPGP v3
+  (Fedora, openSUSE) chained to the payload digest, xbps .sig2 (Void, fingerprint-checked key).
+- `lpm provides`: command index for every source; path/glob search over Contents, .files and
+  filelists (`lpm update --files`); "provided by" hints when a package name is unknown.
+- `lpm search` merges the host package manager's packages (read from its own metadata).
+- Code review: 11 fixes (whole-store resolution, script sandbox under root, stalled downloads,
+  packages dropped upstream, partial-state saving, hardlink confinement, script timeouts, no host
+  command shadowing, apk `~`, dry-run side effects, fd leak).
+
+## Open (priority order)
+1. Real-hardware testing: Android/Termux phone and an arm64 board.
+2. Offline end-to-end CLI tests (fixture repos via httptest).
+3. Release pipeline: binaries, checksums, signature, install.sh.
+4. Format-correct upgrade arguments for maintainer scripts.
+5. Downgrade protection for unsigned Arch/Void databases.
+6. `lpm remove` should require `native:`/--native for host packages.
+7. Harden proot script runs when lpm is real root.
+8. Restore file ownership after a takeover is undone.
+9. Resolve arch-specific source URLs at run time (portable config).
+10. Self-locating shims; 11. leaner full indexes; 12. cross-store file dedupe.
+Ideas (command-not-found hook, lpm outdated, holds, lockfile, AUR, Flatpak/AppImage, TUI, qemu for
+x86 apps on ARM, more sources, …) are tracked in the "lpm — open work and ideas" doc.
