@@ -50,16 +50,22 @@ func repoBase(src *config.Source, repo string) string {
 // Sync fetches APKINDEX.tar.gz for each component.
 func (b Backend) Sync(ctx context.Context, env *backend.Env, src *config.Source) (*pkg.Index, error) {
 	ix := &pkg.Index{Source: src.Name, Backend: "apk", Flavor: src.Flavor, Arch: src.ArchName(), Updated: time.Now()}
+	dests := map[string]string{}
 	for _, repo := range src.Components {
-		base := repoBase(src, repo)
 		var urls []string
 		for _, u := range src.BaseURLs() {
 			urls = append(urls, fmt.Sprintf("%s/%s/%s/%s/APKINDEX.tar.gz", strings.TrimRight(src.Expand(u, repo), "/"), src.Suite, repo, src.ArchName()))
 		}
-		dest := backend.HTTPCache(env.Paths, src.Name, repo+"-APKINDEX.tar.gz")
-		if _, err := env.Fetch.Fetch(ctx, urls, dest, fetch.Opts{Conditional: true, Label: src.Name + "/" + repo}); err != nil {
+		dests[repo] = backend.HTTPCache(env.Paths, src.Name, repo+"-APKINDEX.tar.gz")
+		if err := env.FetchMeta(ctx, urls, dests[repo], fetch.Opts{Conditional: true, Label: src.Name + "/" + repo}); err != nil {
 			return nil, err
 		}
+	}
+	if env.Unchanged() {
+		return nil, backend.ErrUnchanged
+	}
+	for _, repo := range src.Components {
+		dest := dests[repo]
 		data, err := os.ReadFile(dest)
 		if err != nil {
 			return nil, err
@@ -69,6 +75,7 @@ func (b Backend) Sync(ctx context.Context, env *backend.Env, src *config.Source)
 			os.Remove(dest + ".meta")
 			return nil, fmt.Errorf("%s/%s: %w", src.Name, repo, err)
 		}
+		base := repoBase(src, repo)
 		for _, p := range pkgs {
 			p.Source, p.Repo, p.BaseURL = src.Name, repo, base
 		}

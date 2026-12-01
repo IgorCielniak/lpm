@@ -60,9 +60,15 @@ func (b Backend) Sync(ctx context.Context, env *backend.Env, src *config.Source)
 			urls = append(urls, base+"/"+a+"-repodata")
 		}
 		dest := backend.HTTPCache(env.Paths, src.Name, repo+a+"-repodata")
-		if _, err := env.Fetch.Fetch(ctx, urls, dest, fetch.Opts{Conditional: true, Label: src.Name}); err != nil {
+		if err := env.FetchMeta(ctx, urls, dest, fetch.Opts{Conditional: true, Label: src.Name}); err != nil {
 			return nil, err
 		}
+	}
+	if env.Unchanged() {
+		return nil, backend.ErrUnchanged
+	}
+	for _, repo := range repos {
+		dest := backend.HTTPCache(env.Paths, src.Name, repo+a+"-repodata")
 		f, err := os.Open(dest)
 		if err != nil {
 			return nil, err

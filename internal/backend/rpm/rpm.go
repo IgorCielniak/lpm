@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -50,42 +51,179 @@ type repomd struct {
 func (b Backend) Sync(ctx context.Context, env *backend.Env, src *config.Source) (*pkg.Index, error) {
 	a := src.ArchName()
 	ix := &pkg.Index{Source: src.Name, Backend: "rpm", Flavor: src.Flavor, Arch: a, Updated: time.Now()}
-	var bases []string
-	for _, u := range src.BaseURLs() {
-		bases = append(bases, src.Expand(u, ""))
+	repos := src.Components
+	if len(repos) == 0 {
+		repos = []string{""}
 	}
-	urls := func(rel string) []string {
-		var out []string
-		for _, b := range bases {
-			out = append(out, b+"/"+rel)
+	var fetched []*fetchedRepo
+	for i, repo := range repos {
+		repo = src.Expand(repo, "")
+		bases, mdSum := b.mirrors(ctx, env, src, repo, i == 0)
+		if len(bases) == 0 {
+			return nil, fmt.Errorf("%s: no mirrors for %s", src.Name, repo)
 		}
-		return out
-	}
-	mdPath := backend.HTTPCache(env.Paths, src.Name, "repomd.xml")
-	if _, err := env.Fetch.Fetch(ctx, urls("repodata/repomd.xml"), mdPath, fetch.Opts{Conditional: true}); err != nil {
-		return nil, err
-	}
-	raw, err := os.ReadFile(mdPath)
-	if err != nil {
-		return nil, err
-	}
-	var md repomd
-	if err := xml.Unmarshal(raw, &md); err != nil {
-		os.Remove(mdPath + ".meta")
-		return nil, fmt.Errorf("repomd.xml: %w", err)
-	}
-	for _, d := range md.Data {
-		if d.Type != "primary" {
-			continue
-		}
-		dest := backend.HTTPCache(env.Paths, src.Name, "primary"+ext(d.Location.Href))
-		sum := strings.ToLower(d.Checksum.Type) + ":" + strings.TrimSpace(d.Checksum.Value)
-		if d.Checksum.Type == "sha" {
-			sum = "sha1:" + strings.TrimSpace(d.Checksum.Value)
-		}
-		if _, err := env.Fetch.Fetch(ctx, urls(d.Location.Href), dest, fetch.Opts{Checksum: sum, Size: d.Size, Label: src.Name}); err != nil {
+		fr, err := fetchRepo(ctx, env, src, repo, bases, mdSum)
+		if err != nil {
+			if repo != "" {
+				return nil, fmt.Errorf("%s: %w", repo, err)
+			}
 			return nil, err
 		}
+		fetched = append(fetched, fr)
+	}
+	if env.Unchanged() {
+		return nil, backend.ErrUnchanged
+	}
+	for _, fr := range fetched {
+		pkgs, err := parseRepo(src, fr)
+		if err != nil {
+			return nil, err
+		}
+		ix.Packages = append(ix.Packages, pkgs...)
+	}
+	if len(ix.Packages) == 0 {
+		return nil, errors.New("no packages in primary metadata")
+	}
+	return ix, nil
+}
+
+// mirrors returns repo base URLs (best first) and, when a metalink was used,
+// the expected repomd.xml checksum.
+func (b Backend) mirrors(ctx context.Context, env *backend.Env, src *config.Source, repo string, primary bool) ([]string, string) {
+	var bases []string
+	sum := ""
+	if src.Metalink != "" {
+		u := src.Expand(src.Metalink, repo)
+		if data, err := env.Fetch.GetBytes(ctx, []string{u}); err == nil {
+			ml, s, err := ParseMetalink(data)
+			if err == nil {
+				bases, sum = ml, s
+			} else {
+				env.Warnf("%s: metalink: %v", src.Name, err)
+			}
+		} else {
+			env.Warnf("%s: metalink unavailable (%v); using %s", src.Name, err, src.URL)
+		}
+		if len(bases) > 5 {
+			bases = bases[:5]
+		}
+	}
+	if len(bases) == 0 && (primary || src.Metalink == "") {
+		for _, u := range src.BaseURLs() {
+			bases = append(bases, src.Expand(u, repo))
+		}
+	}
+	return bases, sum
+}
+
+type metalink struct {
+	Files []struct {
+		Name   string `xml:"name,attr"`
+		Hashes []struct {
+			Type  string `xml:"type,attr"`
+			Value string `xml:",chardata"`
+		} `xml:"verification>hash"`
+		URLs []struct {
+			Protocol   string `xml:"protocol,attr"`
+			Preference int    `xml:"preference,attr"`
+			Value      string `xml:",chardata"`
+		} `xml:"resources>url"`
+	} `xml:"files>file"`
+}
+
+// ParseMetalink extracts https mirror base URLs (by preference) and the
+// sha256 of repomd.xml from a MirrorManager metalink.
+func ParseMetalink(data []byte) ([]string, string, error) {
+	var ml metalink
+	if err := xml.Unmarshal(data, &ml); err != nil {
+		return nil, "", err
+	}
+	for _, f := range ml.Files {
+		if f.Name != "repomd.xml" {
+			continue
+		}
+		sum := ""
+		for _, h := range f.Hashes {
+			if h.Type == "sha256" {
+				sum = "sha256:" + strings.TrimSpace(h.Value)
+			}
+		}
+		urls := f.URLs
+		sort.SliceStable(urls, func(i, j int) bool { return urls[i].Preference > urls[j].Preference })
+		var bases []string
+		for _, u := range urls {
+			v := strings.TrimSpace(u.Value)
+			if u.Protocol != "https" || !strings.HasSuffix(v, "/repodata/repomd.xml") {
+				continue
+			}
+			bases = append(bases, strings.TrimSuffix(v, "/repodata/repomd.xml"))
+		}
+		if len(bases) == 0 {
+			return nil, "", errors.New("no https mirrors listed")
+		}
+		return bases, sum, nil
+	}
+	return nil, "", errors.New("no repomd.xml entry")
+}
+
+type fetchedRepo struct {
+	repo, base string
+	primaries  []string
+}
+
+// fetchRepo downloads one rpm-md repository's metadata from the first
+// working mirror.
+func fetchRepo(ctx context.Context, env *backend.Env, src *config.Source, repo string, bases []string, mdSum string) (*fetchedRepo, error) {
+	tag := repo
+	if tag == "" {
+		tag = "main"
+	}
+	var lastErr error
+	for _, base := range bases {
+		mdPath := backend.HTTPCache(env.Paths, src.Name, tag+"-repomd.xml")
+		if err := env.FetchMeta(ctx, []string{base + "/repodata/repomd.xml"}, mdPath, fetch.Opts{Checksum: mdSum, Conditional: mdSum == ""}); err != nil {
+			lastErr = err
+			env.Logf("%s: %s: %v", src.Name, base, err)
+			continue
+		}
+		raw, err := os.ReadFile(mdPath)
+		if err != nil {
+			return nil, err
+		}
+		var md repomd
+		if err := xml.Unmarshal(raw, &md); err != nil {
+			os.Remove(mdPath + ".meta")
+			lastErr = fmt.Errorf("repomd.xml: %w", err)
+			continue
+		}
+		fr := &fetchedRepo{repo: repo, base: base}
+		ok := true
+		for _, d := range md.Data {
+			if d.Type != "primary" {
+				continue
+			}
+			dest := backend.HTTPCache(env.Paths, src.Name, tag+"-primary"+ext(d.Location.Href))
+			sum := strings.ToLower(d.Checksum.Type) + ":" + strings.TrimSpace(d.Checksum.Value)
+			if d.Checksum.Type == "sha" {
+				sum = "sha1:" + strings.TrimSpace(d.Checksum.Value)
+			}
+			if err := env.FetchMeta(ctx, []string{base + "/" + d.Location.Href}, dest, fetch.Opts{Checksum: sum, Size: d.Size, Label: src.Name}); err != nil {
+				lastErr, ok = err, false
+				break
+			}
+			fr.primaries = append(fr.primaries, dest)
+		}
+		if ok {
+			return fr, nil
+		}
+	}
+	return nil, lastErr
+}
+
+func parseRepo(src *config.Source, fr *fetchedRepo) ([]*pkg.Package, error) {
+	a := src.ArchName()
+	var out []*pkg.Package
+	for _, dest := range fr.primaries {
 		f, err := os.Open(dest)
 		if err != nil {
 			return nil, err
@@ -102,14 +240,11 @@ func (b Backend) Sync(ctx context.Context, env *backend.Env, src *config.Source)
 			return nil, fmt.Errorf("primary.xml: %w", err)
 		}
 		for _, p := range pkgs {
-			p.Source, p.BaseURL = src.Name, bases[0]
+			p.Source, p.BaseURL, p.Repo = src.Name, fr.base, fr.repo
 		}
-		ix.Packages = append(ix.Packages, pkgs...)
+		out = append(out, pkgs...)
 	}
-	if len(ix.Packages) == 0 {
-		return nil, errors.New("no packages in primary metadata")
-	}
-	return ix, nil
+	return out, nil
 }
 
 func ext(href string) string {
@@ -222,67 +357,155 @@ func richDep(s string) []pkg.Dep {
 
 // ParsePrimary streams primary.xml, keeping packages for the given arches.
 func ParsePrimary(r io.Reader, arches map[string]bool) ([]*pkg.Package, error) {
+	return parsePrimaryFast(r, arches)
+}
+
+// parsePrimaryStd is the encoding/xml reference implementation, kept for
+// cross-checking the fast scanner in tests.
+func parsePrimaryStd(r io.Reader, arches map[string]bool) ([]*pkg.Package, error) {
 	dec := xml.NewDecoder(bufio.NewReaderSize(r, 1<<20))
 	var out []*pkg.Package
+	var x *xPkg
+	var text *string // destination for character data
+	var buf []byte
+	var list *[]xEntry
+	attr := func(se xml.StartElement, name string) string {
+		for _, a := range se.Attr {
+			if a.Name.Local == name {
+				return a.Value
+			}
+		}
+		return ""
+	}
 	for {
-		tok, err := dec.Token()
+		tok, err := dec.RawToken()
 		if err == io.EOF {
 			return out, nil
 		}
 		if err != nil {
 			return out, err
 		}
-		se, ok := tok.(xml.StartElement)
-		if !ok || se.Name.Local != "package" {
-			continue
-		}
-		var x xPkg
-		if err := dec.DecodeElement(&x, &se); err != nil {
-			return out, err
-		}
-		if arches != nil && !arches[x.Arch] {
-			continue
-		}
-		p := &pkg.Package{
-			Name: x.Name, Arch: x.Arch, Version: evr(x.Version.Epoch, x.Version.Ver, x.Version.Rel),
-			Description: x.Summary, URL: x.URL, Maintainer: x.Packager, License: x.Format.License,
-			Section: x.Format.Group, Size: x.Size.Package, InstalledSize: x.Size.Installed,
-			Filename: x.Location.Href, Files: x.Format.Files,
-		}
-		ct := strings.ToLower(x.Checksum.Type)
-		if ct == "sha" {
-			ct = "sha1"
-		}
-		p.Checksum = ct + ":" + strings.TrimSpace(x.Checksum.Value)
-		if s := x.Format.SourceRPM; s != "" {
-			p.Origin = strings.TrimSuffix(s, ".src.rpm")
-		}
-		for _, e := range x.Format.Provides {
-			p.Provides = append(p.Provides, entryAtom(e))
-		}
-		for _, f := range x.Format.Files {
-			p.Provides = append(p.Provides, version.Constraint{Name: f})
-		}
-		seen := map[string]bool{}
-		for _, e := range x.Format.Requires {
-			if strings.HasPrefix(e.Name, "rpmlib(") || seen[e.Name] {
+		switch t := tok.(type) {
+		case xml.StartElement:
+			if x == nil {
+				if t.Name.Local == "package" {
+					x = &xPkg{}
+				}
 				continue
 			}
-			seen[e.Name] = true
-			if strings.HasPrefix(e.Name, "(") {
-				p.Depends = append(p.Depends, richDep(e.Name)...)
+			text = nil
+			switch t.Name.Space + ":" + t.Name.Local {
+			case ":name":
+				text = &x.Name
+			case ":arch":
+				text = &x.Arch
+			case ":summary":
+				text = &x.Summary
+			case ":url":
+				text = &x.URL
+			case ":packager":
+				text = &x.Packager
+			case ":checksum":
+				x.Checksum.Type = attr(t, "type")
+				text = &x.Checksum.Value
+			case ":version":
+				x.Version.Epoch, x.Version.Ver, x.Version.Rel = attr(t, "epoch"), attr(t, "ver"), attr(t, "rel")
+			case ":size":
+				x.Size.Package, _ = strconv.ParseInt(attr(t, "package"), 10, 64)
+				x.Size.Installed, _ = strconv.ParseInt(attr(t, "installed"), 10, 64)
+			case ":location":
+				x.Location.Href = attr(t, "href")
+			case "rpm:license":
+				text = &x.Format.License
+			case "rpm:group":
+				text = &x.Format.Group
+			case "rpm:sourcerpm":
+				text = &x.Format.SourceRPM
+			case "rpm:provides":
+				list = &x.Format.Provides
+			case "rpm:requires":
+				list = &x.Format.Requires
+			case "rpm:conflicts":
+				list = &x.Format.Conflicts
+			case "rpm:obsoletes":
+				list = &x.Format.Obsoletes
+			case "rpm:recommends", "rpm:suggests", "rpm:supplements", "rpm:enhances":
+				list = nil
+			case "rpm:entry":
+				if list != nil {
+					*list = append(*list, xEntry{Name: attr(t, "name"), Flags: attr(t, "flags"),
+						Epoch: attr(t, "epoch"), Ver: attr(t, "ver"), Rel: attr(t, "rel")})
+				}
+			case ":file":
+				x.Format.Files = append(x.Format.Files, "")
+				text = &x.Format.Files[len(x.Format.Files)-1]
+			}
+			buf = buf[:0]
+		case xml.CharData:
+			if text != nil {
+				buf = append(buf, t...)
+			}
+		case xml.EndElement:
+			if x == nil {
 				continue
 			}
-			p.Depends = append(p.Depends, pkg.Dep{entryAtom(e)})
+			if text != nil {
+				*text = string(buf)
+				text = nil
+			}
+			switch t.Name.Local {
+			case "provides", "requires", "conflicts", "obsoletes", "recommends", "suggests", "supplements", "enhances":
+				list = nil
+			case "package":
+				if arches == nil || arches[x.Arch] {
+					out = append(out, xpkgToPkg(x))
+				}
+				x = nil
+			}
 		}
-		for _, e := range x.Format.Conflicts {
-			p.Conflicts = append(p.Conflicts, entryAtom(e))
-		}
-		for _, e := range x.Format.Obsoletes {
-			p.Replaces = append(p.Replaces, entryAtom(e))
-		}
-		out = append(out, p)
 	}
+}
+
+func xpkgToPkg(x *xPkg) *pkg.Package {
+	p := &pkg.Package{
+		Name: x.Name, Arch: x.Arch, Version: evr(x.Version.Epoch, x.Version.Ver, x.Version.Rel),
+		Description: x.Summary, URL: x.URL, Maintainer: x.Packager, License: x.Format.License,
+		Section: x.Format.Group, Size: x.Size.Package, InstalledSize: x.Size.Installed,
+		Filename: x.Location.Href, Files: x.Format.Files,
+	}
+	ct := strings.ToLower(x.Checksum.Type)
+	if ct == "sha" {
+		ct = "sha1"
+	}
+	p.Checksum = ct + ":" + strings.TrimSpace(x.Checksum.Value)
+	if s := x.Format.SourceRPM; s != "" {
+		p.Origin = strings.TrimSuffix(s, ".src.rpm")
+	}
+	for _, e := range x.Format.Provides {
+		p.Provides = append(p.Provides, entryAtom(e))
+	}
+	for _, f := range x.Format.Files {
+		p.Provides = append(p.Provides, version.Constraint{Name: f})
+	}
+	seen := map[string]bool{}
+	for _, e := range x.Format.Requires {
+		if strings.HasPrefix(e.Name, "rpmlib(") || seen[e.Name] {
+			continue
+		}
+		seen[e.Name] = true
+		if strings.HasPrefix(e.Name, "(") {
+			p.Depends = append(p.Depends, richDep(e.Name)...)
+			continue
+		}
+		p.Depends = append(p.Depends, pkg.Dep{entryAtom(e)})
+	}
+	for _, e := range x.Format.Conflicts {
+		p.Conflicts = append(p.Conflicts, entryAtom(e))
+	}
+	for _, e := range x.Format.Obsoletes {
+		p.Replaces = append(p.Replaces, entryAtom(e))
+	}
+	return p
 }
 
 // ---------------------------------------------------------------- .rpm files
