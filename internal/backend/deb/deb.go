@@ -217,6 +217,17 @@ func stripClearsign(b []byte) []byte {
 	return []byte(s)
 }
 
+// ParsePackages parses a Packages file (as found in /var/lib/apt/lists).
+func ParsePackages(r io.Reader) ([]*pkg.Package, error) {
+	var out []*pkg.Package
+	err := ParseStanzas(r, func(s Stanza) {
+		if p := stanzaToPkg(s); p != nil {
+			out = append(out, p)
+		}
+	})
+	return out, err
+}
+
 func stanzaToPkg(s Stanza) *pkg.Package {
 	if s["Package"] == "" || s["Filename"] == "" {
 		return nil

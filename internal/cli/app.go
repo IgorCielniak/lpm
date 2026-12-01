@@ -20,6 +20,7 @@ import (
 	"github.com/IgorCielniak/lpm/internal/config"
 	"github.com/IgorCielniak/lpm/internal/db"
 	"github.com/IgorCielniak/lpm/internal/fetch"
+	"github.com/IgorCielniak/lpm/internal/hostindex"
 	"github.com/IgorCielniak/lpm/internal/native"
 	"github.com/IgorCielniak/lpm/internal/pkg"
 	"github.com/IgorCielniak/lpm/internal/runtime"
@@ -39,6 +40,8 @@ type App struct {
 
 	nativeOnce sync.Once
 	nativeDet  *native.Detection
+	nativeSum  *pkg.Summary
+	nativeSumT bool
 	lock       *db.Lock
 	indexes    map[string]*pkg.Index
 }
@@ -313,8 +316,39 @@ func (a *App) preload(srcs []*config.Source) {
 	wg.Wait()
 }
 
+// nativeSummary returns the native repositories' summary (nil if the
+// manager's metadata cannot be read). Loaded once per invocation.
+func (a *App) nativeSummary() *pkg.Summary {
+	if a.nativeSumT {
+		return a.nativeSum
+	}
+	a.nativeSumT = true
+	if d := a.Native(); d.Manager != nil {
+		if sm, err := hostindex.Summary(d.Manager, a.Cfg.Paths); err == nil {
+			a.nativeSum = sm
+		} else {
+			a.Env.Logf("native index: %v", err)
+		}
+	}
+	return a.nativeSum
+}
+
+// nativeSelected reports whether -s includes "native" (or is absent).
+func (a *App) nativeSelected() bool {
+	sel := a.Opts.Value("s", "source")
+	if sel == "" {
+		return true
+	}
+	for _, n := range strings.Split(sel, ",") {
+		if strings.TrimSpace(n) == "native" {
+			return true
+		}
+	}
+	return false
+}
+
 // sourcesFor returns the sources selected by -s (comma separated) or all
-// enabled ones.
+// enabled ones. "native" in the list is accepted and skipped.
 func (a *App) sourcesFor() ([]*config.Source, error) {
 	sel := a.Opts.Value("s", "source")
 	if sel == "" {
@@ -322,6 +356,9 @@ func (a *App) sourcesFor() ([]*config.Source, error) {
 	}
 	var out []*config.Source
 	for _, n := range strings.Split(sel, ",") {
+		if strings.TrimSpace(n) == "native" {
+			continue
+		}
 		s := a.Cfg.Source(strings.TrimSpace(n))
 		if s == nil {
 			return nil, fmt.Errorf("unknown source %q (see `lpm sources`)", n)

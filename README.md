@@ -45,6 +45,12 @@ modules, udev rules, systemd units or similar cannot work from a store. lpm dete
 names across distributions (`nvidia-dkms` → `nvidia-kernel-dkms` on Debian,
 `build-essential` → `base-devel` on Arch, `libssl-dev` → `openssl-devel` on Fedora, …).
 
+`lpm search` merges the host's packages into the results (labelled `apt/`, `pacman/`, … with
+`[installed]` markers). lpm reads the host's own repository metadata — apt lists, pacman sync
+databases, apk/dnf/zypper/xbps caches — so this costs no network and no root; for managers
+without readable metadata (emerge, nix, …) their own search command runs instead.
+`--no-native` or `search_native = false` turns it off.
+
 The native package manager is detected automatically: Termux `pkg`, apt, dnf, yum,
 zypper, pacman, apk, xbps, emerge, eopkg, nix, rpm-ostree (image-based Fedora), swupd.
 Privilege escalation uses sudo, doas, run0 or pkexec.
@@ -73,7 +79,7 @@ lpm update      # download package indexes (takes ~15 s the first time)
 
 ```
 lpm update [source...]              refresh indexes (--files: also file lists; --native: also the host)
-lpm search <query> [--exact]        search every enabled source
+lpm search <query> [--exact]        search every enabled source and the host package manager
 lpm info <pkg>                      details from every source that has it
 lpm install <pkg...>                install (routing explained below)
 lpm remove <pkg...> [--cascade]     remove, together with dependencies nobody needs

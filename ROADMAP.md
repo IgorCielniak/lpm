@@ -148,7 +148,7 @@ Parsed indexes are cached as gob (`$cache/index/<source>.gob`) so search is fast
 - [x] Per-PM adapters: install/remove/search/info/upgrade/is-installed command lines, non-interactive flags,
   privilege escalation (`sudo` → `doas` → `run0` → `pkexec`; none needed on Termux or when root).
 - [x] Native `search`/`info` by shelling out (apt-cache, pacman -Ss, dnf search, …)
-  - [ ] reuse lpm's index backends with the host's own repo config for merged native search results
+  - [x] merged native search results (host metadata read with lpm's own parsers, `internal/hostindex`)
 - [x] **Routing** (`internal/route`): a package is forced native when
   - name matches patterns: `linux`, `linux-*`, `linux-image-*`, `linux-headers*`, `kernel*`, `*-dkms`,
     `nvidia*`, `*-firmware`, `firmware-*`, `linux-firmware*`, `mesa*`, `vulkan-*driver*`, `xorg-server*`,
