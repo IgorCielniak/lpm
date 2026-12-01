@@ -51,14 +51,18 @@ func Exe() string {
 
 func shq(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 
-// ShimScript returns the shim text for a command.
+// ShimScript returns the shim text for a store command.
 func ShimScript(lpm, source, pkgName, cmd string) string {
-	return fmt.Sprintf("#!/bin/sh\n%s source=%s package=%s\nexec %s __exec %s %s \"$@\"\n",
-		shimMarker, source, pkgName, shq(lpm), shq(source), shq(cmd))
+	s := &db.Shim{Source: source, Package: pkgName, Target: cmd}
+	return fmt.Sprintf("#!/bin/sh\n%s source=%s package=%s\nexec %s \"$@\"\n", shimMarker, source, pkgName, command(lpm, s))
 }
 
-// IsShim reports whether path is an lpm-generated shim.
+// IsShim reports whether path is an lpm-generated shim script or a symlink
+// to the lpm binary.
 func IsShim(path string) bool {
+	if t, err := os.Readlink(path); err == nil {
+		return t == Exe() || filepath.Base(t) == "lpm" || strings.HasPrefix(filepath.Base(t), "lpm-")
+	}
 	b := make([]byte, 128)
 	f, err := os.Open(path)
 	if err != nil {
@@ -69,26 +73,69 @@ func IsShim(path string) bool {
 	return strings.Contains(string(b[:n]), shimMarker)
 }
 
+// owned reports whether path is an lpm export we may replace: a shim, a
+// symlink to lpm, or the program link recorded for name.
+func owned(g *db.Global, name, path string) bool {
+	if IsShim(path) {
+		return true
+	}
+	if old := g.Shims[name]; old != nil && old.Path != "" {
+		if t, err := os.Readlink(path); err == nil && t == old.Path {
+			return true
+		}
+	}
+	return false
+}
+
 // Result summarises an export.
 type Result struct {
 	Created []string
 	Skipped map[string]string // name -> reason
 }
 
-// Shims creates shims for cmds. A name already exported from another source
-// is kept unless force; non-lpm files are never overwritten.
-func Shims(g *db.Global, p config.Paths, source, pkgName string, cmds []string, force bool) Result {
+// Mode normalises an export mode.
+func Mode(m string) string {
+	switch m {
+	case "symlink", "alias":
+		return m
+	}
+	return "shim"
+}
+
+// Shims exports store commands. A name exported by something else is kept
+// unless force; files lpm did not create are never touched; host commands
+// are not shadowed unless force.
+func Shims(g *db.Global, p config.Paths, mode, source, pkgName string, cmds []string, force bool) Result {
+	targets := map[string]string{}
+	for _, c := range cmds {
+		targets[c] = ""
+	}
+	return export(g, p, mode, source, pkgName, targets, force)
+}
+
+// ProgramShims exports host programs (command -> executable path).
+func ProgramShims(g *db.Global, p config.Paths, mode, key string, cmds map[string]string, force bool) Result {
+	return export(g, p, mode, "program", key, cmds, force)
+}
+
+func export(g *db.Global, p config.Paths, mode, source, pkgName string, targets map[string]string, force bool) Result {
+	mode = Mode(mode)
 	res := Result{Skipped: map[string]string{}}
 	os.MkdirAll(p.Bin, 0o755)
-	lpm := Exe()
-	for _, c := range cmds {
+	names := make([]string, 0, len(targets))
+	for c := range targets {
+		names = append(names, c)
+	}
+	sort.Strings(names)
+	aliasChanged := false
+	for _, c := range names {
 		path := filepath.Join(p.Bin, c)
 		if old := g.Shims[c]; old != nil && (old.Source != source || old.Package != pkgName) && !force {
 			res.Skipped[c] = "already provided by " + old.Source + ":" + old.Package
 			continue
 		}
-		if _, err := os.Lstat(path); err == nil && !IsShim(path) {
-			res.Skipped[c] = path + " exists and is not an lpm shim"
+		if _, err := os.Lstat(path); err == nil && !owned(g, c, path) {
+			res.Skipped[c] = path + " exists and was not created by lpm"
 			continue
 		}
 		if !force {
@@ -97,49 +144,204 @@ func Shims(g *db.Global, p config.Paths, source, pkgName string, cmds []string, 
 				continue
 			}
 		}
-		if err := os.WriteFile(path+".tmp", []byte(ShimScript(lpm, source, pkgName, c)), 0o755); err != nil {
+		sh := &db.Shim{Name: c, Source: source, Package: pkgName, Target: c, Path: targets[c], Mode: mode}
+		if old := g.Shims[c]; old != nil && Mode(old.Mode) != mode {
+			removeArtifact(p, old)
+			aliasChanged = aliasChanged || Mode(old.Mode) == "alias"
+		}
+		if err := writeArtifact(p, sh); err != nil {
 			res.Skipped[c] = err.Error()
 			continue
 		}
-		os.Rename(path+".tmp", path)
-		g.Shims[c] = &db.Shim{Name: c, Source: source, Package: pkgName, Target: c}
+		g.Shims[c] = sh
 		res.Created = append(res.Created, c)
+		aliasChanged = aliasChanged || mode == "alias"
+	}
+	if aliasChanged {
+		WriteAliases(g, p)
 	}
 	return res
 }
 
-// RemoveShims deletes all shims belonging to source:pkgName (or the whole
+// command returns the shell command an export runs.
+func command(lpm string, s *db.Shim) string {
+	if s.Path != "" {
+		return shq(s.Path)
+	}
+	return shq(lpm) + " __exec " + shq(s.Source) + " " + shq(s.Target)
+}
+
+func writeArtifact(p config.Paths, s *db.Shim) error {
+	path := filepath.Join(p.Bin, s.Name)
+	switch Mode(s.Mode) {
+	case "symlink":
+		target := Exe() // multicall: lpm looks at the name it was run as
+		if s.Path != "" {
+			target = s.Path
+		}
+		os.Remove(path)
+		return os.Symlink(target, path)
+	case "alias":
+		// no file: the aliases file is regenerated by the caller
+		if fi, err := os.Lstat(path); err == nil && fi.Mode().IsRegular() && IsShim(path) {
+			os.Remove(path)
+		}
+		return nil
+	}
+	script := fmt.Sprintf("#!/bin/sh\n%s source=%s package=%s\nexec %s \"$@\"\n", shimMarker, s.Source, s.Package, command(Exe(), s))
+	if err := os.WriteFile(path+".tmp", []byte(script), 0o755); err != nil {
+		return err
+	}
+	return os.Rename(path+".tmp", path)
+}
+
+func removeArtifact(p config.Paths, s *db.Shim) {
+	path := filepath.Join(p.Bin, s.Name)
+	if Mode(s.Mode) == "alias" {
+		return
+	}
+	if _, err := os.Lstat(path); err == nil {
+		if IsShim(path) {
+			os.Remove(path)
+		} else if t, err := os.Readlink(path); err == nil && s.Path != "" && t == s.Path {
+			os.Remove(path)
+		}
+	}
+}
+
+// RemoveShims deletes all exports belonging to source:pkgName (or the whole
 // source if pkgName is "").
 func RemoveShims(g *db.Global, p config.Paths, source, pkgName string) []string {
 	var removed []string
+	aliases := false
 	for name, s := range g.Shims {
 		if s.Source == source && (pkgName == "" || s.Package == pkgName) {
-			path := filepath.Join(p.Bin, name)
-			if IsShim(path) {
-				os.Remove(path)
-			}
+			removeArtifact(p, s)
+			aliases = aliases || Mode(s.Mode) == "alias"
 			delete(g.Shims, name)
 			removed = append(removed, name)
 		}
+	}
+	if aliases {
+		WriteAliases(g, p)
 	}
 	sort.Strings(removed)
 	return removed
 }
 
-// RewriteShims regenerates every shim (e.g. after lpm moved).
-func RewriteShims(g *db.Global, p config.Paths) int {
-	lpm := Exe()
+// SetMode re-creates every export in a new mode. Returns how many changed.
+func SetMode(g *db.Global, p config.Paths, mode string) int {
+	mode = Mode(mode)
 	n := 0
-	for name, s := range g.Shims {
-		path := filepath.Join(p.Bin, name)
-		if _, err := os.Lstat(path); err == nil && !IsShim(path) {
+	for _, s := range g.Shims {
+		if Mode(s.Mode) == mode {
 			continue
 		}
-		if os.WriteFile(path, []byte(ShimScript(lpm, s.Source, s.Package, s.Target)), 0o755) == nil {
+		removeArtifact(p, s)
+		s.Mode = mode
+		if writeArtifact(p, s) == nil {
 			n++
 		}
 	}
+	WriteAliases(g, p)
 	return n
+}
+
+// RewriteShims regenerates every export (e.g. after lpm moved).
+func RewriteShims(g *db.Global, p config.Paths) int {
+	n := 0
+	for name, s := range g.Shims {
+		path := filepath.Join(p.Bin, name)
+		if _, err := os.Lstat(path); err == nil && !owned(g, name, path) {
+			continue
+		}
+		if writeArtifact(p, s) == nil {
+			n++
+		}
+	}
+	WriteAliases(g, p)
+	return n
+}
+
+// ---------------------------------------------------------------- aliases
+
+const rcMarker = "# added by lpm (aliases for exported commands)"
+
+// AliasFiles returns the POSIX and fish alias files.
+func AliasFiles(p config.Paths) (sh, fish string) {
+	return filepath.Join(p.Config, "aliases.sh"), filepath.Join(p.Config, "aliases.fish")
+}
+
+// WriteAliases regenerates the alias files from the alias-mode exports.
+func WriteAliases(g *db.Global, p config.Paths) error {
+	shPath, fishPath := AliasFiles(p)
+	lpm := Exe()
+	var names []string
+	for n, s := range g.Shims {
+		if Mode(s.Mode) == "alias" {
+			names = append(names, n)
+		}
+	}
+	sort.Strings(names)
+	var sh, fish strings.Builder
+	sh.WriteString("# generated by lpm — do not edit; regenerated on every export\n")
+	fish.WriteString("# generated by lpm — do not edit; regenerated on every export\n")
+	for _, n := range names {
+		cmd := command(lpm, g.Shims[n])
+		fmt.Fprintf(&sh, "alias %s=%s\n", n, shq(cmd))
+		fmt.Fprintf(&fish, "alias %s %s\n", n, shq(cmd))
+	}
+	if err := os.WriteFile(shPath, []byte(sh.String()), 0o644); err != nil {
+		return err
+	}
+	return os.WriteFile(fishPath, []byte(fish.String()), 0o644)
+}
+
+// EnsureShellRC makes bash, zsh and fish load the alias files. It touches
+// only files that already exist (fish: its conf.d) and returns the changed ones.
+func EnsureShellRC(p config.Paths) ([]string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil, err
+	}
+	shPath, fishPath := AliasFiles(p)
+	var changed []string
+	line := fmt.Sprintf("[ -f %s ] && . %s  %s\n", shq(shPath), shq(shPath), rcMarker)
+	for _, rc := range []string{".bashrc", ".zshrc"} {
+		f := filepath.Join(home, rc)
+		b, err := os.ReadFile(f)
+		if err != nil {
+			continue
+		}
+		if strings.Contains(string(b), rcMarker) {
+			continue
+		}
+		sep := ""
+		if len(b) > 0 && b[len(b)-1] != '\n' {
+			sep = "\n"
+		}
+		fh, err := os.OpenFile(f, os.O_APPEND|os.O_WRONLY, 0)
+		if err != nil {
+			return changed, err
+		}
+		_, err = fh.WriteString(sep + line)
+		fh.Close()
+		if err != nil {
+			return changed, err
+		}
+		changed = append(changed, f)
+	}
+	if fi, err := os.Stat(filepath.Join(home, ".config/fish")); err == nil && fi.IsDir() {
+		conf := filepath.Join(home, ".config/fish/conf.d/lpm-aliases.fish")
+		if _, err := os.Stat(conf); err != nil {
+			os.MkdirAll(filepath.Dir(conf), 0o755)
+			src := fmt.Sprintf("%s\ntest -f %s; and source %s\n", rcMarker, shq(fishPath), shq(fishPath))
+			if err := os.WriteFile(conf, []byte(src), 0o644); err == nil {
+				changed = append(changed, conf)
+			}
+		}
+	}
+	return changed, nil
 }
 
 // ---------------------------------------------------------------- desktop

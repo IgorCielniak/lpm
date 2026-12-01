@@ -41,6 +41,10 @@ type Settings struct {
 	Parallel       int    // parallel downloads
 	ExportDesktop  bool
 	Escalate       string // auto | sudo | doas | run0 | pkexec | none
+	Home           string // where stores, cache and programs live (e.g. /opt/lpm); "" = XDG/system default
+	BinDir         string // where exported commands go; "" = default (~/.local/bin, /usr/local/bin, $PREFIX/bin)
+	ExportMode     string // shim | symlink | alias
+	BuildSource    string // store used for source builds; "" = automatic
 }
 
 // Route holds user overrides for native/foreign routing.
@@ -60,7 +64,7 @@ type Config struct {
 // Load reads lpm.toml, creating it with defaults on first use.
 func Load() (*Config, error) {
 	p := DefaultPaths()
-	if err := p.Ensure(); err != nil {
+	if err := os.MkdirAll(p.Config, 0o755); err != nil {
 		return nil, err
 	}
 	cfg := &Config{Paths: p}
@@ -71,20 +75,37 @@ func Load() (*Config, error) {
 		if err := cfg.Save(); err != nil {
 			return nil, err
 		}
-		return cfg, nil
-	}
-	if err != nil {
+	} else if err != nil {
 		return nil, err
-	}
-	if err := cfg.parse(string(data)); err != nil {
+	} else if err := cfg.parse(string(data)); err != nil {
 		return nil, fmt.Errorf("%s: %w", p.ConfigFile(), err)
+	}
+	cfg.ApplyLocations()
+	if err := cfg.Paths.Ensure(); err != nil {
+		return nil, fmt.Errorf("%w (check `home` in %s, or run `lpm setup --home DIR`)", err, p.ConfigFile())
 	}
 	return cfg, nil
 }
 
+// ApplyLocations applies the home / bin_dir settings to Paths. LPM_ROOT
+// (tests, portable installs) takes precedence.
+func (c *Config) ApplyLocations() {
+	if os.Getenv("LPM_ROOT") != "" {
+		return
+	}
+	if c.Settings.Home != "" {
+		c.Paths.Data = c.Settings.Home
+		c.Paths.Cache = filepath.Join(c.Settings.Home, "cache")
+	}
+	if c.Settings.BinDir != "" {
+		c.Paths.Bin = c.Settings.BinDir
+	}
+}
+
 // DefaultSettings returns built-in settings.
 func DefaultSettings() Settings {
-	return Settings{Runtime: "auto", NativeFallback: true, PreferNative: true, SearchNative: true, Color: "auto", Parallel: 4, ExportDesktop: true, Escalate: "auto"}
+	return Settings{Runtime: "auto", NativeFallback: true, PreferNative: true, SearchNative: true, Color: "auto",
+		Parallel: 6, ExportDesktop: true, Escalate: "auto", ExportMode: "shim"}
 }
 
 func (c *Config) parse(src string) error {
@@ -102,6 +123,10 @@ func (c *Config) parse(src string) error {
 		getInt(s, "parallel", &c.Settings.Parallel)
 		getBool(s, "export_desktop", &c.Settings.ExportDesktop)
 		getStr(s, "escalate", &c.Settings.Escalate)
+		getStr(s, "home", &c.Settings.Home)
+		getStr(s, "bin_dir", &c.Settings.BinDir)
+		getStr(s, "export_mode", &c.Settings.ExportMode)
+		getStr(s, "build_source", &c.Settings.BuildSource)
 	}
 	if r := doc.Tables["route"]; r != nil {
 		c.Route.ForceNative = getList(r, "force_native")
@@ -152,6 +177,10 @@ func (c *Config) Save() error {
 	fmt.Fprintf(&b, "parallel = %d\n", c.Settings.Parallel)
 	fmt.Fprintf(&b, "export_desktop = %v\n", c.Settings.ExportDesktop)
 	fmt.Fprintf(&b, "escalate = %s          # auto | sudo | doas | run0 | pkexec | none\n", tomlString(c.Settings.Escalate))
+	fmt.Fprintf(&b, "home = %s                # stores, cache and programs (e.g. \"/opt/lpm\"); empty = default\n", tomlString(c.Settings.Home))
+	fmt.Fprintf(&b, "bin_dir = %s             # exported commands; empty = default\n", tomlString(c.Settings.BinDir))
+	fmt.Fprintf(&b, "export_mode = %s     # shim | symlink | alias\n", tomlString(c.Settings.ExportMode))
+	fmt.Fprintf(&b, "build_source = %s        # store used for source builds; empty = automatic\n", tomlString(c.Settings.BuildSource))
 	b.WriteString("\n[route]\n")
 	fmt.Fprintf(&b, "force_native = %s\n", tomlList(c.Route.ForceNative))
 	fmt.Fprintf(&b, "force_foreign = %s\n", tomlList(c.Route.ForceForeign))

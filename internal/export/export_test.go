@@ -42,15 +42,86 @@ func TestHostCommandNotShadowed(t *testing.T) {
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+host)
 	g := &db.Global{Shims: map[string]*db.Shim{}}
 	p := config.Paths{Bin: bin}
-	res := Shims(g, p, "arch", "coreutils", []string{"ls", "uniquecmd"}, false)
+	res := Shims(g, p, "shim", "arch", "coreutils", []string{"ls", "uniquecmd"}, false)
 	if len(res.Created) != 1 || res.Created[0] != "uniquecmd" || res.Skipped["ls"] == "" {
 		t.Fatalf("created %v skipped %v", res.Created, res.Skipped)
 	}
-	res = Shims(g, p, "arch", "coreutils", []string{"ls"}, true)
+	res = Shims(g, p, "shim", "arch", "coreutils", []string{"ls"}, true)
 	if len(res.Created) != 1 {
 		t.Fatalf("force should shadow: %v", res.Skipped)
 	}
 	if hostCommand("ls", bin) != filepath.Join(host, "ls") {
 		t.Fatal("hostCommand")
+	}
+}
+
+func TestExportModes(t *testing.T) {
+	bin := t.TempDir()
+	cfgDir := t.TempDir()
+	t.Setenv("PATH", bin)
+	g := &db.Global{Shims: map[string]*db.Shim{}}
+	p := config.Paths{Bin: bin, Config: cfgDir}
+
+	res := Shims(g, p, "symlink", "arch", "jq", []string{"jq"}, false)
+	if len(res.Created) != 1 {
+		t.Fatalf("symlink: %v", res.Skipped)
+	}
+	if tgt, err := os.Readlink(filepath.Join(bin, "jq")); err != nil || tgt != Exe() {
+		t.Fatalf("symlink target %q %v", tgt, err)
+	}
+
+	// program export points straight at the binary
+	prog := filepath.Join(t.TempDir(), "fzf")
+	os.WriteFile(prog, []byte("#!/bin/sh\n"), 0o755)
+	ProgramShims(g, p, "symlink", "github:junegunn/fzf", map[string]string{"fzf": prog}, false)
+	if tgt, _ := os.Readlink(filepath.Join(bin, "fzf")); tgt != prog {
+		t.Fatalf("program symlink -> %q", tgt)
+	}
+
+	// switch everything to aliases: links disappear, aliases file lists both
+	if n := SetMode(g, p, "alias"); n != 2 {
+		t.Fatalf("SetMode changed %d", n)
+	}
+	if _, err := os.Lstat(filepath.Join(bin, "jq")); err == nil {
+		t.Fatal("symlink left behind after switching to alias mode")
+	}
+	sh, fish := AliasFiles(p)
+	b, _ := os.ReadFile(sh)
+	if !strings.Contains(string(b), "alias jq=") || !strings.Contains(string(b), "alias fzf=") || !strings.Contains(string(b), prog) {
+		t.Fatalf("aliases.sh:\n%s", b)
+	}
+	if fb, _ := os.ReadFile(fish); !strings.Contains(string(fb), "alias jq ") {
+		t.Fatalf("aliases.fish:\n%s", fb)
+	}
+	// back to shims
+	SetMode(g, p, "shim")
+	if !IsShim(filepath.Join(bin, "jq")) {
+		t.Fatal("shim not recreated")
+	}
+	RemoveShims(g, p, "program", "")
+	if _, err := os.Lstat(filepath.Join(bin, "fzf")); err == nil {
+		t.Fatal("program export not removed")
+	}
+}
+
+func TestEnsureShellRC(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	os.WriteFile(filepath.Join(home, ".bashrc"), []byte("export X=1"), 0o644)
+	p := config.Paths{Config: t.TempDir()}
+	ch, err := EnsureShellRC(p)
+	if err != nil || len(ch) != 1 {
+		t.Fatalf("%v %v", ch, err)
+	}
+	ch, _ = EnsureShellRC(p) // idempotent
+	if len(ch) != 0 {
+		t.Fatalf("second run changed %v", ch)
+	}
+	b, _ := os.ReadFile(filepath.Join(home, ".bashrc"))
+	if !strings.HasPrefix(string(b), "export X=1\n[ -f ") {
+		t.Fatalf("bashrc:\n%s", b)
+	}
+	if _, err := os.Stat(filepath.Join(home, ".zshrc")); err == nil {
+		t.Fatal("must not create rc files that did not exist")
 	}
 }

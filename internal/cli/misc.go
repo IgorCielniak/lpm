@@ -389,7 +389,7 @@ func cmdRollback(a *App) error {
 	}
 	for _, inst := range st.State.Packages {
 		if inst.Explicit {
-			export.Shims(a.Global, a.Cfg.Paths, s.Name, inst.Pkg.Name, export.Commands(commandFiles(st, inst)), false)
+			export.Shims(a.Global, a.Cfg.Paths, a.Cfg.Settings.ExportMode, s.Name, inst.Pkg.Name, export.Commands(commandFiles(st, inst)), false)
 		}
 	}
 	return a.saveGlobal()
@@ -587,7 +587,7 @@ func cmdRepair(a *App) error {
 	}
 	for _, inst := range st.State.Packages {
 		if inst.Explicit {
-			export.Shims(a.Global, a.Cfg.Paths, s.Name, inst.Pkg.Name, export.Commands(commandFiles(st, inst)), false)
+			export.Shims(a.Global, a.Cfg.Paths, a.Cfg.Settings.ExportMode, s.Name, inst.Pkg.Name, export.Commands(commandFiles(st, inst)), false)
 		}
 	}
 	ui.Info("%s repaired", s.Name)

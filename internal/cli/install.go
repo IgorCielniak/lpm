@@ -471,7 +471,7 @@ func (a *App) exportAll(stores []*store.Store, foreign map[string]*foreignReq) e
 
 func (a *App) exportPackage(st *store.Store, inst *store.Installed, force bool) {
 	cmds := export.Commands(commandFiles(st, inst))
-	res := export.Shims(a.Global, a.Cfg.Paths, st.Src.Name, inst.Pkg.Name, cmds, force)
+	res := export.Shims(a.Global, a.Cfg.Paths, a.Cfg.Settings.ExportMode, st.Src.Name, inst.Pkg.Name, cmds, force)
 	if len(res.Created) > 0 && !ui.Quiet {
 		fmt.Printf("%s exported %s\n", ui.Green("→"), strings.Join(res.Created, ", "))
 	}

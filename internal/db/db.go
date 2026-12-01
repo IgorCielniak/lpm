@@ -23,17 +23,32 @@ type NativeRecord struct {
 // Shim is an exported command.
 type Shim struct {
 	Name    string `json:"name"`
-	Source  string `json:"source"`
-	Package string `json:"package"`
-	Target  string `json:"target"` // command inside the store
+	Source  string `json:"source"`         // store name, or "program" for host programs
+	Package string `json:"package"`        // package / program key
+	Target  string `json:"target"`         // command inside the store
+	Path    string `json:"path,omitempty"` // host executable (programs): run directly, no store
+	Mode    string `json:"mode,omitempty"` // shim | symlink | alias ("" = shim)
+}
+
+// Program is software lpm installed outside the stores: a prebuilt release
+// binary that runs directly on the host.
+type Program struct {
+	Key       string            `json:"key"`     // github:owner/repo
+	Version   string            `json:"version"` // release tag or commit
+	Dir       string            `json:"dir"`     // installation directory
+	Commands  map[string]string `json:"commands"`
+	Asset     string            `json:"asset,omitempty"`
+	Installed time.Time         `json:"installed"`
 }
 
 // Global is the cross-store database.
 type Global struct {
-	Native  map[string]*NativeRecord `json:"native"`
-	Shims   map[string]*Shim         `json:"shims"`
-	Desktop map[string]string        `json:"desktop"` // exported file -> source:package
-	Icons   map[string]string        `json:"icons"`   // exported icon path -> source:package
+	Native   map[string]*NativeRecord `json:"native"`
+	Shims    map[string]*Shim         `json:"shims"`
+	Desktop  map[string]string        `json:"desktop"`  // exported file -> source:package
+	Icons    map[string]string        `json:"icons"`    // exported icon path -> source:package
+	Programs map[string]*Program      `json:"programs"` // host programs by key
+	Holds    map[string]string        `json:"holds"`    // source:package -> held version
 }
 
 // Load reads a JSON file into v; a missing file leaves v unchanged.
@@ -96,6 +111,12 @@ func LoadGlobal(path string) (*Global, error) {
 	}
 	if g.Icons == nil {
 		g.Icons = map[string]string{}
+	}
+	if g.Programs == nil {
+		g.Programs = map[string]*Program{}
+	}
+	if g.Holds == nil {
+		g.Holds = map[string]string{}
 	}
 	return g, nil
 }

@@ -102,3 +102,5 @@ func (p Paths) LockFile() string           { return filepath.Join(p.Data, "lock"
 func (p Paths) IndexDir() string           { return filepath.Join(p.Cache, "index") }
 func (p Paths) PkgCacheDir() string        { return filepath.Join(p.Cache, "pkgs") }
 func (p Paths) HTTPCacheDir() string       { return filepath.Join(p.Cache, "http") }
+func (p Paths) ProgramsDir() string        { return filepath.Join(p.Data, "programs") }
+func (p Paths) BuildDir() string           { return filepath.Join(p.Cache, "build") }
