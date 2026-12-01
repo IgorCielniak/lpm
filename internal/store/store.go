@@ -315,6 +315,9 @@ func (s *Store) Download(ctx context.Context, pkgs []*pkg.Package, o ApplyOpts) 
 
 // Apply executes a plan.
 func (s *Store) Apply(ctx context.Context, plan *Plan, o ApplyOpts) error {
+	if plan.Empty() {
+		return nil
+	}
 	files, err := s.Download(ctx, plan.Install, o)
 	if err != nil {
 		return err
@@ -361,9 +364,13 @@ func (s *Store) applyFiles(plan *Plan, files map[string]string, o ApplyOpts) err
 			Explicit: plan.Explicit[p.Name] || (old != nil && old.Explicit),
 			Base:     plan.Base[p.Name] || (old != nil && old.Base)}
 		newSet := map[string]bool{}
+		seenDir := map[string]bool{}
 		for _, e := range ex.Entries {
 			if e.Kind == archive.KDir {
-				inst.Dirs = append(inst.Dirs, e.Path)
+				if !seenDir[e.Path] {
+					seenDir[e.Path] = true
+					inst.Dirs = append(inst.Dirs, e.Path)
+				}
 			} else {
 				inst.Files = append(inst.Files, e.Path)
 				newSet[e.Path] = true
@@ -383,9 +390,15 @@ func (s *Store) applyFiles(plan *Plan, files map[string]string, o ApplyOpts) err
 					delete(owners, f)
 				}
 			}
+			s.pruneDirs(old.Dirs, p.Name, inst.Dirs)
 		}
-		s.restoreConffiles(saved, ex.Conffiles)
+		// hash the package's pristine conffiles before restoring user edits,
+		// so later upgrades still recognise the user's version as modified
 		inst.Conffiles = s.hashConffiles(ex.Conffiles)
+		s.restoreConffiles(saved, ex.Conffiles)
+		if old == nil {
+			s.restoreSaved(ex.Conffiles)
+		}
 		s.State.Packages[p.Name] = inst
 		phase := "post-install"
 		if old != nil {
@@ -591,6 +604,9 @@ func (s *Store) restoreConffiles(saved map[string][]byte, newConf []string) {
 
 // Remove applies a removal plan.
 func (s *Store) Remove(plan *Plan, o ApplyOpts) error {
+	if plan.Empty() {
+		return nil
+	}
 	s.State.Pending = &Journal{Started: time.Now(), Remove: plan.Remove}
 	if err := s.Save(); err != nil {
 		return err
@@ -618,15 +634,6 @@ func (s *Store) removeOne(name string, o ApplyOpts) error {
 		s.runScripts(inst.Scripts, "pre-remove", nil)
 	}
 	owners := s.owners()
-	dirOwners := map[string]int{}
-	for n, i := range s.State.Packages {
-		if n == name {
-			continue
-		}
-		for _, d := range i.Dirs {
-			dirOwners[d]++
-		}
-	}
 	for _, f := range inst.Files {
 		if owners[f] != name {
 			continue
@@ -641,22 +648,58 @@ func (s *Store) removeOne(name string, o ApplyOpts) error {
 		}
 		s.removePath(f)
 	}
-	dirs := append([]string{}, inst.Dirs...)
-	sort.Slice(dirs, func(i, j int) bool { return len(dirs[i]) > len(dirs[j]) })
-	for _, d := range dirs {
-		if dirOwners[d] == 0 {
-			if p, err := archive.Resolve(s.Root, d); err == nil {
-				if fi, err := os.Lstat(p); err == nil && fi.IsDir() {
-					os.Remove(p) // only succeeds when empty
-				}
-			}
-		}
-	}
+	s.pruneDirs(inst.Dirs, name, nil)
 	if !o.NoScripts {
 		s.runScripts(inst.Scripts, "post-remove", nil)
 	}
 	delete(s.State.Packages, name)
 	return nil
+}
+
+// pruneDirs removes now-empty directories from dirs that no other package
+// (and not keep) claims, deepest first.
+func (s *Store) pruneDirs(dirs []string, self string, keep []string) {
+	claimed := map[string]bool{}
+	for _, d := range keep {
+		claimed[d] = true
+	}
+	for n, i := range s.State.Packages {
+		if n == self {
+			continue
+		}
+		for _, d := range i.Dirs {
+			claimed[d] = true
+		}
+	}
+	ds := append([]string{}, dirs...)
+	sort.Slice(ds, func(i, j int) bool { return len(ds[i]) > len(ds[j]) })
+	for _, d := range ds {
+		if claimed[d] {
+			continue
+		}
+		if p, err := archive.Resolve(s.Root, d); err == nil {
+			if fi, err := os.Lstat(p); err == nil && fi.IsDir() {
+				os.Remove(p) // only succeeds when empty
+			}
+		}
+	}
+}
+
+// restoreSaved brings back config files saved as .lpmsave when the package
+// was removed (dpkg keeps conffiles across remove/reinstall).
+func (s *Store) restoreSaved(conf []string) {
+	for _, c := range conf {
+		p, err := archive.Resolve(s.Root, c)
+		if err != nil {
+			continue
+		}
+		if _, err := os.Stat(p + ".lpmsave"); err != nil {
+			continue
+		}
+		os.Rename(p, p+".lpmnew")
+		os.Rename(p+".lpmsave", p)
+		s.Env.Warnf("%s: restored your saved /%s; the packaged version is /%s.lpmnew", s.Src.Name, c, c)
+	}
 }
 
 func (s *Store) removePath(rel string) {
