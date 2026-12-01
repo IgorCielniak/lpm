@@ -395,6 +395,8 @@ func (s *Store) applyFiles(plan *Plan, files map[string]string, o ApplyOpts) err
 	}
 	s.writeHostFiles()
 	s.seedAccounts()
+	s.ensureShell()
+	s.sysusers()
 	s.writeNativeDB(plan.Explicit)
 	if !o.NoScripts {
 		for _, it := range post {

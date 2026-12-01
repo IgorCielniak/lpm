@@ -3,12 +3,14 @@ package store
 import (
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/xml"
 	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 
+	"github.com/IgorCielniak/lpm/internal/backend"
 	"github.com/IgorCielniak/lpm/internal/pkg"
 	"github.com/IgorCielniak/lpm/internal/version"
 )
@@ -27,6 +29,8 @@ func (s *Store) writeNativeDB(explicit map[string]bool) {
 		err = s.writeApkDB()
 	case "pacman":
 		err = s.writePacmanDB()
+	case "xbps":
+		err = s.writeXbpsDB()
 	}
 	if err != nil {
 		s.Env.Warnf("%s: could not update the store's package database: %v", s.Src.Name, err)
@@ -173,7 +177,29 @@ func (s *Store) writeDpkgDB() error {
 			return err
 		}
 	}
-	return writeAtomic(filepath.Join(s.Root, "var/lib/dpkg/status"), []byte(b.String()))
+	if err := writeAtomic(filepath.Join(s.Root, "var/lib/dpkg/status"), []byte(b.String())); err != nil {
+		return err
+	}
+	// apt sources so the store's own apt works (`lpm shell debian --root`)
+	if fileExists(filepath.Join(s.Root, "usr/bin/apt-get")) {
+		src := filepath.Join(s.Root, "etc/apt/sources.list.d/lpm.sources")
+		if _, err := os.Stat(src); err != nil {
+			keyring := "/usr/share/keyrings/" + s.Src.Flavor + "-archive-keyring.gpg"
+			text := fmt.Sprintf("Types: deb\nURIs: %s\nSuites: %s\nComponents: %s\nSigned-By: %s\n",
+				s.Src.URL, s.Src.Suite, strings.Join(s.Src.Components, " "), keyring)
+			writeAtomic(src, []byte(text))
+		}
+	}
+	return nil
+}
+
+func hasActiveLine(text, key string) bool {
+	for _, l := range strings.Split(text, "\n") {
+		if strings.HasPrefix(strings.TrimSpace(l), key) {
+			return true
+		}
+	}
+	return false
 }
 
 func sortedKeys(m map[string]string) []string {
@@ -291,6 +317,22 @@ func (s *Store) writePacmanDB() error {
 		}
 	}
 	writeAtomic(filepath.Join(local, "ALPM_DB_VERSION"), []byte("9\n"))
+	// repo databases lpm already downloaded make `pacman -Ss/-Si` work offline
+	for _, repo := range s.Src.Components {
+		if b, err := os.ReadFile(backend.HTTPCache(s.Env.Paths, s.Src.Name, repo+".db")); err == nil {
+			writeAtomic(filepath.Join(s.Root, "var/lib/pacman/sync", repo+".db"), b)
+		}
+	}
+	ml := filepath.Join(s.Root, "etc/pacman.d/mirrorlist")
+	if b, err := os.ReadFile(ml); err != nil || !hasActiveLine(string(b), "Server") {
+		var m strings.Builder
+		m.WriteString("# written by lpm\n")
+		for _, u := range s.Src.BaseURLs() {
+			u = strings.NewReplacer("{repo}", "$repo", "{arch}", "$arch").Replace(u)
+			fmt.Fprintf(&m, "Server = %s\n", u)
+		}
+		writeAtomic(ml, []byte(m.String()))
+	}
 	for dir, i := range want {
 		p := i.Pkg
 		var b strings.Builder
@@ -369,4 +411,67 @@ func hexToB64(h string) (string, error) {
 		return "", err
 	}
 	return base64.StdEncoding.EncodeToString(raw), nil
+}
+
+// ---------------------------------------------------------------- xbps
+
+func xmlEsc(v string) string {
+	var b strings.Builder
+	xml.EscapeText(&b, []byte(v))
+	return b.String()
+}
+
+func (s *Store) writeXbpsDB() error {
+	var b strings.Builder
+	b.WriteString(`<?xml version="1.0" encoding="UTF-8"?>` + "\n" +
+		`<!DOCTYPE plist PUBLIC "-//Apple Computer//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">` +
+		"\n<plist version=\"1.0\">\n<dict>\n")
+	str := func(k, v string) {
+		if v != "" {
+			fmt.Fprintf(&b, "\t\t<key>%s</key>\n\t\t<string>%s</string>\n", k, xmlEsc(v))
+		}
+	}
+	for _, i := range s.sortedInstalled() {
+		p := i.Pkg
+		fmt.Fprintf(&b, "\t<key>%s</key>\n\t<dict>\n", xmlEsc(p.Name))
+		str("architecture", p.Arch)
+		if !i.Explicit {
+			b.WriteString("\t\t<key>automatic-install</key>\n\t\t<true/>\n")
+		}
+		str("install-date", i.Time.Format("2006-01-02 15:04 MST"))
+		fmt.Fprintf(&b, "\t\t<key>installed_size</key>\n\t\t<integer>%d</integer>\n", p.InstalledSize)
+		str("pkgver", p.Name+"-"+p.Version)
+		var deps []string
+		for _, d := range p.Depends {
+			if len(d) > 0 && !strings.HasPrefix(d[0].Name, "so:") {
+				deps = append(deps, apkAtom(d[0]))
+			}
+		}
+		if len(deps) > 0 {
+			b.WriteString("\t\t<key>run_depends</key>\n\t\t<array>\n")
+			for _, d := range deps {
+				fmt.Fprintf(&b, "\t\t\t<string>%s</string>\n", xmlEsc(d))
+			}
+			b.WriteString("\t\t</array>\n")
+		}
+		str("short_desc", p.Description)
+		str("state", "installed")
+		b.WriteString("\t</dict>\n")
+	}
+	b.WriteString("</dict>\n</plist>\n")
+	dir := filepath.Join(s.Root, "var/db/xbps")
+	if err := writeAtomic(filepath.Join(dir, "pkgdb-0.38.plist"), []byte(b.String())); err != nil {
+		return err
+	}
+	// per-package file lists (used by xbps-query -f / -o)
+	for _, i := range s.sortedInstalled() {
+		var f strings.Builder
+		f.WriteString(`<?xml version="1.0" encoding="UTF-8"?>` + "\n<plist version=\"1.0\">\n<dict>\n\t<key>files</key>\n\t<array>\n")
+		for _, path := range i.Files {
+			fmt.Fprintf(&f, "\t\t<dict>\n\t\t\t<key>file</key>\n\t\t\t<string>/%s</string>\n\t\t</dict>\n", xmlEsc(path))
+		}
+		f.WriteString("\t</array>\n</dict>\n</plist>\n")
+		writeAtomic(filepath.Join(dir, "."+i.Pkg.Name+"-files.plist"), []byte(f.String()))
+	}
+	return nil
 }

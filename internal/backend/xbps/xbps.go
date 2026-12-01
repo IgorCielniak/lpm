@@ -28,7 +28,11 @@ type Backend struct{}
 func (Backend) Name() string { return "xbps" }
 
 func (Backend) BaseSet(src *config.Source) []string {
-	return []string{"base-files", "glibc", "musl", "bash", "coreutils", "ca-certificates"}
+	libc := "glibc"
+	if src.Flavor == "void-musl" {
+		libc = "musl"
+	}
+	return []string{"base-files", libc, "bash", "dash", "coreutils", "ca-certificates"}
 }
 
 func repoArch(src *config.Source) string {
