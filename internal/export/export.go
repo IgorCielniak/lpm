@@ -197,7 +197,11 @@ func rewriteDesktop(s, lpm, source string) string {
 	for _, line := range strings.Split(s, "\n") {
 		switch {
 		case strings.HasPrefix(line, "Exec="):
-			line = "Exec=" + lpm + " __exec " + source + " " + strings.TrimPrefix(line, "Exec=")
+			exe := lpm
+			if strings.ContainsAny(exe, " \t\"'\\$`") { // desktop-entry quoting rules
+				exe = `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`, "`", "\\`", "$", `\$`).Replace(exe) + `"`
+			}
+			line = "Exec=" + exe + " __exec " + source + " " + strings.TrimPrefix(line, "Exec=")
 		case strings.HasPrefix(line, "TryExec="):
 			continue
 		case strings.HasPrefix(line, "Name=") && !strings.Contains(line, "("+source+")"):
