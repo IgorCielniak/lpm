@@ -32,7 +32,7 @@ type Spec struct {
 	Root    string   // store rootfs
 	Argv    []string // program and arguments (program resolved inside root)
 	Env     []string // extra environment (KEY=VAL)
-	Dir     string   // working directory (default: current)
+	Dir     string   // working directory (default: current; for Isolate a path inside the store)
 	AsRoot  bool     // fake root (uid 0) — for maintainer scripts
 	Isolate bool     // do not bind $HOME etc. (maintainer scripts)
 	Termux  bool     // running on Android
@@ -233,7 +233,11 @@ func bwrapArgs(s Spec, dir string) []string {
 		a = append(a, "--ro-bind-try", realOr(f), f)
 	}
 	if s.Isolate {
-		a = append(a, "--tmpfs", "/tmp", "--chdir", "/")
+		cd := "/"
+		if s.Dir != "" {
+			cd = s.Dir // inside the store
+		}
+		a = append(a, "--tmpfs", "/tmp", "--chdir", cd)
 		return append(a, "--")
 	}
 	for _, f := range []string{"/etc/passwd", "/etc/group"} {
@@ -300,6 +304,8 @@ func prootArgs(s Spec, dir string) []string {
 			binds = append(binds, "/storage", "/sdcard", "/data/data/com.termux", "/system", "/apex", "/linkerconfig/ld.config.txt")
 		}
 		a = append(a, "-w", dir)
+	} else if s.Dir != "" {
+		a = append(a, "-w", s.Dir)
 	} else {
 		a = append(a, "-w", "/")
 	}

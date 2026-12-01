@@ -497,8 +497,10 @@ func (s *Store) prepareRoot() error {
 	}
 	links := map[string]string{}
 	switch s.Src.Flavor {
-	case "debian", "ubuntu", "fedora":
+	case "debian", "ubuntu":
 		links = map[string]string{"bin": "usr/bin", "sbin": "usr/sbin", "lib": "usr/lib", "lib64": "usr/lib64"}
+	case "fedora": // Fedora 42+ also merged sbin into bin
+		links = map[string]string{"bin": "usr/bin", "sbin": "usr/bin", "lib": "usr/lib", "lib64": "usr/lib64", "usr/sbin": "bin"}
 	case "arch", "archarm", "void", "void-musl":
 		links = map[string]string{"bin": "usr/bin", "sbin": "usr/bin", "lib": "usr/lib", "lib64": "usr/lib",
 			"usr/sbin": "bin", "usr/lib64": "lib"}
@@ -846,6 +848,13 @@ func (p *pipeWriter) close() {
 	}
 }
 
+// alternatives lists where a system tool may live across distributions
+// (merged /usr, merged sbin).
+func alternatives(p string) []string {
+	base := filepath.Base(p)
+	return []string{p, "/usr/sbin/" + base, "/usr/bin/" + base, "/sbin/" + base, "/bin/" + base}
+}
+
 // triggers performs common post-transaction housekeeping.
 func (s *Store) triggers() {
 	kind := runtime.ChooseForScripts()
@@ -853,8 +862,14 @@ func (s *Store) triggers() {
 		return
 	}
 	run := func(argv ...string) {
-		p, err := archive.ResolveAll(s.Root, strings.TrimPrefix(argv[0], "/"))
-		if err != nil || !fileExists(p) {
+		found := false
+		for _, cand := range alternatives(argv[0]) {
+			if p, err := archive.ResolveAll(s.Root, strings.TrimPrefix(cand, "/")); err == nil && fileExists(p) {
+				argv[0], found = cand, true
+				break
+			}
+		}
+		if !found {
 			return
 		}
 		null := devNull()

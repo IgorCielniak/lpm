@@ -1,8 +1,14 @@
 package rpm
 
 import (
+	"bytes"
+	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/IgorCielniak/lpm/internal/archive"
 )
 
 const primary = `<?xml version="1.0" encoding="UTF-8"?>
@@ -67,5 +73,42 @@ func TestParsePrimary(t *testing.T) {
 	}
 	if !found {
 		t.Error("file paths must be provide keys")
+	}
+}
+
+// TestCpioHardlinks builds a newc archive where three names share an inode
+// and only the last carries data (as rpm writes it).
+func TestCpioHardlinks(t *testing.T) {
+	var buf bytes.Buffer
+	pad := func() {
+		for buf.Len()%4 != 0 {
+			buf.WriteByte(0)
+		}
+	}
+	entry := func(name string, ino, mode, nlink uint32, data string) {
+		fmt.Fprintf(&buf, "070701%08X%08X%08X%08X%08X%08X%08X%08X%08X%08X%08X%08X%08X",
+			ino, mode, 0, 0, nlink, 0, len(data), 0, 0, 0, 0, len(name)+1, 0)
+		buf.WriteString(name + "\x00")
+		pad()
+		buf.WriteString(data)
+		pad()
+	}
+	entry("./usr/share/a", 7, 0o100644, 3, "")
+	entry("./usr/share/b", 7, 0o100644, 3, "")
+	entry("./usr/share/c", 7, 0o100644, 3, "shared content")
+	entry("./usr/share/solo", 8, 0o100644, 1, "solo")
+	entry("TRAILER!!!", 0, 0, 1, "")
+	root := t.TempDir()
+	x := &archive.Extractor{Root: root}
+	_ = x
+	// reuse the extraction logic through a minimal fake rpm payload path
+	if err := extractCpioForTest(&buf, root); err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range []string{"a", "b", "c"} {
+		b, err := os.ReadFile(filepath.Join(root, "usr/share", n))
+		if err != nil || string(b) != "shared content" {
+			t.Errorf("%s: %q %v", n, b, err)
+		}
 	}
 }

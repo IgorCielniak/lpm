@@ -23,7 +23,11 @@ import (
 func init() {
 	register(&command{name: "install", aliases: []string{"i", "add"}, lock: true,
 		args: "<package...> [--native|--foreign] [-s source] [--no-scripts] [--no-export] [--download-only] [-n] [-y]",
-		help: `Install packages
+		help: `Install packages, release binaries or source builds
+
+  lpm install htop arch:neovim native:nvidia-dkms
+  lpm install github:BurntSushi/ripgrep     prebuilt release binary (else a source build)
+  lpm install github:owner/repo --build      always build from source (see 'lpm help build')
 
 Bare names are routed automatically:
   * system packages (kernels, drivers, firmware, services, …) go to the native package manager
@@ -144,6 +148,15 @@ func (a *App) mapNative(name, fromFamily string) (string, []string) {
 func cmdInstall(a *App) error {
 	if len(a.Opts.Pos) == 0 {
 		return errors.New("usage: lpm install <package...>")
+	}
+	if forgeArgs, rest := splitForge(a.Opts.Pos); len(forgeArgs) > 0 {
+		if err := cmdForge(a, forgeArgs); err != nil {
+			return err
+		}
+		if len(rest) == 0 {
+			return nil
+		}
+		a.Opts.Pos = rest
 	}
 	forceNative := a.Opts.Bool("native")
 	forceForeign := a.Opts.Bool("foreign") || a.Opts.Value("s", "source") != ""

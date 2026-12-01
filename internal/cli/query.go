@@ -13,6 +13,7 @@ import (
 	"github.com/IgorCielniak/lpm/internal/backend"
 	"github.com/IgorCielniak/lpm/internal/config"
 	"github.com/IgorCielniak/lpm/internal/fetch"
+	"github.com/IgorCielniak/lpm/internal/forge"
 	"github.com/IgorCielniak/lpm/internal/hostindex"
 	"github.com/IgorCielniak/lpm/internal/pkg"
 	"github.com/IgorCielniak/lpm/internal/store"
@@ -332,6 +333,13 @@ func cmdInfo(a *App) error {
 	var all []any
 	found := false
 	for _, arg := range a.Opts.Pos {
+		if r, ok := forge.Parse(arg); ok {
+			if err := a.forgeInfo(r); err != nil {
+				return err
+			}
+			found = true
+			continue
+		}
 		sp, err := parseSpec(arg)
 		if err != nil {
 			return err
