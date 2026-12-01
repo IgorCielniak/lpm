@@ -77,6 +77,14 @@ func cmdList(a *App) error {
 		for _, r := range a.Global.SortedNative() {
 			rows = append(rows, listRow{"native", r.Name, r.Manager, true})
 		}
+		keys := make([]string, 0, len(a.Global.Programs))
+		for k := range a.Global.Programs {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			rows = append(rows, listRow{"program", k, a.Global.Programs[k].Version, true})
+		}
 	}
 	if a.Opts.Bool("json") {
 		enc := json.NewEncoder(os.Stdout)

@@ -40,6 +40,9 @@ func (s *Store) writeNativeDB(explicit map[string]bool) {
 func (s *Store) sortedInstalled() []*Installed {
 	var l []*Installed
 	for _, i := range s.State.Packages {
+		if i.IsBuilt() {
+			continue // source builds are not the distribution's packages
+		}
 		l = append(l, i)
 	}
 	sort.Slice(l, func(a, b int) bool { return l[a].Pkg.Name < l[b].Pkg.Name })
@@ -306,7 +309,7 @@ func (s *Store) writePacmanDB() error {
 		return err
 	}
 	want := map[string]*Installed{}
-	for _, i := range s.State.Packages {
+	for _, i := range s.sortedInstalled() {
 		want[i.Pkg.Name+"-"+i.Pkg.Version] = i
 	}
 	if ents, err := os.ReadDir(local); err == nil {

@@ -10,6 +10,7 @@ import (
 	"github.com/IgorCielniak/lpm/internal/config"
 	"github.com/IgorCielniak/lpm/internal/export"
 	"github.com/IgorCielniak/lpm/internal/fetch"
+	"github.com/IgorCielniak/lpm/internal/forge"
 	"github.com/IgorCielniak/lpm/internal/store"
 	"github.com/IgorCielniak/lpm/internal/ui"
 	"github.com/IgorCielniak/lpm/internal/version"
@@ -66,6 +67,14 @@ func cmdRemove(a *App) error {
 	stores := map[string]*store.Store{}
 	var natives []string
 	for _, arg := range a.Opts.Pos {
+		if r, ok := forge.Parse(arg); ok && a.Global.Programs[r.Key()] != nil {
+			if err := a.removeProgram(r.Key()); err != nil {
+				return err
+			}
+			continue
+		} else if ok {
+			arg = r.Key() // a source build lives in a store under its key
+		}
 		sp, err := a.spec(arg)
 		if err != nil {
 			return err
@@ -269,6 +278,7 @@ func cmdUpgrade(a *App) error {
 				ui.Error("%s: %v", st.Src.Name, err)
 				continue
 			}
+			a.upgradeBuilds(st, a.Opts.Bool("builds"))
 			if len(plan.Install) == 0 {
 				ui.Info("%s: up to date", st.Src.Name)
 				continue
@@ -299,6 +309,9 @@ func cmdUpgrade(a *App) error {
 			}
 			a.saveGlobal()
 		}
+	}
+	if !a.Opts.Bool("native-only") && len(a.Opts.Pos) == 0 && a.Opts.Value("s", "source") == "" && len(a.Global.Programs) > 0 {
+		a.upgradePrograms()
 	}
 	if !a.Opts.Bool("no-native") && len(a.Opts.Pos) == 0 && a.Opts.Value("s", "source") == "" {
 		r, err := a.nativeRunner()

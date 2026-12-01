@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"sort"
 	"strconv"
@@ -632,22 +633,7 @@ func (Backend) Extract(env *backend.Env, src *config.Source, p *pkg.Package, fil
 	}
 	defer payload.Close()
 	x := &archive.Extractor{Root: root}
-	links := map[uint32]string{} // inode -> first path for hardlinks
-	err = archive.ReadCpio(payload, func(e *archive.CpioEntry) error {
-		typ, mode := archive.CpioMode(e.Mode)
-		if typ == 0 || e.Name == "." {
-			return nil
-		}
-		if typ == '0' && e.Nlink > 1 {
-			if first, ok := links[e.Ino]; ok && e.Size == 0 {
-				return x.Add(e.Name, mode, '1', first, nil)
-			}
-			if e.Size > 0 {
-				links[e.Ino] = e.Name
-			}
-		}
-		return x.Add(e.Name, mode, typ, e.Linkname, e.Data)
-	})
+	err = extractCpio(payload, x)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", p.NV(), err)
 	}
@@ -862,4 +848,61 @@ func (Backend) ScanFiles(src *config.Source, files []string, fn func(pkg, path s
 		}
 	}
 	return nil
+}
+
+// extractCpio writes an rpm cpio payload through x.
+func extractCpio(payload io.Reader, x *archive.Extractor) error {
+	var err error
+	// newc hard links: every name of an inode is listed, but only the LAST
+	// entry carries the data; the earlier ones have size 0. Defer those
+	// names until the data arrives, then link them to it.
+	type pending struct {
+		names []string
+		mode  fs.FileMode
+	}
+	deferred := map[uint32]*pending{}
+	err = archive.ReadCpio(payload, func(e *archive.CpioEntry) error {
+		typ, mode := archive.CpioMode(e.Mode)
+		if typ == 0 || e.Name == "." {
+			return nil
+		}
+		if typ == '0' && e.Nlink > 1 {
+			if e.Size == 0 {
+				d := deferred[e.Ino]
+				if d == nil {
+					d = &pending{mode: mode}
+					deferred[e.Ino] = d
+				}
+				d.names = append(d.names, e.Name)
+				return nil
+			}
+			if err := x.Add(e.Name, mode, typ, "", e.Data); err != nil {
+				return err
+			}
+			if d := deferred[e.Ino]; d != nil {
+				for _, n := range d.names {
+					if err := x.Add(n, d.mode, '1', e.Name, nil); err != nil {
+						return err
+					}
+				}
+				delete(deferred, e.Ino)
+			}
+			return nil
+		}
+		return x.Add(e.Name, mode, typ, e.Linkname, e.Data)
+	})
+	if err == nil { // links to empty files never get a data entry
+		for _, d := range deferred {
+			for _, n := range d.names {
+				if err = x.Add(n, d.mode, '0', "", bytes.NewReader(nil)); err != nil {
+					break
+				}
+			}
+		}
+	}
+	return err
+}
+
+func extractCpioForTest(r io.Reader, root string) error {
+	return extractCpio(r, &archive.Extractor{Root: root})
 }

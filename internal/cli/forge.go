@@ -1,0 +1,773 @@
+package cli
+
+import (
+	"archive/tar"
+	"archive/zip"
+	"debug/elf"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	goruntime "runtime"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/IgorCielniak/lpm/internal/arch"
+	"github.com/IgorCielniak/lpm/internal/archive"
+	"github.com/IgorCielniak/lpm/internal/backend"
+	"github.com/IgorCielniak/lpm/internal/build"
+	"github.com/IgorCielniak/lpm/internal/config"
+	"github.com/IgorCielniak/lpm/internal/db"
+	"github.com/IgorCielniak/lpm/internal/export"
+	"github.com/IgorCielniak/lpm/internal/fetch"
+	"github.com/IgorCielniak/lpm/internal/forge"
+	"github.com/IgorCielniak/lpm/internal/pkg"
+	"github.com/IgorCielniak/lpm/internal/runtime"
+	"github.com/IgorCielniak/lpm/internal/store"
+	"github.com/IgorCielniak/lpm/internal/ui"
+	"github.com/IgorCielniak/lpm/internal/version"
+)
+
+func init() {
+	register(&command{name: "build", lock: true,
+		args: "<github:owner/repo[@ref] | gitlab:… | codeberg:… | git+URL[@ref] | ./dir> [--in SOURCE] [--with pkg,…] [--keep-build] [-y]",
+		help: `Build software from source inside a store
+
+The build system and language are detected (Cargo, Go, Meson, CMake, Autotools,
+Make, Python, Node, Zig). The toolchain and the libraries named in the build files
+(pkg-config modules, CMake packages, Rust -sys crates) are installed into the build
+store first; --with adds packages the detection missed. The result is installed
+into the store under /usr/local and its commands are exported.
+
+'lpm install github:owner/repo' prefers a prebuilt release binary and falls back
+to a build; 'lpm build' always builds.`,
+		run: func(a *App) error { a.Opts.Bools["build"] = true; return cmdForge(a, a.Opts.Pos) }})
+	valueFlags["in"] = true
+	valueFlags["with"] = true
+}
+
+func (a *App) forgeClient() *forge.Client { return &forge.Client{F: a.Env.Fetch} }
+
+// splitForge separates forge specs from package specs.
+func splitForge(args []string) (forgeArgs, rest []string) {
+	for _, s := range args {
+		if _, ok := forge.Parse(s); ok {
+			forgeArgs = append(forgeArgs, s)
+		} else {
+			rest = append(rest, s)
+		}
+	}
+	return
+}
+
+func cmdForge(a *App, specs []string) error {
+	if len(specs) == 0 {
+		return errors.New("usage: lpm build <github:owner/repo | ./dir | …>")
+	}
+	for _, s := range specs {
+		r, ok := forge.Parse(s)
+		if !ok {
+			return fmt.Errorf("%q is not a repository or directory (try github:owner/repo)", s)
+		}
+		if err := a.installForge(r); err != nil {
+			return fmt.Errorf("%s: %w", r.Key(), err)
+		}
+	}
+	return nil
+}
+
+// installForge installs one repository: a prebuilt release binary when
+// available (and not --build), else a source build.
+func (a *App) installForge(r *forge.Ref) error {
+	c := a.forgeClient()
+	var info *forge.Repo
+	var rel *forge.Release
+	if r.Host == "github" || r.Host == "gitlab" || r.Host == "codeberg" {
+		var err error
+		if info, err = c.Info(a.Ctx, r); err != nil {
+			return err
+		}
+		rel, err = c.LatestRelease(a.Ctx, r, r.Ref)
+		if err != nil {
+			a.Env.Logf("releases: %v", err)
+		}
+		if !a.Opts.Bool("build") && rel != nil {
+			asset, why := forge.PickAsset(rel.Assets, arch.Host(), a.Cfg.Paths.Termux)
+			a.Env.Logf("assets: %s", strings.Join(why, ", "))
+			if asset != nil {
+				return a.installProgram(r, info, rel, asset)
+			}
+			ui.Info("%s %s has no prebuilt binary for %s; building from source", r.Key(), rel.Tag, arch.Host())
+		}
+	}
+	return a.buildFromSource(r, info, rel)
+}
+
+// ---------------------------------------------------------------- programs
+
+func (a *App) programDir(r *forge.Ref, ver string) string {
+	return filepath.Join(a.Cfg.Paths.ProgramsDir(), r.Host, r.Owner, r.Repo, strings.ReplaceAll(ver, "/", "_"))
+}
+
+func (a *App) installProgram(r *forge.Ref, info *forge.Repo, rel *forge.Release, asset *forge.Asset) error {
+	key := r.Key()
+	if old := a.Global.Programs[key]; old != nil && old.Version == rel.Tag && !a.Opts.Bool("reinstall") {
+		ui.Info("%s %s is already installed", key, rel.Tag)
+		return nil
+	}
+	if !ui.Quiet {
+		fmt.Printf("%s %s %s\n", ui.Bold(key), ui.Green(rel.Tag), ui.Dim("(prebuilt release binary)"))
+		if info != nil && info.Description != "" {
+			fmt.Printf("  %s\n", info.Description)
+		}
+		size := ""
+		if asset.Size > 0 {
+			size = " · " + fetch.HumanSize(asset.Size)
+		}
+		fmt.Printf("  asset  %s%s\n", asset.Name, size)
+		if asset.Digest == "" {
+			fmt.Printf("  %s\n", ui.Dim("no checksum published for this asset; integrity relies on HTTPS"))
+		}
+	}
+	if a.Opts.Bool("dry-run", "n") {
+		return nil
+	}
+	if !ui.Confirm("Install?") {
+		return &exitError{code: 1}
+	}
+	dl := filepath.Join(a.Cfg.Paths.PkgCacheDir(), "programs", r.Host, r.Owner, r.Repo, asset.Name)
+	if _, err := a.Env.Fetch.Fetch(a.Ctx, []string{asset.URL}, dl, fetch.Opts{Checksum: asset.Digest, Size: asset.Size, Label: asset.Name}); err != nil {
+		return err
+	}
+	dir := a.programDir(r, rel.Tag)
+	os.RemoveAll(dir + ".tmp")
+	if err := unpackAsset(dl, asset.Name, dir+".tmp", r.Repo); err != nil {
+		return fmt.Errorf("unpacking %s: %w", asset.Name, err)
+	}
+	cmds, warn := findExecutables(dir+".tmp", r.Repo)
+	for _, w := range warn {
+		ui.Warn("%s", w)
+	}
+	if len(cmds) == 0 {
+		os.RemoveAll(dir + ".tmp")
+		return errors.New("no runnable executables in the release asset (try `lpm build`)")
+	}
+	os.RemoveAll(dir)
+	if err := os.Rename(dir+".tmp", dir); err != nil {
+		return err
+	}
+	for c, p := range cmds {
+		cmds[c] = filepath.Join(dir, strings.TrimPrefix(p, dir+".tmp"))
+	}
+	if old := a.Global.Programs[key]; old != nil && old.Dir != dir {
+		export.RemoveShims(a.Global, a.Cfg.Paths, "program", key)
+		os.RemoveAll(old.Dir)
+	}
+	a.Global.Programs[key] = &db.Program{Key: key, Version: rel.Tag, Dir: dir, Commands: cmds, Asset: asset.Name, Installed: time.Now()}
+	res := export.ProgramShims(a.Global, a.Cfg.Paths, a.Cfg.Settings.ExportMode, key, cmds, a.Opts.Bool("force-export"))
+	a.reportExport(res, key)
+	ui.Info("installed %s %s → %s", key, rel.Tag, dir)
+	return a.saveGlobal()
+}
+
+func (a *App) reportExport(res export.Result, what string) {
+	if len(res.Created) > 0 && !ui.Quiet {
+		fmt.Printf("%s exported %s\n", ui.Green("→"), strings.Join(res.Created, ", "))
+	}
+	if len(res.Skipped) > 0 {
+		var names []string
+		for n, why := range res.Skipped {
+			names = append(names, n)
+			a.Env.Logf("not exporting %s: %s", n, why)
+		}
+		sort.Strings(names)
+		ui.Warn("not exported (name already taken on this system): %s — use --force-export to shadow", strings.Join(names, ", "))
+	}
+	if len(res.Created) > 0 && export.Mode(a.Cfg.Settings.ExportMode) != "alias" && !inPath(a.Cfg.Paths.Bin) {
+		ui.Warn("%s is not in your PATH; add it to use exported commands", a.Cfg.Paths.Bin)
+	}
+}
+
+// unpackAsset extracts an archive (or places a single binary) into dir,
+// stripping a single top-level directory.
+func unpackAsset(file, name, dir, repo string) error {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	lower := strings.ToLower(name)
+	switch {
+	case strings.HasSuffix(lower, ".zip"):
+		zr, err := zip.OpenReader(file)
+		if err != nil {
+			return err
+		}
+		defer zr.Close()
+		x := &archive.Extractor{Root: dir}
+		for _, f := range zr.File {
+			rc, err := f.Open()
+			if err != nil {
+				return err
+			}
+			typ := byte(tar.TypeReg)
+			if f.FileInfo().IsDir() {
+				typ = tar.TypeDir
+			}
+			err = x.Add(f.Name, f.Mode(), typ, "", rc)
+			rc.Close()
+			if err != nil {
+				return err
+			}
+		}
+	case strings.Contains(lower, ".tar") || strings.HasSuffix(lower, ".tgz") || strings.HasSuffix(lower, ".tbz"):
+		f, err := os.Open(file)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		x := &archive.Extractor{Root: dir}
+		if err := x.Tar(f, nil); err != nil {
+			return err
+		}
+	default: // a bare (possibly compressed) binary
+		f, err := os.Open(file)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		r, err := archive.Decompress(f)
+		if err != nil {
+			return err
+		}
+		defer r.Close()
+		out, err := os.OpenFile(filepath.Join(dir, repo), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o755)
+		if err != nil {
+			return err
+		}
+		if _, err := io.Copy(out, r); err != nil {
+			out.Close()
+			return err
+		}
+		return out.Close()
+	}
+	return stripTopDir(dir)
+}
+
+// stripTopDir moves the contents of a single top-level directory up.
+func stripTopDir(dir string) error {
+	ents, err := os.ReadDir(dir)
+	if err != nil || len(ents) != 1 || !ents[0].IsDir() {
+		return err
+	}
+	top := filepath.Join(dir, ents[0].Name())
+	inner, err := os.ReadDir(top)
+	if err != nil {
+		return err
+	}
+	tmp := top + ".lpmstrip"
+	if err := os.Rename(top, tmp); err != nil {
+		return err
+	}
+	for _, e := range inner {
+		if err := os.Rename(filepath.Join(tmp, e.Name()), filepath.Join(dir, e.Name())); err != nil {
+			return err
+		}
+	}
+	return os.Remove(tmp)
+}
+
+var hostMachine = map[string]elf.Machine{"amd64": elf.EM_X86_64, "arm64": elf.EM_AARCH64, "arm": elf.EM_ARM, "386": elf.EM_386, "riscv64": elf.EM_RISCV}
+
+// findExecutables returns runnable ELF executables (command -> path) and
+// warnings about ones that cannot run on this host.
+func findExecutables(dir, repo string) (map[string]string, []string) {
+	cmds := map[string]string{}
+	var warns []string
+	filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return nil
+		}
+		info, err := d.Info()
+		if err != nil || !info.Mode().IsRegular() {
+			return nil
+		}
+		name := d.Name()
+		if strings.Contains(name, ".so") || strings.HasSuffix(name, ".a") || strings.HasSuffix(name, ".o") {
+			return nil
+		}
+		f, err := elf.Open(p)
+		if err != nil {
+			return nil // not ELF: scripts are left alone
+		}
+		defer f.Close()
+		if f.Type != elf.ET_EXEC && f.Type != elf.ET_DYN {
+			return nil
+		}
+		if f.Type == elf.ET_DYN && f.Section(".interp") == nil && f.Entry == 0 {
+			return nil // a shared library
+		}
+		if f.Machine != hostMachine[goruntime.GOARCH] {
+			warns = append(warns, fmt.Sprintf("%s is built for %s, not this machine", name, f.Machine))
+			return nil
+		}
+		if interp, _ := runtime.ElfInterp(p); interp != "" {
+			if _, err := os.Stat(interp); err != nil {
+				warns = append(warns, fmt.Sprintf("%s needs %s, which this system lacks (try `lpm build`)", name, interp))
+				return nil
+			}
+		}
+		os.Chmod(p, info.Mode().Perm()|0o755)
+		if old, ok := cmds[name]; !ok || len(p) < len(old) {
+			cmds[name] = p
+		}
+		return nil
+	})
+	return cmds, warns
+}
+
+func (a *App) removeProgram(key string) error {
+	pr := a.Global.Programs[key]
+	if pr == nil {
+		return fmt.Errorf("%s is not installed", key)
+	}
+	fmt.Printf("%s %s %s\n", ui.Red("remove"), key, ui.Dim(pr.Version))
+	if a.Opts.Bool("dry-run", "n") || !ui.Confirm("Proceed?") {
+		return nil
+	}
+	export.RemoveShims(a.Global, a.Cfg.Paths, "program", key)
+	if err := os.RemoveAll(pr.Dir); err != nil {
+		return err
+	}
+	delete(a.Global.Programs, key)
+	return a.saveGlobal()
+}
+
+// ---------------------------------------------------------------- source builds
+
+const buildRoot = "/var/tmp/lpm-build"
+
+func (a *App) buildFromSource(r *forge.Ref, info *forge.Repo, rel *forge.Release) error {
+	c := a.forgeClient()
+	srcName := a.Opts.Value("in")
+	if srcName == "" {
+		srcName = a.buildSourceName()
+	}
+	src := a.Cfg.Source(srcName)
+	if src == nil {
+		return fmt.Errorf("no build source (set one with `lpm setup --build-source NAME`)")
+	}
+	if !src.Installable(a.Cfg.Paths.Termux) {
+		return fmt.Errorf("source %s cannot run on this machine", srcName)
+	}
+	if runtime.ChooseForScripts() == "" {
+		return errors.New("source builds need bubblewrap or proot (`lpm doctor --fix` installs proot)")
+	}
+	// which revision
+	ref, version := r.Ref, r.Ref
+	if ref == "" && rel != nil {
+		ref, version = rel.Tag, rel.Tag
+	}
+	if ref == "" && info != nil {
+		ref = info.DefaultBranch
+		if sha, err := c.Commit(a.Ctx, r, ref); err == nil && len(sha) >= 7 {
+			version = ref + "@" + sha[:7]
+		} else {
+			version = ref
+		}
+	}
+	if version == "" {
+		version = time.Now().Format("20060102")
+	}
+	if _, err := os.Stat(backend.IndexPath(a.Cfg.Paths, srcName)); err != nil {
+		if err := a.syncSources(sourceSlice(src)); err != nil {
+			return err
+		}
+	}
+	ix, err := a.Index(srcName)
+	if err != nil {
+		return err
+	}
+	st, err := store.Open(a.Env, src)
+	if err != nil {
+		return err
+	}
+	// 1. sources
+	id := strings.NewReplacer("/", "-", ":", "-", "@", "-").Replace(r.Key())
+	work := filepath.Join(buildRoot, id)
+	hostWork := filepath.Join(st.Root, strings.TrimPrefix(work, "/"))
+	srcDir := filepath.Join(hostWork, "src")
+	os.RemoveAll(hostWork)
+	if err := os.MkdirAll(hostWork, 0o755); err != nil {
+		return err
+	}
+	needGit := false
+	switch r.Host {
+	case "dir":
+		cmd := exec.Command("cp", "-a", r.URL+"/.", srcDir)
+		os.MkdirAll(srcDir, 0o755)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			return fmt.Errorf("copying %s: %v: %s", r.URL, err, out)
+		}
+	case "git":
+		needGit = true
+	default:
+		tgz := filepath.Join(a.Cfg.Paths.BuildDir(), id+"-"+strings.ReplaceAll(ref, "/", "_")+".tar.gz")
+		ui.Info("downloading %s %s", r.Key(), ref)
+		if _, err := a.Env.Fetch.Fetch(a.Ctx, []string{r.Tarball(ref)}, tgz, fetch.Opts{Label: r.Key()}); err != nil {
+			return err
+		}
+		if err := unpackAsset(tgz, "src.tar.gz", srcDir, r.Repo); err != nil {
+			return err
+		}
+		if _, err := os.Stat(filepath.Join(srcDir, ".gitmodules")); err == nil {
+			ui.Info("the project uses git submodules; cloning instead of using the archive")
+			os.RemoveAll(srcDir)
+			needGit = true
+		}
+	}
+	// 2. detect (a git checkout needs git in the store first)
+	var plan *build.Plan
+	if needGit {
+		if err := a.ensureStorePackages(st, ix, build.ToolPackages(src.Backend, []string{"git"}), nil); err != nil {
+			return err
+		}
+		branch := ""
+		if ref != "" {
+			branch = "--branch " + shellQuote(ref)
+		}
+		script := fmt.Sprintf("git clone --depth 1 --recursive --shallow-submodules %s %s %s", branch, shellQuote(r.CloneURL()), shellQuote(filepath.Join(work, "src")))
+		if code, err := a.runInStore(st, "/", script, nil); err != nil || code != 0 {
+			return fmt.Errorf("git clone failed (exit %d): %v", code, err)
+		}
+	}
+	plan, err = build.Detect(srcDir)
+	if err != nil {
+		return err
+	}
+	if info != nil && info.MainLanguage() != "" {
+		plan.Language = info.MainLanguage()
+	}
+	// 3. dependencies
+	tools := build.ToolPackages(src.Backend, plan.Tools)
+	libs, unresolved := a.resolvePkgConfig(src, ix, plan.PkgConfig)
+	for _, w := range strings.Split(a.Opts.Value("with"), ",") {
+		if w = strings.TrimSpace(w); w != "" {
+			libs = append(libs, w)
+		}
+	}
+	if !ui.Quiet {
+		fmt.Printf("%s %s %s\n", ui.Bold(r.Key()), ui.Green(version), ui.Dim("(source build in the "+srcName+" store)"))
+		if info != nil && info.Description != "" {
+			fmt.Printf("  %s\n", info.Description)
+		}
+		fmt.Printf("  language      %s\n", plan.Language)
+		fmt.Printf("  build system  %s\n", plan.System)
+		fmt.Printf("  toolchain     %s\n", strings.Join(tools, " "))
+		if len(plan.PkgConfig) > 0 {
+			fmt.Printf("  pkg-config    %s\n", strings.Join(plan.PkgConfig, " "))
+		}
+		if len(libs) > 0 {
+			fmt.Printf("  libraries     %s\n", strings.Join(libs, " "))
+		}
+		if len(unresolved) > 0 {
+			ui.Warn("no %s package found for pkg-config module(s) %s; add them with --with if the build fails", srcName, strings.Join(unresolved, ", "))
+		}
+	}
+	if a.Opts.Bool("dry-run", "n") {
+		os.RemoveAll(hostWork)
+		return nil
+	}
+	if !ui.Confirm("Build and install?") {
+		os.RemoveAll(hostWork)
+		return &exitError{code: 1}
+	}
+	if err := a.ensureStorePackages(st, ix, tools, libs); err != nil {
+		return err
+	}
+	// 4. build
+	stage := filepath.Join(work, "stage")
+	env := []string{"PREFIX=/usr/local", "DESTDIR=" + stage, fmt.Sprintf("JOBS=%d", goruntime.NumCPU()),
+		fmt.Sprintf("MAKEFLAGS=-j%d", goruntime.NumCPU()), "HOME=/root", "CARGO_HOME=/root/.cargo",
+		"GOPATH=/root/go", "GOCACHE=/root/.cache/go-build", "GOTOOLCHAIN=local", "npm_config_cache=/root/.npm",
+		"PIP_DISABLE_PIP_VERSION_CHECK=1", "PYTHONDONTWRITEBYTECODE=1", "CMAKE_BUILD_PARALLEL_LEVEL=" + fmt.Sprint(goruntime.NumCPU())}
+	ui.Info("building %s with %s", r.Key(), plan.System)
+	start := time.Now()
+	code, err := a.runInStore(st, filepath.Join(work, "src"), "set -e\n"+plan.Steps, env)
+	if err != nil || code != 0 {
+		return fmt.Errorf("build failed (exit %d); the tree is kept at %s for inspection", code, filepath.Join(hostWork, "src"))
+	}
+	hostStage := filepath.Join(hostWork, "stage")
+	if empty(hostStage) {
+		return fmt.Errorf("the build installed nothing (tree kept at %s)", filepath.Join(hostWork, "src"))
+	}
+	// 5. install into the store
+	p := &pkg.Package{Name: r.Key(), Version: version, Origin: r.Key(), Arch: src.ArchName()}
+	if info != nil {
+		p.Description, p.License = info.Description, info.License
+	}
+	for _, l := range libs {
+		p.Depends = append(p.Depends, pkg.Dep{{Name: l}})
+	}
+	inst, err := st.InstallTree(hostStage, p)
+	if err != nil {
+		return err
+	}
+	if !a.Opts.Bool("keep-build") {
+		os.RemoveAll(hostWork)
+	}
+	ui.Info("built and installed %s %s in %s (%d files)", r.Key(), version, time.Since(start).Round(time.Second), len(inst.Files))
+	a.exportPackage(st, inst, a.Opts.Bool("force-export"))
+	return a.saveGlobal()
+}
+
+func sourceSlice(s *config.Source) []*config.Source { return []*config.Source{s} }
+
+func empty(dir string) bool {
+	n := 0
+	filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			n++
+			return filepath.SkipAll
+		}
+		return nil
+	})
+	return n == 0
+}
+
+func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
+
+// runInStore runs a shell script in the store (no fake root), streaming its
+// output to the terminal.
+func (a *App) runInStore(st *store.Store, dir, script string, env []string) (int, error) {
+	kind := runtime.ChooseForScripts()
+	return runtime.Run(kind, runtime.Spec{Root: st.Root, Argv: []string{"/bin/sh", "-c", script}, Isolate: true,
+		Dir: dir, Env: env, Termux: a.Cfg.Paths.Termux, Stdin: devNullFile(), Stdout: os.Stdout, Stderr: os.Stderr})
+}
+
+func devNullFile() *os.File {
+	f, _ := os.Open(os.DevNull)
+	return f
+}
+
+// ensureStorePackages installs packages (by name) into a store as
+// non-explicit dependencies; names missing from the index are skipped.
+func (a *App) ensureStorePackages(st *store.Store, ix *pkg.Index, tools, libs []string) error {
+	var reqs []version.Constraint
+	var missing []string
+	for _, n := range append(append([]string{}, tools...), libs...) {
+		if st.State.Packages[n] != nil {
+			continue
+		}
+		if ix.Newest(n) == nil && len(ix.Providers(n)) == 0 {
+			missing = append(missing, n)
+			continue
+		}
+		reqs = append(reqs, version.Constraint{Name: n})
+	}
+	if len(missing) > 0 {
+		ui.Warn("not in %s: %s", st.Src.Name, strings.Join(missing, " "))
+	}
+	if len(reqs) == 0 && st.State.Bootstrapped {
+		return nil
+	}
+	plan, err := st.PlanInstall(ix, reqs, false)
+	if err != nil {
+		return err
+	}
+	for _, r := range reqs {
+		delete(plan.Explicit, r.Name) // build dependencies, not user requests
+	}
+	if plan.Empty() {
+		return nil
+	}
+	ui.Info("installing %d package(s) into the %s store for the build", len(plan.Install), st.Src.Name)
+	return st.Apply(a.Ctx, plan, store.ApplyOpts{NoScripts: a.Opts.Bool("no-scripts"), Parallel: a.Cfg.Settings.Parallel, Progress: !ui.Quiet})
+}
+
+// resolvePkgConfig maps pkg-config module names to packages of a source.
+func (a *App) resolvePkgConfig(src *config.Source, ix *pkg.Index, modules []string) (pkgs, unresolved []string) {
+	seen := map[string]bool{}
+	add := func(n string) {
+		if !seen[n] {
+			seen[n] = true
+			pkgs = append(pkgs, n)
+		}
+	}
+	var fileIndex map[string]string // module -> package, from file lists
+	for _, m := range modules {
+		if v := build.PkgConfigProvide(src.Backend, m); v != "" {
+			if pr := ix.Providers(v); len(pr) > 0 {
+				add(pr[0].Name)
+				continue
+			}
+		}
+		if fileIndex == nil {
+			fileIndex = a.pkgConfigFiles(src)
+		}
+		if p := fileIndex[m]; p != "" {
+			add(p)
+			continue
+		}
+		found := false
+		for _, g := range build.PkgConfigGuesses(src.Backend, m) {
+			if ix.Newest(g) != nil {
+				add(g)
+				found = true
+				break
+			}
+		}
+		if !found {
+			unresolved = append(unresolved, m)
+		}
+	}
+	return
+}
+
+// pkgConfigFiles maps module names to packages using downloaded file lists.
+func (a *App) pkgConfigFiles(src *config.Source) map[string]string {
+	out := map[string]string{}
+	files, ok := backend.LoadFileLists(a.Cfg.Paths, src.Name)
+	if !ok {
+		return out
+	}
+	b, _ := backend.Get(src.Backend)
+	fl, ok := b.(backend.FileLister)
+	if !ok {
+		return out
+	}
+	fl.ScanFiles(src, files, func(p, f string) bool {
+		if strings.HasSuffix(f, ".pc") && strings.Contains(f, "/pkgconfig/") {
+			m := strings.TrimSuffix(filepath.Base(f), ".pc")
+			if _, dup := out[m]; !dup {
+				out[m] = p
+			}
+		}
+		return true
+	})
+	return out
+}
+
+// upgradePrograms reinstalls host programs whose latest release changed.
+func (a *App) upgradePrograms() {
+	c := a.forgeClient()
+	keys := make([]string, 0, len(a.Global.Programs))
+	for k := range a.Global.Programs {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		pr := a.Global.Programs[k]
+		r, ok := forge.Parse(k)
+		if !ok {
+			continue
+		}
+		rel, err := c.LatestRelease(a.Ctx, r, "")
+		if err != nil || rel == nil {
+			a.Env.Logf("%s: %v", k, err)
+			continue
+		}
+		if rel.Tag == pr.Version {
+			ui.Info("%s: up to date (%s)", k, pr.Version)
+			continue
+		}
+		asset, _ := forge.PickAsset(rel.Assets, arch.Host(), a.Cfg.Paths.Termux)
+		if asset == nil {
+			ui.Warn("%s %s has no prebuilt binary for this machine; run `lpm build %s`", k, rel.Tag, k)
+			continue
+		}
+		fmt.Printf("%-30s %s → %s\n", k, ui.Dim(pr.Version), ui.Green(rel.Tag))
+		info, _ := c.Info(a.Ctx, r)
+		if err := a.installProgram(r, info, rel, asset); err != nil {
+			ui.Error("%s: %v", k, err)
+		}
+	}
+}
+
+// upgradeBuilds rebuilds source builds whose upstream moved on.
+func (a *App) upgradeBuilds(st *store.Store, rebuild bool) {
+	c := a.forgeClient()
+	for _, n := range st.Names() {
+		inst := st.State.Packages[n]
+		if !inst.IsBuilt() {
+			continue
+		}
+		r, ok := forge.Parse(inst.Pkg.Origin)
+		if !ok || r.Host == "dir" || r.Host == "git" {
+			continue
+		}
+		latest := ""
+		if rel, err := c.LatestRelease(a.Ctx, r, ""); err == nil && rel != nil {
+			latest = rel.Tag
+		} else if info, err := c.Info(a.Ctx, r); err == nil {
+			if sha, err := c.Commit(a.Ctx, r, info.DefaultBranch); err == nil && len(sha) >= 7 {
+				latest = info.DefaultBranch + "@" + sha[:7]
+			}
+		}
+		if latest == "" || latest == inst.Pkg.Version {
+			continue
+		}
+		if !rebuild {
+			ui.Info("%s: %s → %s available (run `lpm upgrade --builds` or `lpm build %s`)", n, inst.Pkg.Version, latest, n)
+			continue
+		}
+		a.Opts.Bools["build"] = true
+		if err := a.installForge(r); err != nil {
+			ui.Error("%s: %v", n, err)
+		}
+	}
+}
+
+// forgeInfo prints repository details, the release asset lpm would use and,
+// for local directories, the detected build.
+func (a *App) forgeInfo(r *forge.Ref) error {
+	c := a.forgeClient()
+	row := func(k, v string) {
+		if v != "" {
+			fmt.Printf("%-15s: %s\n", ui.Bold(k), v)
+		}
+	}
+	row("Repository", r.Key())
+	if r.Host == "dir" {
+		plan, err := build.Detect(r.URL)
+		if err != nil {
+			return err
+		}
+		row("Language", plan.Language)
+		row("Build system", plan.System)
+		row("pkg-config", strings.Join(plan.PkgConfig, " "))
+		return nil
+	}
+	if r.Host == "git" {
+		return nil
+	}
+	info, err := c.Info(a.Ctx, r)
+	if err != nil {
+		return err
+	}
+	row("Description", info.Description)
+	row("Language", info.MainLanguage())
+	row("License", info.License)
+	if info.Stars > 0 {
+		row("Stars", fmt.Sprint(info.Stars))
+	}
+	row("Default branch", info.DefaultBranch)
+	rel, err := c.LatestRelease(a.Ctx, r, r.Ref)
+	if err == nil && rel != nil {
+		row("Latest release", rel.Tag)
+		if asset, _ := forge.PickAsset(rel.Assets, arch.Host(), a.Cfg.Paths.Termux); asset != nil {
+			row("Prebuilt", asset.Name)
+		} else {
+			row("Prebuilt", "none for "+string(arch.Host())+" (installs build from source)")
+		}
+	} else {
+		row("Latest release", "none (installs build the default branch)")
+	}
+	if pr := a.Global.Programs[r.Key()]; pr != nil {
+		row("Installed", pr.Version+" (program, "+pr.Dir+")")
+	}
+	fmt.Println()
+	return nil
+}

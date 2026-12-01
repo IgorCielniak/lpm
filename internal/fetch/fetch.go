@@ -468,3 +468,46 @@ func setupResolver() {
 		}
 	})
 }
+
+// Get fetches a URL with extra request headers (APIs); 404 → ErrNotFound.
+func (c *Client) Get(ctx context.Context, url string, headers map[string]string) ([]byte, error) {
+	rctx := ctx
+	var wd *watchdog
+	if c.StallTimeout > 0 {
+		rctx, wd = startWatchdog(ctx, c.StallTimeout)
+		defer wd.stop()
+	}
+	req, err := http.NewRequestWithContext(rctx, http.MethodGet, url, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", "lpm/"+Version)
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	resp, err := c.HTTP.Do(req)
+	if err != nil {
+		if wd != nil {
+			err = wd.wrap(url, err)
+		}
+		return nil, err
+	}
+	defer resp.Body.Close()
+	var body io.Reader = resp.Body
+	if wd != nil {
+		body = io.TeeReader(resp.Body, wd)
+	}
+	b, err := io.ReadAll(io.LimitReader(body, 64<<20))
+	if wd != nil {
+		err = wd.wrap(url, err)
+	}
+	switch {
+	case resp.StatusCode == http.StatusNotFound:
+		return nil, fmt.Errorf("%s: %w", url, ErrNotFound)
+	case resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusTooManyRequests:
+		return nil, fmt.Errorf("GET %s: %s (API rate limit? set GITHUB_TOKEN)", url, resp.Status)
+	case resp.StatusCode/100 != 2:
+		return nil, fmt.Errorf("GET %s: %s", url, resp.Status)
+	}
+	return b, err
+}
