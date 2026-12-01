@@ -36,6 +36,7 @@ type Settings struct {
 	Runtime        string // default runtime: auto|bwrap|proot|direct
 	NativeFallback bool   // route system packages to the native PM
 	PreferNative   bool   // prefer native PM for bare names when it has the package
+	SearchNative   bool   // include the native PM's packages in search results
 	Color          string // auto|always|never
 	Parallel       int    // parallel downloads
 	ExportDesktop  bool
@@ -83,7 +84,7 @@ func Load() (*Config, error) {
 
 // DefaultSettings returns built-in settings.
 func DefaultSettings() Settings {
-	return Settings{Runtime: "auto", NativeFallback: true, PreferNative: true, Color: "auto", Parallel: 4, ExportDesktop: true, Escalate: "auto"}
+	return Settings{Runtime: "auto", NativeFallback: true, PreferNative: true, SearchNative: true, Color: "auto", Parallel: 4, ExportDesktop: true, Escalate: "auto"}
 }
 
 func (c *Config) parse(src string) error {
@@ -96,6 +97,7 @@ func (c *Config) parse(src string) error {
 		getStr(s, "runtime", &c.Settings.Runtime)
 		getBool(s, "native_fallback", &c.Settings.NativeFallback)
 		getBool(s, "prefer_native", &c.Settings.PreferNative)
+		getBool(s, "search_native", &c.Settings.SearchNative)
 		getStr(s, "color", &c.Settings.Color)
 		getInt(s, "parallel", &c.Settings.Parallel)
 		getBool(s, "export_desktop", &c.Settings.ExportDesktop)
@@ -145,6 +147,7 @@ func (c *Config) Save() error {
 	fmt.Fprintf(&b, "runtime = %s          # auto | bwrap | proot | direct\n", tomlString(c.Settings.Runtime))
 	fmt.Fprintf(&b, "native_fallback = %v     # send drivers/kernels/services to the native package manager\n", c.Settings.NativeFallback)
 	fmt.Fprintf(&b, "prefer_native = %v       # bare package names try the native package manager first\n", c.Settings.PreferNative)
+	fmt.Fprintf(&b, "search_native = %v       # include native packages in search results\n", c.Settings.SearchNative)
 	fmt.Fprintf(&b, "color = %s\n", tomlString(c.Settings.Color))
 	fmt.Fprintf(&b, "parallel = %d\n", c.Settings.Parallel)
 	fmt.Fprintf(&b, "export_desktop = %v\n", c.Settings.ExportDesktop)

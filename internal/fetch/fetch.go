@@ -31,6 +31,63 @@ type Client struct {
 	HTTP     *http.Client
 	Retries  int
 	Progress *Progress
+	// StallTimeout aborts a transfer that receives no data for this long
+	// (it is then retried / failed over like any other error).
+	StallTimeout time.Duration
+}
+
+// ErrStalled is returned when a transfer stops making progress.
+var ErrStalled = errors.New("transfer stalled")
+
+// watchdog cancels a request when no progress is reported for d.
+type watchdog struct {
+	last   atomic.Int64
+	cancel context.CancelFunc
+	done   chan struct{}
+	fired  atomic.Bool
+}
+
+func startWatchdog(ctx context.Context, d time.Duration) (context.Context, *watchdog) {
+	ctx, cancel := context.WithCancel(ctx)
+	w := &watchdog{cancel: cancel, done: make(chan struct{})}
+	w.last.Store(time.Now().UnixNano())
+	go func() {
+		t := time.NewTicker(d / 4)
+		defer t.Stop()
+		for {
+			select {
+			case <-w.done:
+				return
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				if time.Since(time.Unix(0, w.last.Load())) > d {
+					w.fired.Store(true)
+					cancel()
+					return
+				}
+			}
+		}
+	}()
+	return ctx, w
+}
+
+func (w *watchdog) Write(p []byte) (int, error) {
+	w.last.Store(time.Now().UnixNano())
+	return len(p), nil
+}
+
+func (w *watchdog) stop() {
+	close(w.done)
+	w.cancel()
+}
+
+// wrap turns a cancellation caused by the watchdog into ErrStalled.
+func (w *watchdog) wrap(url string, err error) error {
+	if err != nil && w.fired.Load() {
+		return fmt.Errorf("GET %s: %w", url, ErrStalled)
+	}
+	return err
 }
 
 // New creates a client.
@@ -40,8 +97,9 @@ func New() *Client {
 	tr.MaxIdleConnsPerHost = 8
 	tr.ResponseHeaderTimeout = 60 * time.Second
 	return &Client{
-		HTTP:    &http.Client{Transport: tr, Timeout: 0},
-		Retries: 3,
+		HTTP:         &http.Client{Transport: tr, Timeout: 0},
+		Retries:      3,
+		StallTimeout: 30 * time.Second,
 	}
 }
 
@@ -114,7 +172,13 @@ func (c *Client) Fetch(ctx context.Context, urls []string, dest string, o Opts) 
 
 type checksumErr struct{ error }
 
-func (c *Client) fetchOne(ctx context.Context, url, dest string, o Opts) (bool, error) {
+func (c *Client) fetchOne(ctx context.Context, url, dest string, o Opts) (changed bool, err error) {
+	var wd *watchdog
+	if c.StallTimeout > 0 {
+		ctx, wd = startWatchdog(ctx, c.StallTimeout)
+		defer wd.stop()
+		defer func() { err = wd.wrap(url, err) }()
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return false, err
@@ -155,6 +219,9 @@ func (c *Client) fetchOne(ctx context.Context, url, dest string, o Opts) (bool, 
 	var w io.Writer = f
 	if c.Progress != nil {
 		w = io.MultiWriter(f, c.Progress)
+	}
+	if wd != nil {
+		w = io.MultiWriter(w, wd)
 	}
 	n, err := io.Copy(w, resp.Body)
 	if cerr := f.Close(); err == nil {
@@ -215,18 +282,38 @@ func (c *Client) GetBytes(ctx context.Context, urls []string) ([]byte, error) {
 	var lastErr error
 	nf := 0
 	for _, u := range urls {
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+		rctx := ctx
+		var wd *watchdog
+		if c.StallTimeout > 0 {
+			rctx, wd = startWatchdog(ctx, c.StallTimeout)
+		}
+		req, err := http.NewRequestWithContext(rctx, http.MethodGet, u, nil)
 		if err != nil {
+			if wd != nil {
+				wd.stop()
+			}
 			return nil, err
 		}
 		req.Header.Set("User-Agent", "lpm/"+Version)
 		resp, err := c.HTTP.Do(req)
 		if err != nil {
+			if wd != nil {
+				err = wd.wrap(u, err)
+				wd.stop()
+			}
 			lastErr = err
 			continue
 		}
-		b, err := io.ReadAll(resp.Body)
+		var body io.Reader = resp.Body
+		if wd != nil {
+			body = io.TeeReader(resp.Body, wd)
+		}
+		b, err := io.ReadAll(body)
 		resp.Body.Close()
+		if wd != nil {
+			err = wd.wrap(u, err)
+			wd.stop()
+		}
 		if resp.StatusCode == 404 {
 			nf++
 			lastErr = fmt.Errorf("%s: %w", u, ErrNotFound)

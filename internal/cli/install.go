@@ -127,11 +127,14 @@ func family(backendName, flavor string) string {
 func (a *App) mapNative(name, fromFamily string) (string, []string) {
 	m := a.Native().Manager
 	cands := route.Candidates(name, fromFamily, m.Family)
+	sm := a.nativeSummary()
 	for _, c := range cands {
 		if strings.HasPrefix(c, "@") && m.Name == "dnf" { // dnf groups
 			return c, cands
 		}
-		if m.Has(c) {
+		// fast path: the host's own metadata; the manager's query also
+		// resolves virtual names, so a miss falls back to it
+		if (sm != nil && sm.Has(c)) || m.Has(c) {
 			return c, cands
 		}
 	}
@@ -232,7 +235,7 @@ func cmdInstall(a *App) error {
 				continue
 			}
 		}
-		if !forceForeign && a.Cfg.Settings.PreferNative && haveNative && det.Manager.Has(sp.Name) {
+		if !forceForeign && a.Cfg.Settings.PreferNative && haveNative && a.nativeHas(sp.Name) {
 			natives = append(natives, nativeReq{name: sp.Name, asked: sp.Name, reason: "available natively"})
 			continue
 		}
@@ -514,4 +517,12 @@ func commandFiles(st *store.Store, inst *store.Installed) []string {
 		}
 	}
 	return files
+}
+
+// nativeHas reports whether the native repositories have name.
+func (a *App) nativeHas(name string) bool {
+	if sm := a.nativeSummary(); sm != nil && sm.Has(name) {
+		return true
+	}
+	return a.Native().Manager.Has(name)
 }

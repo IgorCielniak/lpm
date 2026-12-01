@@ -24,3 +24,22 @@ func TestPathMatcher(t *testing.T) {
 		}
 	}
 }
+
+func TestScoreEntry(t *testing.T) {
+	cases := []struct {
+		name, desc, q string
+		want          int
+	}{
+		{"ripgrep", "", "ripgrep", 100},
+		{"RipGrep", "", "ripgrep", 100},
+		{"ripgrep-all", "", "ripgrep", 76},
+		{"python-ripgrep", "", "ripgrep", 43},
+		{"rg", "Recursively searches with RIPGREP speed", "ripgrep", 10},
+		{"foo", "bar", "ripgrep", 0},
+	}
+	for _, c := range cases {
+		if got := scoreEntry(c.name, c.desc, c.q); got != c.want {
+			t.Errorf("scoreEntry(%q,%q,%q)=%d want %d", c.name, c.desc, c.q, got, c.want)
+		}
+	}
+}

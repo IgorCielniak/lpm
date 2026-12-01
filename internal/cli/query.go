@@ -13,6 +13,7 @@ import (
 	"github.com/IgorCielniak/lpm/internal/backend"
 	"github.com/IgorCielniak/lpm/internal/config"
 	"github.com/IgorCielniak/lpm/internal/fetch"
+	"github.com/IgorCielniak/lpm/internal/hostindex"
 	"github.com/IgorCielniak/lpm/internal/pkg"
 	"github.com/IgorCielniak/lpm/internal/store"
 	"github.com/IgorCielniak/lpm/internal/ui"
@@ -22,8 +23,8 @@ func init() {
 	register(&command{name: "update", aliases: []string{"sync", "refresh"}, args: "[source...] [--files] [--force] [--native]", lock: true,
 		help: "Download fresh package indexes\n\n--files also downloads the repositories' file lists (large; used by `lpm provides`); once\nenabled for a source they are refreshed on every update. --native also refreshes the host package manager.",
 		run:  cmdUpdate})
-	register(&command{name: "search", aliases: []string{"s", "find"}, args: "<query> [-s source] [--native] [--limit N] [--json]",
-		help: "Search packages in every enabled source\n\nMatches names first, then descriptions. --native also searches the host package manager.",
+	register(&command{name: "search", aliases: []string{"s", "find"}, args: "<query> [-s source[,native]] [--no-native] [--exact] [--limit N] [--json]",
+		help: "Search packages in every enabled source and the host package manager\n\nMatches names first, then descriptions. Native results come from the host's own repository\nmetadata (apt lists, pacman sync dbs, apk/dnf/zypper/xbps caches) and are labelled with the\nmanager's name; disable with --no-native or search_native = false.",
 		run:  cmdSearch})
 	register(&command{name: "info", aliases: []string{"show"}, args: "<package> [--json]",
 		help: "Show details about a package from every source that has it", run: cmdInfo})
@@ -140,19 +141,56 @@ type hit struct {
 	inst  bool
 }
 
-func score(p *pkg.Package, q string) int {
-	n := strings.ToLower(p.Name)
+// scoreEntry ranks a package against a lower-case query: exact name >
+// name prefix > name substring > description substring.
+func scoreEntry(name, desc, q string) int {
 	switch {
-	case n == q:
+	case equalFoldASCII(name, q):
 		return 100
-	case strings.HasPrefix(n, q):
-		return 80 - min(len(n)-len(q), 30)
-	case strings.Contains(n, q):
-		return 50 - min(len(n)-len(q), 30)
-	case strings.Contains(strings.ToLower(p.Description), q):
+	case len(name) >= len(q) && equalFoldASCII(name[:len(q)], q):
+		return 80 - min(len(name)-len(q), 30)
+	case containsFold(name, q):
+		return 50 - min(len(name)-len(q), 30)
+	case containsFold(desc, q):
 		return 10
 	}
 	return 0
+}
+
+func score(p *pkg.Package, q string) int { return scoreEntry(p.Name, p.Description, q) }
+
+func lowerASCII(c byte) byte {
+	if c >= 'A' && c <= 'Z' {
+		return c + 32
+	}
+	return c
+}
+
+func equalFoldASCII(a, b string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := 0; i < len(a); i++ {
+		if lowerASCII(a[i]) != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// containsFold reports whether s contains the lower-case needle q, ignoring
+// ASCII case, without allocating.
+func containsFold(s, q string) bool {
+	if q == "" {
+		return true
+	}
+	first := q[0]
+	for i := 0; i+len(q) <= len(s); i++ {
+		if lowerASCII(s[i]) == first && equalFoldASCII(s[i:i+len(q)], q) {
+			return true
+		}
+	}
+	return false
 }
 
 func cmdSearch(a *App) error {
@@ -167,29 +205,74 @@ func cmdSearch(a *App) error {
 	limit := a.Opts.Int(40, "limit")
 	exact := a.Opts.Bool("exact", "e")
 	var hits []hit
+	var mu sync.Mutex
+	var wg sync.WaitGroup
 	for _, s := range srcs {
-		sm, err := backend.LoadSummary(a.Cfg.Paths, s.Name)
-		if err != nil {
-			ui.Warn("%v", err)
-			continue
-		}
-		var installed map[string]*store.Installed
-		if store.Exists(a.Cfg.Paths, s.Name) {
-			if st, err := store.Open(a.Env, s); err == nil {
-				installed = st.State.Packages
+		wg.Add(1)
+		go func(s *config.Source) {
+			defer wg.Done()
+			sm, err := backend.LoadSummary(a.Cfg.Paths, s.Name)
+			if err != nil {
+				ui.Warn("%v", err)
+				return
 			}
-		}
-		for _, e := range sm.Entries {
-			p := &pkg.Package{Name: e.Name, Version: e.Version, Description: e.Description, Source: s.Name}
-			sc := score(p, q)
-			if exact && sc < 100 {
-				continue
+			var installed map[string]*store.Installed
+			if store.Exists(a.Cfg.Paths, s.Name) {
+				if st, err := store.Open(a.Env, s); err == nil {
+					installed = st.State.Packages
+				}
 			}
-			if sc > 0 {
-				hits = append(hits, hit{p: p, score: sc*1000 + s.Priority, inst: installed[e.Name] != nil})
+			var local []hit
+			for _, e := range sm.Entries {
+				sc := scoreEntry(e.Name, e.Description, q)
+				if sc == 0 || (exact && sc < 100) {
+					continue
+				}
+				p := &pkg.Package{Name: e.Name, Version: e.Version, Description: e.Description, Source: s.Name}
+				local = append(local, hit{p: p, score: sc*1000 + s.Priority, inst: installed[e.Name] != nil})
 			}
+			mu.Lock()
+			hits = append(hits, local...)
+			mu.Unlock()
+		}(s)
+	}
+	nativeRaw := false
+	if a.Cfg.Settings.SearchNative && !a.Opts.Bool("no-native") && a.nativeSelected() || a.Opts.Bool("native") {
+		if d := a.Native(); d.Manager != nil {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				sm := a.nativeSummary()
+				if sm == nil {
+					nativeRaw = true // metadata not readable: run the manager's own search
+					return
+				}
+				inst := hostindex.Installed(d.Manager)
+				prio := 0
+				for _, s := range srcs {
+					prio = max(prio, s.Priority)
+				}
+				if a.Cfg.Settings.PreferNative {
+					prio++ // ties go to the host, as install would
+				} else {
+					prio = 0
+				}
+				var local []hit
+				for _, e := range sm.Entries {
+					sc := scoreEntry(e.Name, e.Description, q)
+					if sc == 0 || (exact && sc < 100) {
+						continue
+					}
+					p := &pkg.Package{Name: e.Name, Version: e.Version, Description: e.Description, Source: "native"}
+					local = append(local, hit{p: p, score: sc*1000 + prio, inst: inst[e.Name]})
+				}
+				mu.Lock()
+				hits = append(hits, local...)
+				mu.Unlock()
+			}()
 		}
 	}
+	wg.Wait()
 	sort.SliceStable(hits, func(i, j int) bool {
 		if hits[i].score != hits[j].score {
 			return hits[i].score > hits[j].score
@@ -217,7 +300,11 @@ func cmdSearch(a *App) error {
 			mark = " " + ui.Green("[installed]")
 		}
 		head := fmt.Sprintf("%s/%s %s", h.p.Source, h.p.Name, h.p.Version)
-		fmt.Printf("%s%s %s%s\n", ui.Magenta(h.p.Source+"/"), ui.Bold(h.p.Name), ui.Green(h.p.Version), mark)
+		label := h.p.Source + "/"
+		if h.p.Source == "native" && a.Native().Manager != nil {
+			label = a.Native().Manager.Name + "/"
+		}
+		fmt.Printf("%s%s %s%s\n", ui.Magenta(label), ui.Bold(h.p.Name), ui.Green(h.p.Version), mark)
 		if h.p.Description != "" {
 			fmt.Printf("    %s\n", ui.Truncate(h.p.Description, max(w-6, 20)))
 		}
@@ -226,13 +313,13 @@ func cmdSearch(a *App) error {
 	if total > len(hits) {
 		fmt.Fprintf(os.Stderr, "%s\n", ui.Dim(fmt.Sprintf("… %d more results (use --limit 0 to show all)", total-len(hits))))
 	}
-	if a.Opts.Bool("native") {
+	if nativeRaw {
 		if r, err := a.nativeRunner(); err == nil {
 			fmt.Println(ui.Bold("\nnative (" + r.M.Name + "):"))
 			r.Run("search", a.Opts.Pos...)
 		}
 	}
-	if total == 0 && !a.Opts.Bool("native") {
+	if total == 0 && !nativeRaw {
 		return &exitError{code: 1}
 	}
 	return nil
