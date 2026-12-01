@@ -19,6 +19,7 @@ type Source struct {
 	Flavor     string   // distro flavour: alpine, debian, ubuntu, termux, arch, archarm, fedora, void, void-musl
 	URL        string   // base URL; may contain {arch}, {suite}, {repo}
 	Mirrors    []string // fallback base URLs
+	Metalink   string   // MirrorManager metalink template (rpm); may contain {repo} {arch} {suite}
 	Suite      string   // release/branch (deb suite, alpine branch, fedora version)
 	Components []string // deb components, apk repos, pacman repos
 	Arch       string   // override host arch (ecosystem spelling)
@@ -110,6 +111,7 @@ func (c *Config) parse(src string) error {
 		getStr(t, "backend", &s.Backend)
 		getStr(t, "flavor", &s.Flavor)
 		getStr(t, "url", &s.URL)
+		getStr(t, "metalink", &s.Metalink)
 		getStr(t, "suite", &s.Suite)
 		getStr(t, "arch", &s.Arch)
 		getInt(t, "priority", &s.Priority)
@@ -156,6 +158,9 @@ func (c *Config) Save() error {
 		fmt.Fprintf(&b, "url = %s\n", tomlString(s.URL))
 		if len(s.Mirrors) > 0 {
 			fmt.Fprintf(&b, "mirrors = %s\n", tomlList(s.Mirrors))
+		}
+		if s.Metalink != "" {
+			fmt.Fprintf(&b, "metalink = %s\n", tomlString(s.Metalink))
 		}
 		if s.Suite != "" {
 			fmt.Fprintf(&b, "suite = %s\n", tomlString(s.Suite))

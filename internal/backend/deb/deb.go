@@ -114,7 +114,7 @@ func (b Backend) Sync(ctx context.Context, env *backend.Env, src *config.Source)
 		return out
 	}
 	inrel := backend.HTTPCache(env.Paths, src.Name, "InRelease")
-	if _, err := env.Fetch.Fetch(ctx, urls("InRelease"), inrel, fetch.Opts{Conditional: true}); err != nil {
+	if err := env.FetchMeta(ctx, urls("InRelease"), inrel, fetch.Opts{Conditional: true}); err != nil {
 		return nil, err
 	}
 	raw, err := os.ReadFile(inrel)
@@ -141,6 +141,7 @@ func (b Backend) Sync(ctx context.Context, env *backend.Env, src *config.Source)
 			return nil, fmt.Errorf("%s: Release file expired on %s", src.Name, vu)
 		}
 	}
+	chosenFiles := map[string]*releaseFile{}
 	for _, comp := range src.Components {
 		var chosen *releaseFile
 		for _, ext := range []string{".xz", ".gz", ""} {
@@ -154,9 +155,20 @@ func (b Backend) Sync(ctx context.Context, env *backend.Env, src *config.Source)
 			continue
 		}
 		dest := backend.HTTPCache(env.Paths, src.Name, chosen.path)
-		if _, err := env.Fetch.Fetch(ctx, urls(chosen.path), dest, fetch.Opts{Checksum: chosen.sum, Size: chosen.size}); err != nil {
+		if err := env.FetchMeta(ctx, urls(chosen.path), dest, fetch.Opts{Checksum: chosen.sum, Size: chosen.size}); err != nil {
 			return nil, err
 		}
+		chosenFiles[comp] = chosen
+	}
+	if env.Unchanged() {
+		return nil, backend.ErrUnchanged
+	}
+	for _, comp := range src.Components {
+		chosen := chosenFiles[comp]
+		if chosen == nil {
+			continue
+		}
+		dest := backend.HTTPCache(env.Paths, src.Name, chosen.path)
 		f, err := os.Open(dest)
 		if err != nil {
 			return nil, err

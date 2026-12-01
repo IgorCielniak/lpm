@@ -58,10 +58,11 @@ func cmdUpdate(a *App) error {
 
 func (a *App) syncSources(srcs []*config.Source) error {
 	type res struct {
-		src *config.Source
-		n   int
-		err error
-		dur time.Duration
+		src       *config.Source
+		n         int
+		err       error
+		dur       time.Duration
+		unchanged bool
 	}
 	results := make([]res, len(srcs))
 	var wg sync.WaitGroup
@@ -78,8 +79,16 @@ func (a *App) syncSources(srcs []*config.Source) error {
 				results[i] = res{src: s, err: err}
 				return
 			}
-			ix, err := b.Sync(a.Ctx, a.Env, s)
-			if err == nil {
+			env := *a.Env // per-source copy: change tracking is per sync
+			env.Force = a.Opts.Bool("force", "f")
+			if _, err := os.Stat(backend.IndexPath(a.Cfg.Paths, s.Name)); err != nil {
+				env.Force = true
+			}
+			ix, err := b.Sync(a.Ctx, &env, s)
+			unchanged := errors.Is(err, backend.ErrUnchanged)
+			if unchanged {
+				ix, err = backend.LoadIndex(a.Cfg.Paths, s.Name)
+			} else if err == nil {
 				ix.Build()
 				err = ix.Save(backend.IndexPath(a.Cfg.Paths, s.Name))
 			}
@@ -87,7 +96,7 @@ func (a *App) syncSources(srcs []*config.Source) error {
 			if ix != nil {
 				n = len(ix.Packages)
 			}
-			results[i] = res{src: s, n: n, err: err, dur: time.Since(start)}
+			results[i] = res{src: s, n: n, err: err, dur: time.Since(start), unchanged: unchanged}
 		}(i, s)
 	}
 	wg.Wait()
@@ -99,7 +108,11 @@ func (a *App) syncSources(srcs []*config.Source) error {
 			continue
 		}
 		if !ui.Quiet {
-			fmt.Printf("%s %-10s %6d packages  %s\n", ui.Green("✓"), r.src.Name, r.n, ui.Dim(r.dur.Round(time.Millisecond).String()))
+			note := ""
+			if r.unchanged {
+				note = ui.Dim(" (up to date)")
+			}
+			fmt.Printf("%s %-10s %6d packages  %s%s\n", ui.Green("✓"), r.src.Name, r.n, ui.Dim(r.dur.Round(time.Millisecond).String()), note)
 		}
 	}
 	if len(errs) == len(srcs) && len(srcs) > 0 {

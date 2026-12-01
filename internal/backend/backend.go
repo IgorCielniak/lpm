@@ -4,6 +4,7 @@ package backend
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -24,7 +25,27 @@ type Env struct {
 	Parallel int
 	Log      io.Writer
 	Verbose  bool
+	// Force makes Sync re-parse metadata even when nothing changed.
+	Force       bool
+	metaChanged bool
 }
+
+// ErrUnchanged is returned by Sync when no metadata changed upstream and the
+// cached index is still valid.
+var ErrUnchanged = errors.New("metadata unchanged")
+
+// FetchMeta downloads repository metadata and records whether it changed.
+func (e *Env) FetchMeta(ctx context.Context, urls []string, dest string, o fetch.Opts) error {
+	changed, err := e.Fetch.Fetch(ctx, urls, dest, o)
+	if changed {
+		e.metaChanged = true
+	}
+	return err
+}
+
+// Unchanged reports whether all metadata fetched so far was unchanged (and
+// re-parsing may be skipped).
+func (e *Env) Unchanged() bool { return !e.metaChanged && !e.Force }
 
 // Logf prints a verbose message.
 func (e *Env) Logf(format string, a ...any) {
