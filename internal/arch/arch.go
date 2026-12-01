@@ -32,6 +32,7 @@ const (
 	APK    Ecosystem = "apk"
 	XBPS   Ecosystem = "xbps"
 	Termux Ecosystem = "termux"
+	Gentoo Ecosystem = "gentoo"
 )
 
 var table = map[Ecosystem]map[Arch]string{
@@ -41,6 +42,7 @@ var table = map[Ecosystem]map[Arch]string{
 	APK:    {X86_64: "x86_64", AArch64: "aarch64", ARMv7: "armv7", ARMv6: "armhf", I686: "x86", RISCV64: "riscv64"},
 	XBPS:   {X86_64: "x86_64", AArch64: "aarch64", ARMv7: "armv7l", ARMv6: "armv6l", I686: "i686"},
 	Termux: {X86_64: "x86_64", AArch64: "aarch64", ARMv7: "arm", ARMv6: "arm", I686: "i686"},
+	Gentoo: {X86_64: "amd64", AArch64: "arm64"},
 }
 
 // For returns the ecosystem-specific name of a, or "" if unsupported.

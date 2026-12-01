@@ -188,6 +188,7 @@ func baseEnv(s Spec) []string {
 		env = append(env, "HOME=/root", "TERM=dumb", "LANG=C.UTF-8")
 		env = append(env, "DEBIAN_FRONTEND=noninteractive", "DPKG_MAINTSCRIPT_NAME=lpm")
 	}
+	env = fixLocale(s.Root, env)
 	if os.Getenv("TZ") == "" {
 		if t, err := os.Readlink("/etc/localtime"); err == nil {
 			if i := strings.Index(t, "zoneinfo/"); i >= 0 {
@@ -515,4 +516,26 @@ func mergedAccounts(root, file string) string {
 		return file
 	}
 	return dst
+}
+
+// fixLocale replaces locale variables naming a locale the store does not
+// have with C.UTF-8 (built into glibc ≥ 2.35; musl ignores locales), so
+// programs such as tmux do not refuse to start.
+func fixLocale(root string, env []string) []string {
+	hasArchive := exists(filepath.Join(root, "usr/lib/locale/locale-archive"))
+	for i, e := range env {
+		k, v, _ := strings.Cut(e, "=")
+		if k != "LANG" && k != "LC_ALL" && k != "LC_CTYPE" {
+			continue
+		}
+		if v == "" || v == "C" || v == "POSIX" || strings.HasPrefix(v, "C.") || hasArchive {
+			continue
+		}
+		name := strings.Replace(strings.Replace(v, "UTF-8", "utf8", 1), "utf-8", "utf8", 1)
+		if exists(filepath.Join(root, "usr/lib/locale", name, "LC_CTYPE")) || exists(filepath.Join(root, "usr/lib/locale", v, "LC_CTYPE")) {
+			continue
+		}
+		env[i] = k + "=C.UTF-8"
+	}
+	return env
 }

@@ -84,7 +84,7 @@ func TestRSAFileSHA256(t *testing.T) {
 }
 
 func TestEmbeddedKeyrings(t *testing.T) {
-	for _, fl := range []string{"debian", "ubuntu", "termux", "arch", "archarm", "fedora", "opensuse"} {
+	for _, fl := range []string{"debian", "ubuntu", "termux", "arch", "archarm", "fedora", "opensuse", "gentoo"} {
 		ring, err := Keyring(fl)
 		if err != nil || len(ring) == 0 {
 			t.Errorf("%s: %v (%d keys)", fl, err, len(ring))
@@ -107,5 +107,16 @@ func TestEmbeddedKeyrings(t *testing.T) {
 	}
 	if len(revoked) == 0 {
 		t.Error("expected a non-empty Arch revocation list")
+	}
+}
+
+func TestGentooBinpkgKey(t *testing.T) {
+	ring, err := Keyring("gentoo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// subkey of "Gentoo Linux Release Engineering (Automated Weekly Release Key)"
+	if len(ring.KeysById(0x2C44695DB9F6043D)) == 0 {
+		t.Fatal("Gentoo binpkg signing subkey missing from the keyring")
 	}
 }

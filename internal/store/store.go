@@ -454,8 +454,8 @@ func (s *Store) applyFiles(plan *Plan, files map[string]string, o ApplyOpts) err
 				s.runScripts(it.inst.Scripts, "post-install", nil)
 			}
 		}
-		s.triggers()
 	}
+	s.triggers() // lpm's own housekeeping (ldconfig, locales, caches): not package scripts
 	s.State.Pending = nil
 	s.State.Bootstrapped = true
 	s.State.Generation++
@@ -848,6 +848,50 @@ func (p *pipeWriter) close() {
 	}
 }
 
+// ensureLocales generates C.UTF-8 and the host's locale in glibc stores that
+// ship locale sources but no compiled locales (Gentoo binpkgs).
+func (s *Store) ensureLocales(run func(argv ...string)) {
+	if !fileExists(filepath.Join(s.Root, "usr/bin/localedef")) || !fileExists(filepath.Join(s.Root, "usr/share/i18n/locales")) {
+		return
+	}
+	want := map[string][2]string{"C.utf8": {"C", "UTF-8"}}
+	for _, k := range []string{"LC_ALL", "LC_CTYPE", "LANG"} {
+		v := os.Getenv(k)
+		if base, cs, ok := strings.Cut(v, "."); ok && base != "C" && strings.EqualFold(strings.ReplaceAll(cs, "-", ""), "utf8") {
+			want[base+".utf8"] = [2]string{base, "UTF-8"}
+		}
+	}
+	// localedef needs gzip for compressed charmaps; stores may lack it, so
+	// lpm decompresses the charmap itself
+	charmap := "/var/tmp/lpm-charmap-UTF-8"
+	host := filepath.Join(s.Root, strings.TrimPrefix(charmap, "/"))
+	defer os.Remove(host)
+	for dir, src := range want {
+		if fileExists(filepath.Join(s.Root, "usr/lib/locale", dir, "LC_CTYPE")) || !fileExists(filepath.Join(s.Root, "usr/share/i18n/locales", src[0])) {
+			continue
+		}
+		cm := src[1]
+		if !fileExists(host) {
+			if gz, err := os.Open(filepath.Join(s.Root, "usr/share/i18n/charmaps", src[1]+".gz")); err == nil {
+				if r, err := archive.Decompress(gz); err == nil {
+					os.MkdirAll(filepath.Dir(host), 0o755)
+					if out, err := os.Create(host); err == nil {
+						io.Copy(out, r)
+						out.Close()
+					}
+					r.Close()
+				}
+				gz.Close()
+			}
+		}
+		if fileExists(host) {
+			cm = charmap
+		}
+		os.MkdirAll(filepath.Join(s.Root, "usr/lib/locale"), 0o755)
+		run("/usr/bin/localedef", "--no-archive", "-c", "-i", src[0], "-f", cm, src[0]+"."+src[1])
+	}
+}
+
 // alternatives lists where a system tool may live across distributions
 // (merged /usr, merged sbin).
 func alternatives(p string) []string {
@@ -880,6 +924,7 @@ func (s *Store) triggers() {
 		}
 	}
 	run("/sbin/ldconfig")
+	s.ensureLocales(run)
 	run("/usr/bin/update-ca-certificates")
 	if fileExists(filepath.Join(s.Root, "usr/share/glib-2.0/schemas")) {
 		run("/usr/bin/glib-compile-schemas", "/usr/share/glib-2.0/schemas")
