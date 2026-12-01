@@ -145,6 +145,9 @@ type hit struct {
 // scoreEntry ranks a package against a lower-case query: exact name >
 // name prefix > name substring > description substring.
 func scoreEntry(name, desc, q string) int {
+	if i := strings.LastIndexByte(name, '/'); i >= 0 && !strings.Contains(q, "/") {
+		name = name[i+1:] // Gentoo "category/name": rank by the name
+	}
 	switch {
 	case equalFoldASCII(name, q):
 		return 100

@@ -36,6 +36,8 @@ func DefaultSources(a arch.Arch, termux bool) []*Source {
 			Components: []string{"fedora-{suite}", "updates-released-f{suite}"},
 			Suite:      "45", Priority: 50, Hosts: linux},
 		{Name: "opensuse", Backend: "rpm", Flavor: "opensuse", URL: suseURL, Priority: 45, Hosts: linux},
+		{Name: "gentoo", Backend: "gentoo", Flavor: "gentoo", URL: "https://distfiles.gentoo.org/releases/{arch}/binpackages/23.0/{suite}",
+			Suite: map[arch.Arch]string{arch.X86_64: "x86-64", arch.AArch64: "arm64"}[a], Priority: 30, Hosts: linux},
 		{Name: "void", Backend: "xbps", Flavor: "void", URL: voidURL, Priority: 35, Hosts: linux},
 		{Name: "termux", Backend: "deb", Flavor: "termux", URL: "https://packages-cf.termux.dev/apt/termux-main",
 			Mirrors: []string{"https://packages.termux.dev/apt/termux-main"},
@@ -60,8 +62,8 @@ func DefaultSources(a arch.Arch, termux bool) []*Source {
 			s.Enabled = a == arch.AArch64 || a == arch.ARMv7
 		case "fedora":
 			s.Enabled = a == arch.X86_64 || a == arch.AArch64
-		case "ubuntu", "opensuse":
-			s.Enabled = false // overlaps debian/fedora; opt-in
+		case "ubuntu", "opensuse", "gentoo":
+			s.Enabled = false // overlaps other sources / large index: opt-in
 			if s.Flavor == "opensuse" && a != arch.X86_64 && a != arch.AArch64 {
 				s.Enabled = false
 			}

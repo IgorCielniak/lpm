@@ -21,7 +21,7 @@ func ForBackend(b string) Scheme {
 		return RPM{}
 	case "pacman":
 		return Alpm{}
-	case "apk":
+	case "apk", "gentoo": // Gentoo's PMS ordering matches apk's (_alpha … _p, -rN)
 		return APK{}
 	case "xbps":
 		return XBPS{}

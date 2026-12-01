@@ -105,6 +105,7 @@ func Bytes(algo string, data []byte) string {
 var keyDirs = map[string]string{
 	"debian": "keys/debian.pgp", "ubuntu": "keys/ubuntu.pgp", "termux": "keys/termux",
 	"arch": "keys/arch", "archarm": "keys/archarm", "fedora": "keys/fedora", "opensuse": "keys/opensuse",
+	"gentoo": "keys/gentoo",
 }
 
 var (

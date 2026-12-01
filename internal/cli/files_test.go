@@ -43,3 +43,12 @@ func TestScoreEntry(t *testing.T) {
 		}
 	}
 }
+
+func TestScoreCategoryNames(t *testing.T) {
+	if scoreEntry("app-misc/tmux", "", "tmux") != 100 {
+		t.Error("category/name should match its short name exactly")
+	}
+	if scoreEntry("app-misc/tmux", "", "app-misc/tmux") != 100 {
+		t.Error("full category/name query")
+	}
+}
