@@ -294,7 +294,7 @@ func cmdUpgrade(a *App) error {
 			// refresh exports (new commands may appear)
 			for _, inst := range st.State.Packages {
 				if inst.Explicit {
-					export.Shims(a.Global, a.Cfg.Paths, st.Src.Name, inst.Pkg.Name, export.Commands(commandFiles(st, inst)), false)
+					export.Shims(a.Global, a.Cfg.Paths, a.Cfg.Settings.ExportMode, st.Src.Name, inst.Pkg.Name, export.Commands(commandFiles(st, inst)), false)
 				}
 			}
 			a.saveGlobal()
