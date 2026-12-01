@@ -142,3 +142,21 @@ func itoa(n int) string {
 	}
 	return string(b)
 }
+
+func TestHardlinkCopyFallbackConfined(t *testing.T) {
+	dir := t.TempDir()
+	root := filepath.Join(dir, "root")
+	secret := filepath.Join(dir, "secret")
+	os.WriteFile(secret, []byte("host secret"), 0o600)
+	x := &Extractor{Root: root}
+	// a symlink to a host path, then a hardlink to that symlink
+	if err := x.Add("evil", 0o777, tar.TypeSymlink, secret, nil); err != nil {
+		t.Fatal(err)
+	}
+	x.Add("copy", 0o644, tar.TypeLink, "evil", nil) // may succeed as a link to the symlink itself
+	if b, err := os.ReadFile(filepath.Join(root, "copy")); err == nil && string(b) == "host secret" {
+		if fi, _ := os.Lstat(filepath.Join(root, "copy")); fi.Mode()&os.ModeSymlink == 0 {
+			t.Fatal("host file content copied into the root")
+		}
+	}
+}

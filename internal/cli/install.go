@@ -293,11 +293,14 @@ func cmdInstall(a *App) error {
 		if err != nil {
 			return fmt.Errorf("%s: %w", name, err)
 		}
-		// already-installed explicit requests that need no change: just mark explicit
-		for _, sp := range fr.specs {
-			if inst := st.State.Packages[sp.Name]; inst != nil && !inst.Explicit {
-				inst.Explicit = true
-				st.Save()
+		// already-installed explicit requests that need no change: just mark
+		// explicit (not in a dry run)
+		if !a.Opts.Bool("dry-run", "n") {
+			for _, sp := range fr.specs {
+				if inst := st.State.Packages[sp.Name]; inst != nil && !inst.Explicit {
+					inst.Explicit = true
+					st.Save()
+				}
 			}
 		}
 		for _, p := range plan.Install {
@@ -318,6 +321,9 @@ func cmdInstall(a *App) error {
 			for _, sp := range foreign[t.st.Src.Name].specs {
 				ui.Info("%s:%s is already installed", t.st.Src.Name, sp.Name)
 			}
+		}
+		if a.Opts.Bool("dry-run", "n") {
+			return nil
 		}
 		return a.exportAll(txs2stores(txs), foreign)
 	}
@@ -479,7 +485,12 @@ func (a *App) exportPackage(st *store.Store, inst *store.Installed, force bool) 
 			a.Env.Logf("not exporting %s: %s", n, res.Skipped[n])
 		}
 		if !a.Env.Verbose {
-			ui.Warn("%d command(s) not exported because the name is taken (use --force-export or `lpm run %s:<cmd>`; -v for details)", len(res.Skipped), st.Src.Name)
+			shown := names
+			if len(shown) > 5 {
+				shown = append(shown[:5:5], fmt.Sprintf("… %d more", len(names)-5))
+			}
+			ui.Warn("not exported (name already taken on this system): %s — use `lpm run %s:<cmd>`, or --force-export to shadow (-v for details)",
+				strings.Join(shown, ", "), st.Src.Name)
 		}
 	}
 	if a.Cfg.Settings.ExportDesktop {

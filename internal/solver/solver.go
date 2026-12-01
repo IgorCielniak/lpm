@@ -139,10 +139,21 @@ func (sv *solver) candidates(d pkg.Dep) []*pkg.Package {
 				group = append(group, p)
 			}
 		}
+		// An installed version the repository no longer carries stays a
+		// candidate (last resort), so packages dropped upstream can be kept.
+		if ip := sv.opt.Installed[c.Name]; ip != nil && !hasVersion(group, ip.Version) &&
+			version.Satisfied(sv.s, ip.Version, c.Op, c.Version) && !hasVersion(sv.ix.Lookup(c.Name), ip.Version) {
+			group = append(group, ip)
+		}
 		var provs []*pkg.Package
 		for _, p := range sv.ix.Providers(c.Name) {
 			if sv.satisfiedBy(c, p) {
 				provs = append(provs, p)
+			}
+		}
+		for _, ip := range sv.opt.Installed {
+			if ip.Name != c.Name && !hasVersion(sv.ix.Lookup(ip.Name), ip.Version) && sv.satisfiedBy(c, ip) {
+				provs = append(provs, ip)
 			}
 		}
 		// Among providers prefer: installed, then name equal to an
@@ -166,6 +177,15 @@ func (sv *solver) candidates(d pkg.Dep) []*pkg.Package {
 		}
 	}
 	return out
+}
+
+func hasVersion(l []*pkg.Package, v string) bool {
+	for _, p := range l {
+		if p.Version == v {
+			return true
+		}
+	}
+	return false
 }
 
 func (sv *solver) isInstalled(p *pkg.Package) bool {

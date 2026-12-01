@@ -91,6 +91,12 @@ func Shims(g *db.Global, p config.Paths, source, pkgName string, cmds []string, 
 			res.Skipped[c] = path + " exists and is not an lpm shim"
 			continue
 		}
+		if !force {
+			if host := hostCommand(c, p.Bin); host != "" {
+				res.Skipped[c] = "the host already has " + host
+				continue
+			}
+		}
 		if err := os.WriteFile(path+".tmp", []byte(ShimScript(lpm, source, pkgName, c)), 0o755); err != nil {
 			res.Skipped[c] = err.Error()
 			continue
@@ -229,4 +235,19 @@ func RemoveDesktop(g *db.Global, source, pkgName string) {
 			delete(g.Icons, f)
 		}
 	}
+}
+
+// hostCommand returns the host's own executable named cmd on PATH (ignoring
+// lpm's shim directory), or "".
+func hostCommand(cmd, binDir string) string {
+	for _, d := range filepath.SplitList(os.Getenv("PATH")) {
+		if d == "" || filepath.Clean(d) == filepath.Clean(binDir) {
+			continue
+		}
+		p := filepath.Join(d, cmd)
+		if fi, err := os.Stat(p); err == nil && !fi.IsDir() && fi.Mode()&0o111 != 0 && !IsShim(p) {
+			return p
+		}
+	}
+	return ""
 }
