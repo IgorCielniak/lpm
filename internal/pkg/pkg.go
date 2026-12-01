@@ -53,6 +53,31 @@ type Package struct {
 	MultiArch     string // deb Multi-Arch field
 }
 
+// ProvideKeys returns every name p provides besides its own: explicit
+// provides plus absolute file paths (rpm file dependencies like /bin/sh).
+func (p *Package) ProvideKeys() []string {
+	keys := make([]string, 0, len(p.Provides))
+	for _, pr := range p.Provides {
+		keys = append(keys, pr.Name)
+	}
+	for _, f := range p.Files {
+		if strings.HasPrefix(f, "/") {
+			keys = append(keys, f)
+		}
+	}
+	return keys
+}
+
+// ProvidesFile reports whether p ships the absolute path f.
+func (p *Package) ProvidesFile(f string) bool {
+	for _, x := range p.Files {
+		if x == f {
+			return true
+		}
+	}
+	return false
+}
+
 // ID returns "source:name".
 func (p *Package) ID() string { return p.Source + ":" + p.Name }
 
@@ -80,8 +105,8 @@ func (ix *Index) Build() {
 	ix.byProvide = make(map[string][]*Package)
 	for _, p := range ix.Packages {
 		ix.byName[p.Name] = append(ix.byName[p.Name], p)
-		for _, pr := range p.Provides {
-			ix.byProvide[pr.Name] = append(ix.byProvide[pr.Name], p)
+		for _, k := range p.ProvideKeys() {
+			ix.byProvide[k] = append(ix.byProvide[k], p)
 		}
 	}
 	s := version.ForBackend(ix.Backend)
@@ -193,4 +218,69 @@ func Single(cs []version.Constraint) []Dep {
 		out[i] = Dep{c}
 	}
 	return out
+}
+
+// Summary is the light-weight per-source index used by search and lookups.
+type Summary struct {
+	Source  string
+	Total   int            // number of packages (all versions)
+	Entries []SummaryEntry // newest version of each name, sorted by name
+}
+
+// SummaryEntry describes one package name.
+type SummaryEntry struct {
+	Name, Version, Description string
+}
+
+// Summarize builds a Summary from a full index.
+func (ix *Index) Summarize() *Summary {
+	if ix.byName == nil {
+		ix.Build()
+	}
+	sm := &Summary{Source: ix.Source, Total: len(ix.Packages)}
+	for name, l := range ix.byName {
+		sm.Entries = append(sm.Entries, SummaryEntry{Name: name, Version: l[0].Version, Description: l[0].Description})
+	}
+	sort.Slice(sm.Entries, func(i, j int) bool { return sm.Entries[i].Name < sm.Entries[j].Name })
+	return sm
+}
+
+// Has reports whether the summary lists name.
+func (sm *Summary) Has(name string) bool {
+	i := sort.Search(len(sm.Entries), func(i int) bool { return sm.Entries[i].Name >= name })
+	return i < len(sm.Entries) && sm.Entries[i].Name == name
+}
+
+// SaveGob writes v as gob atomically.
+func SaveGob(path string, v any) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	tmp := path + ".tmp"
+	f, err := os.Create(tmp)
+	if err != nil {
+		return err
+	}
+	if err := gob.NewEncoder(f).Encode(v); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
+// LoadSummary reads a summary file.
+func LoadSummary(path string) (*Summary, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	var sm Summary
+	if err := gob.NewDecoder(f).Decode(&sm); err != nil {
+		return nil, err
+	}
+	return &sm, nil
 }

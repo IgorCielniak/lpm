@@ -56,13 +56,16 @@ func TestParsePrimary(t *testing.T) {
 	if len(p.Depends[2]) != 2 || p.Depends[2][1].Name != "python2" {
 		t.Errorf("rich or-dep: %v", p.Depends[2])
 	}
+	if !p.ProvidesFile("/usr/bin/jq") {
+		t.Error("file list missing")
+	}
 	found := false
-	for _, pr := range p.Provides {
-		if pr.Name == "/usr/bin/jq" {
+	for _, k := range p.ProvideKeys() {
+		if k == "/usr/bin/jq" {
 			found = true
 		}
 	}
 	if !found {
-		t.Error("file provides missing")
+		t.Error("file paths must be provide keys")
 	}
 }

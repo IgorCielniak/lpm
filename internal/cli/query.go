@@ -86,14 +86,15 @@ func (a *App) syncSources(srcs []*config.Source) error {
 			}
 			ix, err := b.Sync(a.Ctx, &env, s)
 			unchanged := errors.Is(err, backend.ErrUnchanged)
+			n := 0
 			if unchanged {
-				ix, err = backend.LoadIndex(a.Cfg.Paths, s.Name)
+				var sm *pkg.Summary
+				if sm, err = backend.LoadSummary(a.Cfg.Paths, s.Name); err == nil {
+					n = sm.Total
+				}
 			} else if err == nil {
 				ix.Build()
-				err = ix.Save(backend.IndexPath(a.Cfg.Paths, s.Name))
-			}
-			n := 0
-			if ix != nil {
+				err = backend.SaveIndex(a.Cfg.Paths, ix)
 				n = len(ix.Packages)
 			}
 			results[i] = res{src: s, n: n, err: err, dur: time.Since(start), unchanged: unchanged}
@@ -158,7 +159,7 @@ func cmdSearch(a *App) error {
 	exact := a.Opts.Bool("exact", "e")
 	var hits []hit
 	for _, s := range srcs {
-		ix, err := a.Index(s.Name)
+		sm, err := backend.LoadSummary(a.Cfg.Paths, s.Name)
 		if err != nil {
 			ui.Warn("%v", err)
 			continue
@@ -169,19 +170,14 @@ func cmdSearch(a *App) error {
 				installed = st.State.Packages
 			}
 		}
-		seen := map[string]bool{}
-		for _, p := range ix.Packages {
-			if seen[p.Name] {
-				continue
-			}
+		for _, e := range sm.Entries {
+			p := &pkg.Package{Name: e.Name, Version: e.Version, Description: e.Description, Source: s.Name}
 			sc := score(p, q)
 			if exact && sc < 100 {
 				continue
 			}
 			if sc > 0 {
-				seen[p.Name] = true
-				best := ix.Newest(p.Name)
-				hits = append(hits, hit{p: best, score: sc*1000 + s.Priority, inst: installed[p.Name] != nil})
+				hits = append(hits, hit{p: p, score: sc*1000 + s.Priority, inst: installed[e.Name] != nil})
 			}
 		}
 	}
@@ -255,14 +251,22 @@ func cmdInfo(a *App) error {
 			}
 			continue
 		}
-		srcs, err := a.syncedSources()
+		all, err := a.syncedSources()
 		if err != nil {
 			return err
 		}
-		for _, s := range srcs {
+		var srcs []*config.Source
+		for _, s := range all {
 			if sp.Source != "" && s.Name != sp.Source {
 				continue
 			}
+			if sm, err := backend.LoadSummary(a.Cfg.Paths, s.Name); err != nil || !sm.Has(sp.Name) {
+				continue
+			}
+			srcs = append(srcs, s)
+		}
+		a.preload(srcs)
+		for _, s := range srcs {
 			ix, err := a.Index(s.Name)
 			if err != nil {
 				continue

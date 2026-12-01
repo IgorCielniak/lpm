@@ -484,9 +484,6 @@ func xpkgToPkg(x *xPkg) *pkg.Package {
 	for _, e := range x.Format.Provides {
 		p.Provides = append(p.Provides, entryAtom(e))
 	}
-	for _, f := range x.Format.Files {
-		p.Provides = append(p.Provides, version.Constraint{Name: f})
-	}
 	seen := map[string]bool{}
 	for _, e := range x.Format.Requires {
 		if strings.HasPrefix(e.Name, "rpmlib(") || seen[e.Name] {
