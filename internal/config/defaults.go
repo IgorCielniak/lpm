@@ -5,18 +5,11 @@ import "github.com/IgorCielniak/lpm/internal/arch"
 // DefaultSources returns the built-in source list for the given host.
 // Sources whose distro does not build for the host arch are disabled.
 func DefaultSources(a arch.Arch, termux bool) []*Source {
-	ubuntuURL := "http://archive.ubuntu.com/ubuntu"
-	if a != arch.X86_64 && a != arch.I686 {
-		ubuntuURL = "http://ports.ubuntu.com/ubuntu-ports"
-	}
-	voidURL := "https://repo-default.voidlinux.org/current"
-	if a == arch.AArch64 {
-		voidURL += "/aarch64"
-	}
-	suseURL := "https://download.opensuse.org/tumbleweed/repo/oss"
-	if a != arch.X86_64 && a != arch.I686 {
-		suseURL = "https://download.opensuse.org/ports/{arch}/tumbleweed/repo/oss"
-	}
+	// URLs use placeholders resolved at run time (see Source.Expand), so the
+	// configuration can be copied between machines of different architectures
+	ubuntuURL := "http://{ubuntu}"
+	voidURL := "https://repo-default.voidlinux.org/current{void}"
+	suseURL := "https://download.opensuse.org/{opensuse}/repo/oss"
 	linux := []string{"linux"}
 	srcs := []*Source{
 		{Name: "alpine", Backend: "apk", Flavor: "alpine", URL: "https://dl-cdn.alpinelinux.org/alpine",
@@ -37,7 +30,7 @@ func DefaultSources(a arch.Arch, termux bool) []*Source {
 			Suite:      "45", Priority: 50, Hosts: linux},
 		{Name: "opensuse", Backend: "rpm", Flavor: "opensuse", URL: suseURL, Priority: 45, Hosts: linux},
 		{Name: "gentoo", Backend: "gentoo", Flavor: "gentoo", URL: "https://distfiles.gentoo.org/releases/{arch}/binpackages/23.0/{suite}",
-			Suite: map[arch.Arch]string{arch.X86_64: "x86-64", arch.AArch64: "arm64"}[a], Priority: 30, Hosts: linux},
+			Suite: "{gentoo}", Priority: 30, Hosts: linux},
 		{Name: "void", Backend: "xbps", Flavor: "void", URL: voidURL, Priority: 35, Hosts: linux},
 		{Name: "termux", Backend: "deb", Flavor: "termux", URL: "https://packages-cf.termux.dev/apt/termux-main",
 			Mirrors: []string{"https://packages.termux.dev/apt/termux-main"},

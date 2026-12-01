@@ -303,6 +303,7 @@ func cmdInstall(a *App) error {
 			reqs = append(reqs, sp.Constraint())
 		}
 		a.applyHolds(st)
+		st.AllowDowngrade = a.Opts.Bool("allow-downgrade")
 		plan, err := st.PlanInstall(ix, reqs, false)
 		if err != nil {
 			return fmt.Errorf("%s: %w", name, err)

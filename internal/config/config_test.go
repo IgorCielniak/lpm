@@ -88,3 +88,25 @@ func TestDefaultsPerArch(t *testing.T) {
 	}
 	_ = os.Getenv
 }
+
+func TestPortableURLs(t *testing.T) {
+	for _, c := range []struct {
+		a            arch.Arch
+		ubuntu, void string
+		gentoo, suse string
+	}{
+		{arch.X86_64, "http://archive.ubuntu.com/ubuntu", "https://repo-default.voidlinux.org/current",
+			"https://distfiles.gentoo.org/releases/amd64/binpackages/23.0/x86-64", "https://download.opensuse.org/tumbleweed/repo/oss"},
+		{arch.AArch64, "http://ports.ubuntu.com/ubuntu-ports", "https://repo-default.voidlinux.org/current/aarch64",
+			"https://distfiles.gentoo.org/releases/arm64/binpackages/23.0/arm64", "https://download.opensuse.org/ports/aarch64/tumbleweed/repo/oss"},
+	} {
+		t.Setenv("LPM_ARCH", string(c.a))
+		got := map[string]string{}
+		for _, s := range DefaultSources(c.a, false) {
+			got[s.Name] = s.Expand(s.URL, "")
+		}
+		if got["ubuntu"] != c.ubuntu || got["void"] != c.void || got["gentoo"] != c.gentoo || got["opensuse"] != c.suse {
+			t.Errorf("%s: %v", c.a, got)
+		}
+	}
+}

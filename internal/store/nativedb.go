@@ -189,7 +189,7 @@ func (s *Store) writeDpkgDB() error {
 		if _, err := os.Stat(src); err != nil {
 			keyring := "/usr/share/keyrings/" + s.Src.Flavor + "-archive-keyring.gpg"
 			text := fmt.Sprintf("Types: deb\nURIs: %s\nSuites: %s\nComponents: %s\nSigned-By: %s\n",
-				s.Src.URL, s.Src.Suite, strings.Join(s.Src.Components, " "), keyring)
+				s.Src.Expand(s.Src.URL, ""), s.Src.Suite, strings.Join(s.Src.Components, " "), keyring)
 			writeAtomic(src, []byte(text))
 		}
 	}

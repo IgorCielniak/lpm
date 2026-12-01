@@ -24,8 +24,8 @@ func init() {
 	register(&command{name: "update", aliases: []string{"sync", "refresh"}, args: "[source...] [--files] [--force] [--native]", lock: true,
 		help: "Download fresh package indexes\n\n--files also downloads the repositories' file lists (large; used by `lpm provides`); once\nenabled for a source they are refreshed on every update. --native also refreshes the host package manager.",
 		run:  cmdUpdate})
-	register(&command{name: "search", aliases: []string{"s", "find"}, args: "<query> [-s source[,native]] [--no-native] [--exact] [--limit N] [--json]",
-		help: "Search packages in every enabled source and the host package manager\n\nMatches names first, then descriptions. Native results come from the host's own repository\nmetadata (apt lists, pacman sync dbs, apk/dnf/zypper/xbps caches) and are labelled with the\nmanager's name; disable with --no-native or search_native = false.",
+	register(&command{name: "search", aliases: []string{"s", "find"}, args: "<query> [-s source[,native]] [--no-native] [--exact] [--github] [--limit N] [--json]",
+		help: "Search packages in every enabled source and the host package manager\n\nMatches names first, then descriptions. Native results come from the host's own repository\nmetadata (apt lists, pacman sync dbs, apk/dnf/zypper/xbps caches) and are labelled with the\nmanager's name; disable with --no-native or search_native = false.\n--github searches GitHub repositories instead (install them with lpm install github:owner/repo).",
 		run:  cmdSearch})
 	register(&command{name: "info", aliases: []string{"show"}, args: "<package> [--json]",
 		help: "Show details about a package from every source that has it", run: cmdInfo})
@@ -202,6 +202,27 @@ func cmdSearch(a *App) error {
 		return errors.New("usage: lpm search <query>")
 	}
 	q := strings.ToLower(strings.Join(a.Opts.Pos, " "))
+	if a.Opts.Bool("github", "gh") {
+		res, err := a.forgeClient().Search(a.Ctx, strings.Join(a.Opts.Pos, " "), a.Opts.Int(15, "limit"))
+		if err != nil {
+			return err
+		}
+		w := ui.Width()
+		for _, r := range res {
+			lang := ""
+			if r.Language != "" {
+				lang = " " + ui.Dim(r.Language)
+			}
+			fmt.Printf("%s %s%s\n", ui.Bold(r.Key), ui.Yellow(fmt.Sprintf("★%d", r.Stars)), lang)
+			if r.Description != "" {
+				fmt.Printf("    %s\n", ui.Truncate(r.Description, max(w-6, 20)))
+			}
+		}
+		if len(res) == 0 {
+			return &exitError{code: 1}
+		}
+		return nil
+	}
 	srcs, err := a.syncedSources()
 	if err != nil {
 		return err

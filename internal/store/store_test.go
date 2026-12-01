@@ -269,3 +269,20 @@ func TestUpgradeArgs(t *testing.T) {
 		t.Error("fresh installs keep their stored arguments")
 	}
 }
+
+func TestDowngradeRefused(t *testing.T) {
+	f := newFixture(t)
+	f.add("app", "2", "", map[string]string{"usr/bin/app": "v2"})
+	f.install("app")
+	// the repository now only offers an older version (stale mirror)
+	f.ix = &pkg.Index{Backend: "fake"}
+	f.add("app", "1", "", map[string]string{"usr/bin/app": "v1"})
+	st := f.store()
+	if _, err := st.PlanInstall(f.ix, nil, true); err == nil || !strings.Contains(err.Error(), "refusing to downgrade app 2 → 1") {
+		t.Fatalf("expected downgrade refusal, got %v", err)
+	}
+	st.AllowDowngrade = true
+	if _, err := st.PlanInstall(f.ix, nil, true); err != nil {
+		t.Fatalf("--allow-downgrade: %v", err)
+	}
+}
