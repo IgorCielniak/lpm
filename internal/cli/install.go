@@ -164,10 +164,19 @@ func cmdInstall(a *App) error {
 		name := sp.Name
 		if n, c := a.mapNative(sp.Name, fromFamily); n != "" {
 			name = n
-		} else if len(c) > 1 {
-			return fmt.Errorf("%s: not found in %s repositories (tried %s)", sp.Name, det.Manager.Name, strings.Join(c, ", "))
-		} else if !forceNative {
-			return fmt.Errorf("%s: not found in %s repositories", sp.Name, det.Manager.Name)
+		} else {
+			msg := fmt.Sprintf("%s: not found in %s repositories", sp.Name, det.Manager.Name)
+			if len(c) > 1 {
+				msg += " (tried " + strings.Join(c, ", ") + ")"
+			}
+			// An explicit native request is passed through: the native
+			// manager may know better (stale metadata, groups, globs).
+			// For automatic routing a miss is an error, except in a dry run.
+			if !forceNative && sp.Source != "native" && !a.Opts.Bool("dry-run", "n") {
+				return errors.New(msg)
+			}
+			ui.Warn("%s", msg)
+			why += ", not found in repositories"
 		}
 		natives = append(natives, nativeReq{name: name, asked: sp.Name, reason: why})
 		return nil
