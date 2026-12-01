@@ -90,7 +90,8 @@ Parsed indexes are cached as gob (`$cache/index/<source>.gob`) so search is fast
 - [x] **pacman** (Arch, Arch Linux ARM, others): `<repo>.db` (tar.gz/zst of `name-ver/desc`), fields
   `%NAME% %VERSION% %DEPENDS% %PROVIDES% %CONFLICTS% %REPLACES% %CSIZE% %ISIZE% %SHA256SUM% %FILENAME%`
   etc; package `.pkg.tar.zst/.xz` with `.PKGINFO`, `.INSTALL`, `.MTREE`; sha256 always.
-  - [ ] `.files` db for file lists; `.sig` package signature verification
+  - [x] `.sig` package signature verification (also rpm header signatures and xbps `.sig2`)
+  - [ ] `.files` db for file lists
 - [x] **rpm** (Fedora, openSUSE…): `repodata/repomd.xml` → `primary.xml.{zst,gz,xz}` (verified by checksum);
   requires/provides/conflicts/obsoletes with `rpmlib(...)` filtering and file-path provides (`/bin/sh`);
   package = lead + signature header + header + cpio payload (zstd/xz/gz) → extract; scriptlets from header.

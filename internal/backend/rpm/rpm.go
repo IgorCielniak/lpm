@@ -3,8 +3,11 @@ package rpm
 
 import (
 	"bufio"
+	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/xml"
 	"errors"
 	"fmt"
@@ -20,6 +23,7 @@ import (
 	"github.com/IgorCielniak/lpm/internal/config"
 	"github.com/IgorCielniak/lpm/internal/fetch"
 	"github.com/IgorCielniak/lpm/internal/pkg"
+	"github.com/IgorCielniak/lpm/internal/verify"
 	"github.com/IgorCielniak/lpm/internal/version"
 )
 
@@ -521,6 +525,7 @@ const (
 type header struct {
 	entries map[int32]hdrEntry
 	data    []byte
+	raw     []byte // the header exactly as stored (what signatures cover)
 }
 
 type hdrEntry struct {
@@ -548,6 +553,8 @@ func readHeader(r io.Reader, pad bool) (*header, int64, error) {
 	if _, err := io.ReadFull(r, h.data); err != nil {
 		return nil, 0, err
 	}
+	h.raw = make([]byte, 0, 16+len(idx)+len(h.data))
+	h.raw = append(append(append(h.raw, pre[:]...), idx...), h.data...)
 	for i := int32(0); i < n; i++ {
 		e := idx[i*16:]
 		h.entries[int32(binary.BigEndian.Uint32(e[0:4]))] = hdrEntry{
@@ -564,6 +571,24 @@ func readHeader(r io.Reader, pad bool) (*header, int64, error) {
 		total += p
 	}
 	return h, total, nil
+}
+
+// bin returns a BIN tag's bytes.
+func (h *header) bin(tag int32) []byte {
+	e, ok := h.entries[tag]
+	if !ok || e.typ != 7 || e.off < 0 || int(e.off)+int(e.count) > len(h.data) {
+		return nil
+	}
+	return h.data[e.off : e.off+e.count]
+}
+
+// int32v returns the first value of an INT32 tag.
+func (h *header) int32v(tag int32) (int32, bool) {
+	e, ok := h.entries[tag]
+	if !ok || e.typ != 4 || int(e.off)+4 > len(h.data) {
+		return 0, false
+	}
+	return int32(binary.BigEndian.Uint32(h.data[e.off:])), true
 }
 
 func (h *header) str(tag int32) string {
@@ -646,4 +671,118 @@ func (Backend) Extract(env *backend.Env, src *config.Source, p *pkg.Package, fil
 	add(h.str(tagPostUn), h.str(tagPostUnProg), "post-remove")
 	_ = strconv.Itoa
 	return ex, nil
+}
+
+// Signature header tags.
+const (
+	sigTagDSA            = 267 // OpenPGP DSA signature of the header
+	sigTagRSA            = 268 // OpenPGP RSA/EdDSA signature of the header
+	sigTagSHA256         = 273 // hex SHA-256 of the header
+	sigTagOpenPGP        = 278 // rpm v6: base64 OpenPGP signatures (string array)
+	tagPayloadDigest     = 5092
+	tagPayloadDigestAlgo = 5093
+)
+
+// VerifyPackage checks an rpm's header signature with the source's keys,
+// then the header's own SHA-256 and the payload digest the header records,
+// so signature → header → payload is one chain.
+func (Backend) VerifyPackage(ctx context.Context, env *backend.Env, src *config.Source, p *pkg.Package, file string) error {
+	ring, err := verify.Keyring(src.Flavor, src.Keys...)
+	if err != nil {
+		return err
+	}
+	f, err := os.Open(file)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	br := bufio.NewReaderSize(f, 256*1024)
+	lead := make([]byte, 96)
+	if _, err := io.ReadFull(br, lead); err != nil || lead[0] != 0xed || lead[1] != 0xab {
+		return errors.New("not an rpm")
+	}
+	sigh, _, err := readHeader(br, true)
+	if err != nil {
+		return fmt.Errorf("signature header: %w", err)
+	}
+	h, _, err := readHeader(br, false)
+	if err != nil {
+		return fmt.Errorf("header: %w", err)
+	}
+	var sigs [][]byte
+	if b := sigh.bin(sigTagRSA); b != nil {
+		sigs = append(sigs, b)
+	}
+	if b := sigh.bin(sigTagDSA); b != nil {
+		sigs = append(sigs, b)
+	}
+	if e, ok := sigh.entries[sigTagOpenPGP]; ok && (e.typ == 8 || e.typ == 6) {
+		for _, s64 := range sigh.strs(sigTagOpenPGP) {
+			if b, err := base64.StdEncoding.DecodeString(s64); err == nil {
+				sigs = append(sigs, b)
+			}
+		}
+	}
+	if len(sigs) == 0 {
+		return errors.New("package is not signed")
+	}
+	var sigErr error
+	ok := false
+	for _, sig := range sigs {
+		if sigErr = verify.DetachedReader(ring, bytes.NewReader(h.raw), sig); sigErr == nil {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return sigErr
+	}
+	if want := sigh.str(sigTagSHA256); want != "" {
+		if got := verify.Bytes("sha256", h.raw); got != want {
+			return errors.New("header SHA-256 mismatch")
+		}
+	}
+	want := h.str(tagPayloadDigest)
+	if want == "" {
+		return errors.New("header records no payload digest")
+	}
+	algo := "sha256"
+	if a, ok := h.int32v(tagPayloadDigestAlgo); ok {
+		switch a {
+		case 8:
+			algo = "sha256"
+		case 9:
+			algo = "sha384"
+		case 10:
+			algo = "sha512"
+		case 2:
+			algo = "sha1"
+		default:
+			return fmt.Errorf("unsupported payload digest algorithm %d", a)
+		}
+	}
+	hh, err := verify.NewHash(algo)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(hh, br); err != nil {
+		return err
+	}
+	if hex.EncodeToString(hh.Sum(nil)) != want {
+		return errors.New("payload digest mismatch")
+	}
+	return nil
+}
+
+// strs returns every string of a STRING_ARRAY tag.
+func (h *header) strs(tag int32) []string {
+	e, ok := h.entries[tag]
+	if !ok || e.off < 0 || int(e.off) >= len(h.data) {
+		return nil
+	}
+	parts := strings.SplitN(string(h.data[e.off:]), "\x00", int(e.count)+1)
+	if len(parts) > int(e.count) {
+		parts = parts[:e.count]
+	}
+	return parts
 }

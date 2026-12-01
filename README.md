@@ -113,15 +113,17 @@ ubuntu 45 and opensuse 45 (both opt-in), alpine 40, void 35. Change them with
 | alpine  | Alpine (latest-stable) | apk | x86_64 aarch64 armv7 armhf x86 riscv64 | RSA-signed index; per-package control + data hashes |
 | debian  | Debian stable | deb | amd64 arm64 armhf i386 riscv64 | OpenPGP `InRelease` → SHA256 of indexes → SHA256 of packages |
 | ubuntu  | Ubuntu 26.04 (opt-in) | deb | amd64 i386 / arm64 armhf riscv64 (ports) | OpenPGP, as Debian |
-| arch    | Arch Linux | pacman | x86_64 | HTTPS + SHA256 from the repo database |
-| archarm | Arch Linux ARM | pacman | aarch64 armv7h | SHA256 from the repo database (mirror is plain HTTP) |
-| fedora  | Fedora 45 + updates | rpm | x86_64 aarch64 | metalink (HTTPS) → repomd SHA256 → primary SHA256 → package SHA256 |
-| opensuse | openSUSE Tumbleweed (opt-in) | rpm | x86_64 aarch64 | HTTPS + SHA256 from repomd/primary |
-| void    | Void Linux (glibc) | xbps | x86_64 aarch64 armv7l i686 | HTTPS + SHA256 from the repository index |
+| arch    | Arch Linux | pacman | x86_64 | per-package OpenPGP signature (archlinux-keyring, revoked keys removed) + SHA256 |
+| archarm | Arch Linux ARM | pacman | aarch64 armv7h | per-package OpenPGP signature (Arch Linux ARM build key) + SHA256 |
+| fedora  | Fedora 45 + updates | rpm | x86_64 aarch64 | metalink (HTTPS) → repomd → primary → package SHA256; rpm header signature → payload digest |
+| opensuse | openSUSE Tumbleweed (opt-in) | rpm | x86_64 aarch64 | SHA256 from repomd/primary; rpm header signature (v3) → payload digest |
+| void    | Void Linux (glibc) | xbps | x86_64 aarch64 armv7l i686 | per-package `.sig2` (RSA-4096, fingerprint 60:ae:0c:d6:…) + SHA256 |
 | termux  | Termux (Android only) | deb | aarch64 arm x86_64 i686 | OpenPGP `InRelease` |
 
-Signing keys are embedded in the binary (`internal/verify/keys`). Add your own sources,
-e.g. openSUSE or Debian testing:
+Signing keys are embedded in the binary (`internal/verify/keys`); `verify = "strict"` (the
+default) requires valid signatures, `"hash"` checks only repository checksums. Extra keys for a
+source: `keys = ["/path/key.asc"]` or `lpm sources add … --keys key.asc`. Add your own sources,
+e.g. Debian unstable or openSUSE Leap:
 
 ```sh
 lpm sources add sid --backend deb --flavor debian --url https://deb.debian.org/debian --suite sid --components main
@@ -169,8 +171,6 @@ from the download cache.
 - Termux packages are built for Android's bionic libc and only run on Android; on Termux
   they are installed through `pkg`.
 - Stores duplicate base libraries (a Debian store with python3 is ~130 MB).
-- Packages are verified against their repository metadata; individual package signatures
-  (rpm, pacman `.sig`, xbps `.sig2`) are not checked yet.
 - No AUR, Flatpak, AppImage, Nix or language package managers yet.
 
 ## Development

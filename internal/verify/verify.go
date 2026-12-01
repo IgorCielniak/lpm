@@ -20,6 +20,7 @@ import (
 	"os"
 	"path"
 	"strings"
+	"sync"
 
 	"github.com/ProtonMail/go-crypto/openpgp"
 	"github.com/ProtonMail/go-crypto/openpgp/clearsign"
@@ -35,6 +36,8 @@ func NewHash(algo string) (hash.Hash, error) {
 		return sha256.New(), nil
 	case "sha512":
 		return sha512.New(), nil
+	case "sha384":
+		return sha512.New384(), nil
 	case "sha1":
 		return sha1.New(), nil
 	case "md5":
@@ -98,47 +101,170 @@ func Bytes(algo string, data []byte) string {
 
 // ---------------------------------------------------------------- OpenPGP
 
-// Keyring loads the embedded keyring(s) for a flavour plus any extra files.
+// keyDirs maps a source flavour to its embedded key directory.
+var keyDirs = map[string]string{
+	"debian": "keys/debian.pgp", "ubuntu": "keys/ubuntu.pgp", "termux": "keys/termux",
+	"arch": "keys/arch", "archarm": "keys/archarm", "fedora": "keys/fedora", "opensuse": "keys/opensuse",
+}
+
+var (
+	ringMu    sync.Mutex
+	ringCache = map[string]openpgp.EntityList{}
+)
+
+// HasKeys reports whether keys are embedded for a flavour.
+func HasKeys(flavor string) bool { _, ok := keyDirs[flavor]; return ok }
+
+// Keyring loads the embedded keyring of a flavour plus any extra key files.
+// Keys listed in a "*-revoked" file next to the keyring (Arch style:
+// one fingerprint per line) are dropped. Parsed keyrings are cached.
 func Keyring(flavor string, extra ...string) (openpgp.EntityList, error) {
+	cacheKey := flavor + "\x00" + strings.Join(extra, "\x00")
+	ringMu.Lock()
+	defer ringMu.Unlock()
+	if r, ok := ringCache[cacheKey]; ok {
+		return r, nil
+	}
 	var names []string
-	switch flavor {
-	case "debian":
-		names = []string{"keys/debian.pgp"}
-	case "ubuntu":
-		names = []string{"keys/ubuntu.pgp"}
-	case "termux":
-		ents, _ := keyFS.ReadDir("keys/termux")
-		for _, e := range ents {
-			names = append(names, "keys/termux/"+e.Name())
+	revoked := map[string]bool{}
+	if dir, ok := keyDirs[flavor]; ok {
+		if ents, err := keyFS.ReadDir(dir); err == nil {
+			for _, e := range ents {
+				n := dir + "/" + e.Name()
+				switch {
+				case strings.HasSuffix(e.Name(), "-revoked"):
+					b, _ := keyFS.ReadFile(n)
+					for _, fp := range strings.Fields(string(b)) {
+						revoked[strings.ToUpper(fp)] = true
+					}
+				case strings.HasSuffix(e.Name(), "-trusted"):
+				default:
+					names = append(names, n)
+				}
+			}
+		} else {
+			names = []string{dir} // a single keyring file
 		}
 	}
 	var ring openpgp.EntityList
+	add := func(name string, data []byte) error {
+		ents, err := readKeys(data)
+		if err != nil {
+			return fmt.Errorf("%s: %w", name, err)
+		}
+		for _, e := range ents {
+			if e.PrimaryKey != nil && revoked[strings.ToUpper(hex.EncodeToString(e.PrimaryKey.Fingerprint))] {
+				continue
+			}
+			ring = append(ring, e)
+		}
+		return nil
+	}
 	for _, n := range names {
 		data, err := keyFS.ReadFile(n)
 		if err != nil {
 			return nil, err
 		}
-		ents, err := readKeys(data)
-		if err != nil {
-			return nil, fmt.Errorf("%s: %w", n, err)
+		if err := add(n, data); err != nil {
+			return nil, err
 		}
-		ring = append(ring, ents...)
 	}
 	for _, p := range extra {
 		data, err := os.ReadFile(p)
 		if err != nil {
 			return nil, err
 		}
-		ents, err := readKeys(data)
-		if err != nil {
-			return nil, fmt.Errorf("%s: %w", p, err)
+		if err := add(p, data); err != nil {
+			return nil, err
 		}
-		ring = append(ring, ents...)
 	}
 	if len(ring) == 0 {
-		return nil, fmt.Errorf("no OpenPGP keys known for %q", flavor)
+		return nil, fmt.Errorf("no OpenPGP keys known for %q (add keys = [\"/path/key.asc\"] to the source)", flavor)
 	}
+	ringCache[cacheKey] = ring
 	return ring, nil
+}
+
+// DetachedReader verifies a detached signature over a stream.
+func DetachedReader(ring openpgp.EntityList, signed io.Reader, sig []byte) error {
+	if v3, err := parseV3(sig); err != nil {
+		return err
+	} else if v3 != nil {
+		return verifyV3(ring, v3, signed)
+	}
+	var err error
+	if bytes.HasPrefix(bytes.TrimSpace(sig), []byte("-----BEGIN")) {
+		_, err = openpgp.CheckArmoredDetachedSignature(ring, signed, bytes.NewReader(sig), nil)
+	} else {
+		_, err = openpgp.CheckDetachedSignature(ring, signed, bytes.NewReader(sig), nil)
+	}
+	if err != nil {
+		return fmt.Errorf("OpenPGP signature check failed: %w", err)
+	}
+	return nil
+}
+
+// RSAPublicKeys returns the embedded PEM RSA keys of a flavour (Void).
+func RSAPublicKeys(flavor string) ([]*rsa.PublicKey, error) {
+	dir := "keys/" + flavor
+	ents, err := keyFS.ReadDir(dir)
+	if err != nil {
+		return nil, fmt.Errorf("no RSA keys known for %q", flavor)
+	}
+	var out []*rsa.PublicKey
+	for _, e := range ents {
+		if !strings.HasSuffix(e.Name(), ".pem") {
+			continue
+		}
+		data, _ := keyFS.ReadFile(dir + "/" + e.Name())
+		k, err := ParseRSAPEM(data)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", e.Name(), err)
+		}
+		out = append(out, k)
+	}
+	return out, nil
+}
+
+// ParseRSAPEM parses a PEM "PUBLIC KEY" (PKIX) or "RSA PUBLIC KEY" (PKCS#1).
+func ParseRSAPEM(data []byte) (*rsa.PublicKey, error) {
+	blk, _ := pem.Decode(data)
+	if blk == nil {
+		return nil, errors.New("bad PEM")
+	}
+	if blk.Type == "RSA PUBLIC KEY" {
+		return x509.ParsePKCS1PublicKey(blk.Bytes)
+	}
+	pub, err := x509.ParsePKIXPublicKey(blk.Bytes)
+	if err != nil {
+		return nil, err
+	}
+	k, ok := pub.(*rsa.PublicKey)
+	if !ok {
+		return nil, errors.New("not an RSA key")
+	}
+	return k, nil
+}
+
+// RSAFileSHA256 verifies an RSA PKCS#1 v1.5 signature over SHA-256(file)
+// against any of keys.
+func RSAFileSHA256(keys []*rsa.PublicKey, path string, sig []byte) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return err
+	}
+	digest := h.Sum(nil)
+	for _, k := range keys {
+		if rsa.VerifyPKCS1v15(k, crypto.SHA256, digest, sig) == nil {
+			return nil
+		}
+	}
+	return errors.New("RSA signature check failed")
 }
 
 func readKeys(data []byte) (openpgp.EntityList, error) {

@@ -51,6 +51,7 @@ type Package struct {
 	Priority      string
 	Origin        string // source package name
 	MultiArch     string // deb Multi-Arch field
+	Signature     string // detached package signature from the index (pacman %PGPSIG%, base64)
 }
 
 // ProvideKeys returns every name p provides besides its own: explicit
