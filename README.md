@@ -1,0 +1,184 @@
+# lpm — a universal Linux package manager
+
+lpm installs software from the repositories of **Alpine, Debian, Ubuntu, Arch Linux,
+Arch Linux ARM, Fedora, Void and Termux** on any Linux machine — x86_64, aarch64, armv7,
+i686, riscv64 — and on Android inside Termux.
+
+```console
+$ lpm search ripgrep
+arch/ripgrep 16.0.0-1
+    A search tool that combines the usability of ag with the raw speed of grep
+debian/ripgrep 14.1.1-1+b4
+    Recursively searches directories for a regex pattern
+fedora/ripgrep 15.2.0-1.fc45
+…
+$ lpm install arch:ripgrep          # newest build, from Arch, on any distro
+$ rg --version                       # exported to ~/.local/bin
+$ lpm install nvidia-dkms            # drivers go to your own package manager
+:: nvidia-dkms → apt (system package (*-dkms))
+```
+
+## How it works
+
+Packages from different distributions are not binary compatible (different glibc
+versions, musl, Android's bionic, different library names). lpm therefore never mixes
+them into `/usr`. Each source gets its own **store**: a small root filesystem that holds
+the requested packages *and their full dependency closure from the same repository*,
+including the C library. Programs run inside their store:
+
+| runtime  | how                                                                 | used when |
+|----------|---------------------------------------------------------------------|-----------|
+| `bwrap`  | bubblewrap namespace: store as `/`, your `$HOME`, `/tmp`, Wayland/X11, audio, D-Bus, GPU bound in | default when user namespaces work |
+| `proot`  | ptrace-based, same binds; no root, no namespaces                    | Android, locked-down hosts |
+| `direct` | the store's own dynamic loader with an explicit library path; no isolation | fallback; fine for most CLI tools |
+
+No bwrap and no proot? `lpm doctor --fix` fetches proot from Alpine and runs it through
+musl's loader — lpm bootstraps its own sandbox.
+
+Commands are exported as small shims in `~/.local/bin` and `.desktop` entries in
+`~/.local/share/applications`, so installed programs behave like native ones.
+
+**System packages go native.** Kernels, drivers, firmware, microcode, init systems,
+bootloaders, PAM, display managers, audio/network daemons and anything installing kernel
+modules, udev rules, systemd units or similar cannot work from a store. lpm detects them
+(by name, section and file list) and hands them to the host's package manager, translating
+names across distributions (`nvidia-dkms` → `nvidia-kernel-dkms` on Debian,
+`build-essential` → `base-devel` on Arch, `libssl-dev` → `openssl-devel` on Fedora, …).
+
+The native package manager is detected automatically: Termux `pkg`, apt, dnf, yum,
+zypper, pacman, apk, xbps, emerge, eopkg, nix, rpm-ostree (image-based Fedora), swupd.
+Privilege escalation uses sudo, doas, run0 or pkexec.
+
+## Install
+
+Requires Go ≥ 1.25 to build; the result is one static binary with no runtime dependencies.
+
+```sh
+make            # bin/lpm
+make install    # ~/.local/bin/lpm   (PREFIX=/usr/local make install for system-wide)
+make cross      # dist/lpm-{linux-amd64,linux-arm64,linux-armv7,linux-386,linux-riscv64,android-arm64}
+```
+
+On Android: install Termux, copy `lpm-linux-arm64` (or `lpm-android-arm64`) into
+`$PREFIX/bin/lpm`, `pkg install proot` for glibc distributions, then use it as usual.
+
+Make sure `~/.local/bin` is in `PATH`, then:
+
+```sh
+lpm doctor      # what lpm detected: OS, native package manager, runtimes, paths
+lpm update      # download package indexes (takes ~15 s the first time)
+```
+
+## Usage
+
+```
+lpm update [source...]              refresh indexes (--native also refreshes the host)
+lpm search <query> [--exact]        search every enabled source
+lpm info <pkg>                      details from every source that has it
+lpm install <pkg...>                install (routing explained below)
+lpm remove <pkg...> [--cascade]     remove, together with dependencies nobody needs
+lpm upgrade [--refresh]             upgrade every store, then the host system
+lpm list [--explicit] [--native]    installed packages
+lpm run <source:cmd> [args]         run a command from a store
+lpm shell <source> [--root]         interactive shell inside a store
+lpm files <pkg> | lpm owns <path>   file ownership
+lpm export / unexport <pkg>         manage shims and desktop entries
+lpm generations <source>            history of a store
+lpm rollback <source> [--to N]      return to an earlier generation
+lpm sources [list|add|rm|enable|disable|set]
+lpm autoremove | clean [--all] | destroy <source> | doctor [--fix] | completion <shell>
+```
+
+Global options: `-y` (yes), `-n` (dry run), `-q`, `-v`, `-s source[,source]`, `--no-color`.
+
+### Package specs and routing
+
+| spec              | meaning |
+|-------------------|---------|
+| `htop`            | automatic: system packages → native; with `prefer_native` names the native manager knows → native; otherwise the highest-priority source that has it |
+| `arch:htop`       | from the `arch` source |
+| `htop>=3.3`       | version constraint (any ecosystem's syntax works: `=`, `<`, `<=`, `>`, `>=`, `<<`, `>>`) |
+| `native:htop`     | always the host package manager |
+| `--foreign`       | never route to the native manager |
+
+Default priorities: arch 70, archarm 70, termux 80 (Android), debian 60, fedora 50,
+ubuntu 45 and opensuse 45 (both opt-in), alpine 40, void 35. Change them with
+`lpm sources set debian priority=90`, or turn off native preference with
+`prefer_native = false` in the config.
+
+## Sources
+
+| source  | distribution | backend | architectures | verification |
+|---------|--------------|---------|---------------|--------------|
+| alpine  | Alpine (latest-stable) | apk | x86_64 aarch64 armv7 armhf x86 riscv64 | RSA-signed index; per-package control + data hashes |
+| debian  | Debian stable | deb | amd64 arm64 armhf i386 riscv64 | OpenPGP `InRelease` → SHA256 of indexes → SHA256 of packages |
+| ubuntu  | Ubuntu 26.04 (opt-in) | deb | amd64 i386 / arm64 armhf riscv64 (ports) | OpenPGP, as Debian |
+| arch    | Arch Linux | pacman | x86_64 | HTTPS + SHA256 from the repo database |
+| archarm | Arch Linux ARM | pacman | aarch64 armv7h | SHA256 from the repo database (mirror is plain HTTP) |
+| fedora  | Fedora 45 + updates | rpm | x86_64 aarch64 | metalink (HTTPS) → repomd SHA256 → primary SHA256 → package SHA256 |
+| opensuse | openSUSE Tumbleweed (opt-in) | rpm | x86_64 aarch64 | HTTPS + SHA256 from repomd/primary |
+| void    | Void Linux (glibc) | xbps | x86_64 aarch64 armv7l i686 | HTTPS + SHA256 from the repository index |
+| termux  | Termux (Android only) | deb | aarch64 arm x86_64 i686 | OpenPGP `InRelease` |
+
+Signing keys are embedded in the binary (`internal/verify/keys`). Add your own sources,
+e.g. openSUSE or Debian testing:
+
+```sh
+lpm sources add sid --backend deb --flavor debian --url https://deb.debian.org/debian --suite sid --components main
+lpm sources add leap --backend rpm --url https://download.opensuse.org/distribution/leap/16.0/repo/oss --insecure
+lpm sources enable opensuse   # built in, opt-in
+```
+
+## Files
+
+| what    | user mode | root mode | Termux |
+|---------|-----------|-----------|--------|
+| config  | `~/.config/lpm/lpm.toml` | `/etc/lpm/lpm.toml` | `$PREFIX/etc/lpm/lpm.toml` |
+| stores  | `~/.local/share/lpm/stores/<source>/root` | `/var/lib/lpm/stores` | `$PREFIX/var/lib/lpm/stores` |
+| cache   | `~/.cache/lpm` | `/var/cache/lpm` | `$PREFIX/var/cache/lpm` |
+| shims   | `~/.local/bin` | `/usr/local/bin` | `$PREFIX/bin` |
+
+`LPM_ROOT=/some/dir` puts everything under one directory (portable installs, tests).
+
+## Inside a store
+
+Each store keeps the distribution's own package database up to date (dpkg status and file
+lists, apk `installed`/`world`, pacman local db + sync dbs, xbps pkgdb), so the
+distribution's tools work inside it and maintainer scripts find what they expect:
+
+```sh
+lpm run debian:dpkg -l
+lpm run arch:pacman -Qo /usr/bin/jq
+lpm shell debian --root     # then: apt-get install … (fake root via user namespace)
+```
+
+Maintainer scripts run as fake root in the store (bwrap/proot), followed by ldconfig,
+CA-certificate, GLib schema and font-cache triggers. Users and groups declared in
+`sysusers.d` are created, Debian's essential packages are part of every Debian store.
+Config files you edited are preserved across upgrades (`.lpmnew`) and removals (`.lpmsave`).
+
+Every transaction creates a **generation**; `lpm rollback` restores the previous package set
+from the download cache.
+
+## Limitations
+
+- Things that need the real system (services started at boot, kernel modules, PAM,
+  setuid helpers) do not work from a store — that is what native routing is for.
+- Maintainer scripts run rootless: `chown` to non-root users fails harmlessly; rpm Lua
+  scriptlets are skipped.
+- Termux packages are built for Android's bionic libc and only run on Android; on Termux
+  they are installed through `pkg`.
+- Stores duplicate base libraries (a Debian store with python3 is ~130 MB).
+- Packages are verified against their repository metadata; individual package signatures
+  (rpm, pacman `.sig`, xbps `.sig2`) are not checked yet.
+- No AUR, Flatpak, AppImage, Nix or language package managers yet.
+
+## Development
+
+```sh
+make test   # unit tests (version schemes, solver, parsers, archive confinement, store lifecycle)
+make live   # live tests against the real repositories (network)
+make vet
+```
+
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/BACKENDS.md](docs/BACKENDS.md).

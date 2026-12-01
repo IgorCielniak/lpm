@@ -1,6 +1,6 @@
 module github.com/IgorCielniak/lpm
 
-go 1.27.4
+go 1.25
 
 require (
 	github.com/ProtonMail/go-crypto v1.5.2
