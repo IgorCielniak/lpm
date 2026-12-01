@@ -25,5 +25,26 @@ Status of the roadmap in ROADMAP.md. Updated as work lands.
 - End-to-end: `jq` installed and run from alpine, debian, arch, fedora, void stores; Debian python3
   with ssl/sqlite; rollback restores removed packages; native detection verified inside each store.
 
-## In progress / next
-See the checklist at the end of this file (kept current).
+## Since then (2026-12-01)
+- Stores: sysusers.d users/groups, guaranteed /bin/sh, merged passwd/group at run time, xbps pkgdb,
+  pacman sync dbs + mirrorlist, apt sources — pacman/xbps-query/dpkg work inside stores.
+- Fedora: metalink mirrors (repomd sha256 from mirrors.fedoraproject.org) + updates repo;
+  custom XML scanner, 10x faster, verified identical to encoding/xml on all Fedora packages.
+- Sync skips parsing when metadata is unchanged; summary indexes make search ~0.3 s.
+- openSUSE Tumbleweed built in (opt-in); custom sources (Debian sid, Leap) tested.
+- `lpm repair`; dpkg-style conffile handling (.lpmnew/.lpmsave, restore on reinstall).
+- Cross builds: linux amd64/arm64/armv7/386/riscv64 + android/arm64. The arm64 build was run under
+  qemu-aarch64: synced all aarch64 sources (incl. Termux, Arch Linux ARM) and ran aarch64 jq.
+- Termux behaviour checked with LPM_FAKE_TERMUX (paths, pkg detection, proot defaults, routing).
+- Tests: parsers (all backends), archive confinement, store lifecycle (install/upgrade/conffiles/
+  ownership/remove/rollback), export; `go test -race` clean; live tests pass for all 7 backends.
+- Real-world: git, gcc (debian), neovim, nodejs (arch), htop, pip (fedora), ripgrep (void),
+  fzf (alpine) install and run; recovery from transactions interrupted by a full disk works;
+  a real upgrade (Alpine v3.23 → latest-stable) works.
+
+## Open
+- Package signature checks for rpm / pacman `.sig` / xbps `.sig2` (metadata hashes are checked).
+- pacman `.files` / Debian `Contents` for routing and searching by file before install.
+- Merged native search results (reuse lpm backends with the host's repo config).
+- Run on a real Android device and real ARM hardware.
+- Release binaries + install.sh.
