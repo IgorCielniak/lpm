@@ -302,6 +302,7 @@ func cmdInstall(a *App) error {
 		for _, sp := range fr.specs {
 			reqs = append(reqs, sp.Constraint())
 		}
+		a.applyHolds(st)
 		plan, err := st.PlanInstall(ix, reqs, false)
 		if err != nil {
 			return fmt.Errorf("%s: %w", name, err)

@@ -69,7 +69,7 @@ func (a *App) syncSources(srcs []*config.Source) error {
 	}
 	results := make([]res, len(srcs))
 	var wg sync.WaitGroup
-	sem := make(chan struct{}, 4)
+	sem := make(chan struct{}, 8) // network-bound: sync many sources at once
 	for i, s := range srcs {
 		wg.Add(1)
 		go func(i int, s *config.Source) {

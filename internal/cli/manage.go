@@ -93,9 +93,8 @@ func cmdRemove(a *App) error {
 				continue
 			}
 			if d := a.Native(); d.Manager != nil && d.Manager.IsInstalled(sp.Name) {
-				ui.Info("%s is not managed by lpm stores; removing it with %s", sp.Name, d.Manager.Name)
-				natives = append(natives, sp.Name)
-				continue
+				// lpm did not install it: touching the host system needs an explicit request
+				return fmt.Errorf("%s was not installed by lpm (it belongs to %s); remove it with `lpm remove native:%s` if you really mean to", sp.Name, d.Manager.Name, sp.Name)
 			}
 			return fmt.Errorf("%s is not installed", sp.Name)
 		}
@@ -273,6 +272,7 @@ func cmdUpgrade(a *App) error {
 				ui.Warn("%s: %v", st.Src.Name, err)
 				continue
 			}
+			a.applyHolds(st)
 			plan, err := st.PlanInstall(ix, nil, true)
 			if err != nil {
 				ui.Error("%s: %v", st.Src.Name, err)

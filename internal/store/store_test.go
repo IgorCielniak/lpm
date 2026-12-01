@@ -250,3 +250,22 @@ func TestInterruptedTransactionIsRecorded(t *testing.T) {
 		t.Fatalf("failed download must not change state: %+v", st.State)
 	}
 }
+
+func TestUpgradeArgs(t *testing.T) {
+	cases := []struct {
+		b, phase string
+		want     string
+	}{
+		{"deb", "pre-remove", "upgrade 2"}, {"deb", "post-install", "configure 1"},
+		{"rpm", "pre-remove", "1"}, {"rpm", "post-install", "2"},
+		{"pacman", "post-upgrade", "2 1"}, {"apk", "pre-upgrade", "2 1"}, {"xbps", "post-install", ""},
+	}
+	for _, c := range cases {
+		if got := strings.Join(upgradeArgs(c.b, c.phase, "1", "2"), " "); got != c.want {
+			t.Errorf("%s %s: %q want %q", c.b, c.phase, got, c.want)
+		}
+	}
+	if upgradeArgs("deb", "post-install", "", "2") != nil {
+		t.Error("fresh installs keep their stored arguments")
+	}
+}
