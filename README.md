@@ -72,7 +72,7 @@ lpm update      # download package indexes (takes ~15 s the first time)
 ## Usage
 
 ```
-lpm update [source...]              refresh indexes (--native also refreshes the host)
+lpm update [source...]              refresh indexes (--files: also file lists; --native: also the host)
 lpm search <query> [--exact]        search every enabled source
 lpm info <pkg>                      details from every source that has it
 lpm install <pkg...>                install (routing explained below)
@@ -81,6 +81,7 @@ lpm upgrade [--refresh]             upgrade every store, then the host system
 lpm list [--explicit] [--native]    installed packages
 lpm run <source:cmd> [args]         run a command from a store
 lpm shell <source> [--root]         interactive shell inside a store
+lpm provides <cmd|/path|glob>       which packages ship a command or file (installed or not)
 lpm files <pkg> | lpm owns <path>   file ownership
 lpm export / unexport <pkg>         manage shims and desktop entries
 lpm generations <source>            history of a store
@@ -130,6 +131,16 @@ lpm sources add sid --backend deb --flavor debian --url https://deb.debian.org/d
 lpm sources add leap --backend rpm --url https://download.opensuse.org/distribution/leap/16.0/repo/oss --insecure
 lpm sources enable opensuse   # built in, opt-in
 ```
+
+## Finding packages by file
+
+`lpm provides rg` answers instantly from a command index built during `update` (from file
+lists where downloaded, rpm metadata, and the `cmd:` provides of Alpine and Void). Searching
+paths (`lpm provides /usr/bin/rg`, `bin/rg`, `'*/libssl.so*'`) needs the repositories' file
+lists: `lpm update --files` downloads them once (~150 MB for Arch + Debian + Fedora) and they
+are refreshed on later updates. Debian, Ubuntu, Termux, Arch, Arch Linux ARM, Fedora and
+openSUSE publish file lists; Alpine and Void do not. When a package name is not found,
+`lpm install` suggests packages that ship a command of that name.
 
 ## Files
 

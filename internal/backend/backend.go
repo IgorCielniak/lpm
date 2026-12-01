@@ -4,6 +4,7 @@ package backend
 
 import (
 	"context"
+	"encoding/gob"
 	"errors"
 	"fmt"
 	"io"
@@ -128,13 +129,22 @@ func SummaryPath(p config.Paths, src string) string {
 	return filepath.Join(p.IndexDir(), src+".sum")
 }
 
-// SaveIndex writes the full index and its summary.
+// SaveIndex writes the full index, its summary and (unless full file lists
+// are maintained for the source) the metadata-derived command index.
 func SaveIndex(p config.Paths, ix *pkg.Index) error {
 	if err := ix.Save(IndexPath(p, ix.Source)); err != nil {
 		return err
 	}
-	return pkg.SaveGob(SummaryPath(p, ix.Source), ix.Summarize())
+	if err := pkg.SaveGob(SummaryPath(p, ix.Source), ix.Summarize()); err != nil {
+		return err
+	}
+	if _, ok := LoadFileLists(p, ix.Source); !ok {
+		return SaveCommands(p, ix.Source, IndexCommands(ix))
+	}
+	return nil
 }
+
+func gobDecode(r io.Reader, v any) error { return gob.NewDecoder(r).Decode(v) }
 
 // LoadSummary loads a source's summary, rebuilding it from the full index
 // when missing.

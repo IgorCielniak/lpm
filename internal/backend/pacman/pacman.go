@@ -3,6 +3,7 @@ package pacman
 
 import (
 	"archive/tar"
+	"bufio"
 	"context"
 	"encoding/base64"
 	"fmt"
@@ -277,4 +278,87 @@ func (Backend) VerifyPackage(ctx context.Context, env *backend.Env, src *config.
 	}
 	defer f.Close()
 	return verify.DetachedReader(ring, f, sig)
+}
+
+// SyncFiles downloads the <repo>.files databases.
+func (Backend) SyncFiles(ctx context.Context, env *backend.Env, src *config.Source) ([]string, error) {
+	var out []string
+	for _, repo := range src.Components {
+		var urls []string
+		for _, u := range src.BaseURLs() {
+			urls = append(urls, src.Expand(u, repo)+"/"+repo+".files")
+		}
+		dest := backend.HTTPCache(env.Paths, src.Name, repo+".files")
+		if err := env.FetchMeta(ctx, urls, dest, fetch.Opts{Conditional: true, Label: src.Name + " " + repo + ".files"}); err != nil {
+			return nil, err
+		}
+		out = append(out, dest)
+	}
+	return out, nil
+}
+
+// pkgNameFromDir turns "name-ver-rel" into "name".
+func pkgNameFromDir(dir string) string {
+	for k := 0; k < 2; k++ {
+		if i := strings.LastIndexByte(dir, '-'); i > 0 {
+			dir = dir[:i]
+		}
+	}
+	return dir
+}
+
+// ScanFiles streams the %FILES% sections of .files databases.
+func (Backend) ScanFiles(src *config.Source, files []string, fn func(pkg, path string) bool) error {
+	for _, path := range files {
+		f, err := os.Open(path)
+		if err != nil {
+			return err
+		}
+		dr, err := archive.Decompress(f)
+		if err != nil {
+			f.Close()
+			return err
+		}
+		tr := tar.NewReader(dr)
+		stop := false
+		for !stop {
+			h, err := tr.Next()
+			if err == io.EOF {
+				break
+			}
+			if err != nil {
+				dr.Close()
+				f.Close()
+				return err
+			}
+			dir, file, ok := strings.Cut(h.Name, "/")
+			if !ok || file != "files" {
+				continue
+			}
+			name := pkgNameFromDir(dir)
+			sc := bufio.NewScanner(tr)
+			sc.Buffer(make([]byte, 64*1024), 1<<20)
+			in := false
+			for sc.Scan() {
+				l := sc.Text()
+				if strings.HasPrefix(l, "%") {
+					in = l == "%FILES%"
+					continue
+				}
+				if !in || l == "" || strings.HasSuffix(l, "/") {
+					continue
+				}
+				if !fn(name, "/"+l) {
+					stop = true
+					break
+				}
+			}
+		}
+		dr.Close()
+		f.Close()
+		if stop {
+			return nil
+		}
+	}
+	return nil
 }

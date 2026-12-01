@@ -66,7 +66,7 @@ func (b Backend) Sync(ctx context.Context, env *backend.Env, src *config.Source)
 		if len(bases) == 0 {
 			return nil, fmt.Errorf("%s: no mirrors for %s", src.Name, repo)
 		}
-		fr, err := fetchRepo(ctx, env, src, repo, bases, mdSum)
+		fr, err := fetchRepo(ctx, env, src, repo, bases, mdSum, "primary")
 		if err != nil {
 			if repo != "" {
 				return nil, fmt.Errorf("%s: %w", repo, err)
@@ -172,12 +172,12 @@ func ParseMetalink(data []byte) ([]string, string, error) {
 
 type fetchedRepo struct {
 	repo, base string
-	primaries  []string
+	primaries  []string // files of the requested metadata kind
 }
 
 // fetchRepo downloads one rpm-md repository's metadata from the first
 // working mirror.
-func fetchRepo(ctx context.Context, env *backend.Env, src *config.Source, repo string, bases []string, mdSum string) (*fetchedRepo, error) {
+func fetchRepo(ctx context.Context, env *backend.Env, src *config.Source, repo string, bases []string, mdSum string, kind string) (*fetchedRepo, error) {
 	tag := repo
 	if tag == "" {
 		tag = "main"
@@ -203,10 +203,10 @@ func fetchRepo(ctx context.Context, env *backend.Env, src *config.Source, repo s
 		fr := &fetchedRepo{repo: repo, base: base}
 		ok := true
 		for _, d := range md.Data {
-			if d.Type != "primary" {
+			if d.Type != kind {
 				continue
 			}
-			dest := backend.HTTPCache(env.Paths, src.Name, tag+"-primary"+ext(d.Location.Href))
+			dest := backend.HTTPCache(env.Paths, src.Name, tag+"-"+kind+ext(d.Location.Href))
 			sum := strings.ToLower(d.Checksum.Type) + ":" + strings.TrimSpace(d.Checksum.Value)
 			if d.Checksum.Type == "sha" {
 				sum = "sha1:" + strings.TrimSpace(d.Checksum.Value)
@@ -785,4 +785,81 @@ func (h *header) strs(tag int32) []string {
 		parts = parts[:e.count]
 	}
 	return parts
+}
+
+// SyncFiles downloads filelists.xml for every repository of the source.
+func (b Backend) SyncFiles(ctx context.Context, env *backend.Env, src *config.Source) ([]string, error) {
+	repos := src.Components
+	if len(repos) == 0 {
+		repos = []string{""}
+	}
+	var out []string
+	for i, repo := range repos {
+		repo = src.Expand(repo, "")
+		bases, mdSum := b.mirrors(ctx, env, src, repo, i == 0)
+		fr, err := fetchRepo(ctx, env, src, repo, bases, mdSum, "filelists")
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, fr.primaries...)
+	}
+	if len(out) == 0 {
+		return nil, errors.New("the repository publishes no filelists")
+	}
+	return out, nil
+}
+
+// ScanFiles streams filelists.xml: <package name= arch=><file>…</file>.
+func (Backend) ScanFiles(src *config.Source, files []string, fn func(pkg, path string) bool) error {
+	arches := map[string]bool{src.ArchName(): true, "noarch": true}
+	for _, path := range files {
+		f, err := os.Open(path)
+		if err != nil {
+			return err
+		}
+		r, err := archive.Decompress(f)
+		if err != nil {
+			f.Close()
+			return err
+		}
+		sc := newScanner(r)
+		var name string
+		keep, inFile, isDir := false, false, false
+		stop := false
+		for !stop {
+			err := sc.next()
+			if err == io.EOF {
+				break
+			}
+			if err != nil {
+				r.Close()
+				f.Close()
+				return err
+			}
+			switch sc.kind {
+			case tStart:
+				_, local := sc.local()
+				switch local {
+				case "package":
+					name, keep = sc.attr("name"), arches[sc.attr("arch")]
+				case "file":
+					inFile, isDir = true, sc.attr("type") == "dir"
+				}
+			case tText:
+				if inFile && keep && !isDir {
+					if !fn(name, string(sc.text)) {
+						stop = true
+					}
+				}
+			case tEnd:
+				inFile = false
+			}
+		}
+		r.Close()
+		f.Close()
+		if stop {
+			return nil
+		}
+	}
+	return nil
 }

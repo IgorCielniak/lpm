@@ -19,8 +19,8 @@ import (
 )
 
 func init() {
-	register(&command{name: "update", aliases: []string{"sync", "refresh"}, args: "[source...]", lock: true,
-		help: "Download fresh package indexes\n\nWith --native, also refresh the native package manager.",
+	register(&command{name: "update", aliases: []string{"sync", "refresh"}, args: "[source...] [--files] [--force] [--native]", lock: true,
+		help: "Download fresh package indexes\n\n--files also downloads the repositories' file lists (large; used by `lpm provides`); once\nenabled for a source they are refreshed on every update. --native also refreshes the host package manager.",
 		run:  cmdUpdate})
 	register(&command{name: "search", aliases: []string{"s", "find"}, args: "<query> [-s source] [--native] [--limit N] [--json]",
 		help: "Search packages in every enabled source\n\nMatches names first, then descriptions. --native also searches the host package manager.",
@@ -63,6 +63,7 @@ func (a *App) syncSources(srcs []*config.Source) error {
 		err       error
 		dur       time.Duration
 		unchanged bool
+		files     string
 	}
 	results := make([]res, len(srcs))
 	var wg sync.WaitGroup
@@ -92,12 +93,17 @@ func (a *App) syncSources(srcs []*config.Source) error {
 				if sm, err = backend.LoadSummary(a.Cfg.Paths, s.Name); err == nil {
 					n = sm.Total
 				}
+				ix = nil
 			} else if err == nil {
 				ix.Build()
 				err = backend.SaveIndex(a.Cfg.Paths, ix)
 				n = len(ix.Packages)
 			}
-			results[i] = res{src: s, n: n, err: err, dur: time.Since(start), unchanged: unchanged}
+			note := ""
+			if err == nil {
+				note, err = a.syncFiles(&env, s, ix, !unchanged)
+			}
+			results[i] = res{src: s, n: n, err: err, dur: time.Since(start), unchanged: unchanged, files: note}
 		}(i, s)
 	}
 	wg.Wait()
@@ -112,6 +118,9 @@ func (a *App) syncSources(srcs []*config.Source) error {
 			note := ""
 			if r.unchanged {
 				note = ui.Dim(" (up to date)")
+			}
+			if r.files != "" {
+				note += ui.Dim(" · " + r.files)
 			}
 			fmt.Printf("%s %-10s %6d packages  %s%s\n", ui.Green("✓"), r.src.Name, r.n, ui.Dim(r.dur.Round(time.Millisecond).String()), note)
 		}
