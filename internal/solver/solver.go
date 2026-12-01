@@ -88,6 +88,9 @@ func (sv *solver) satisfiedBy(c version.Constraint, p *pkg.Package) bool {
 	if p.Name == c.Name && version.Satisfied(sv.s, p.Version, c.Op, c.Version) {
 		return true
 	}
+	if c.Op == version.Any && strings.HasPrefix(c.Name, "/") && p.ProvidesFile(c.Name) {
+		return true
+	}
 	for _, pr := range p.Provides {
 		if pr.Name != c.Name {
 			continue
@@ -200,8 +203,8 @@ func (sv *solver) blocked(p *pkg.Package) string {
 
 func (sv *solver) add(p *pkg.Package, by *pkg.Package) {
 	sv.chosen[p.Name] = p
-	for _, pr := range p.Provides {
-		sv.provided[pr.Name] = append(sv.provided[pr.Name], p)
+	for _, k := range p.ProvideKeys() {
+		sv.provided[k] = append(sv.provided[k], p)
 	}
 	if by != nil {
 		sv.reason[p.Name] = by.Name
@@ -213,8 +216,8 @@ func (sv *solver) add(p *pkg.Package, by *pkg.Package) {
 func (sv *solver) remove(p *pkg.Package) {
 	delete(sv.chosen, p.Name)
 	delete(sv.reason, p.Name)
-	for _, pr := range p.Provides {
-		l := sv.provided[pr.Name]
+	for _, k := range p.ProvideKeys() {
+		l := sv.provided[k]
 		for i, x := range l {
 			if x == p {
 				l = append(l[:i], l[i+1:]...)
@@ -222,9 +225,9 @@ func (sv *solver) remove(p *pkg.Package) {
 			}
 		}
 		if len(l) == 0 {
-			delete(sv.provided, pr.Name)
+			delete(sv.provided, k)
 		} else {
-			sv.provided[pr.Name] = l
+			sv.provided[k] = l
 		}
 	}
 }
@@ -344,8 +347,8 @@ func ReverseDeps(s version.Scheme, installed map[string]*pkg.Package, removing m
 	}
 	sv := &solver{s: s, chosen: remaining, provided: map[string][]*pkg.Package{}}
 	for _, p := range remaining {
-		for _, pr := range p.Provides {
-			sv.provided[pr.Name] = append(sv.provided[pr.Name], p)
+		for _, k := range p.ProvideKeys() {
+			sv.provided[k] = append(sv.provided[k], p)
 		}
 	}
 	broken := map[string][]string{}
@@ -371,8 +374,8 @@ func ReverseDeps(s version.Scheme, installed map[string]*pkg.Package, removing m
 func Reachable(s version.Scheme, installed map[string]*pkg.Package, roots []string) map[string]bool {
 	sv := &solver{s: s, chosen: installed, provided: map[string][]*pkg.Package{}}
 	for _, p := range installed {
-		for _, pr := range p.Provides {
-			sv.provided[pr.Name] = append(sv.provided[pr.Name], p)
+		for _, k := range p.ProvideKeys() {
+			sv.provided[k] = append(sv.provided[k], p)
 		}
 	}
 	seen := map[string]bool{}

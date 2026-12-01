@@ -116,6 +116,34 @@ func IndexPath(p config.Paths, src string) string {
 	return filepath.Join(p.IndexDir(), src+".gob")
 }
 
+// SummaryPath is where a source's summary index is cached.
+func SummaryPath(p config.Paths, src string) string {
+	return filepath.Join(p.IndexDir(), src+".sum")
+}
+
+// SaveIndex writes the full index and its summary.
+func SaveIndex(p config.Paths, ix *pkg.Index) error {
+	if err := ix.Save(IndexPath(p, ix.Source)); err != nil {
+		return err
+	}
+	return pkg.SaveGob(SummaryPath(p, ix.Source), ix.Summarize())
+}
+
+// LoadSummary loads a source's summary, rebuilding it from the full index
+// when missing.
+func LoadSummary(p config.Paths, src string) (*pkg.Summary, error) {
+	if sm, err := pkg.LoadSummary(SummaryPath(p, src)); err == nil {
+		return sm, nil
+	}
+	ix, err := LoadIndex(p, src)
+	if err != nil {
+		return nil, err
+	}
+	sm := ix.Summarize()
+	pkg.SaveGob(SummaryPath(p, src), sm)
+	return sm, nil
+}
+
 // LoadIndex loads a cached index, or returns an error asking for update.
 func LoadIndex(p config.Paths, src string) (*pkg.Index, error) {
 	ix, err := pkg.LoadIndex(IndexPath(p, src))

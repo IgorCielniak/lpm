@@ -288,6 +288,30 @@ func (a *App) Index(src string) (*pkg.Index, error) {
 	return ix, nil
 }
 
+// preload loads the indexes of srcs concurrently (gob decoding dominates
+// search/info latency).
+func (a *App) preload(srcs []*config.Source) {
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	for _, s := range srcs {
+		if a.indexes[s.Name] != nil {
+			continue
+		}
+		wg.Add(1)
+		go func(name string) {
+			defer wg.Done()
+			ix, err := backend.LoadIndex(a.Cfg.Paths, name)
+			if err != nil {
+				return
+			}
+			mu.Lock()
+			a.indexes[name] = ix
+			mu.Unlock()
+		}(s.Name)
+	}
+	wg.Wait()
+}
+
 // sourcesFor returns the sources selected by -s (comma separated) or all
 // enabled ones.
 func (a *App) sourcesFor() ([]*config.Source, error) {

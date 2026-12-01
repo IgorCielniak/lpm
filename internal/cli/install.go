@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/IgorCielniak/lpm/internal/backend"
 	"github.com/IgorCielniak/lpm/internal/config"
 	"github.com/IgorCielniak/lpm/internal/db"
 	"github.com/IgorCielniak/lpm/internal/export"
@@ -85,6 +86,9 @@ func (a *App) locate(sp Spec, srcs []*config.Source) (*config.Source, *pkg.Packa
 		if !s.Installable(a.Cfg.Paths.Termux) {
 			continue
 		}
+		if sm, err := backend.LoadSummary(a.Cfg.Paths, s.Name); err != nil || !sm.Has(sp.Name) {
+			continue
+		}
 		ix, err := a.Index(s.Name)
 		if err != nil {
 			continue
@@ -95,7 +99,8 @@ func (a *App) locate(sp Spec, srcs []*config.Source) (*config.Source, *pkg.Packa
 			}
 		}
 	}
-	// virtual names / provides
+	// virtual names / provides (needs the full indexes)
+	a.preload(srcs)
 	for _, s := range srcs {
 		if !s.Installable(a.Cfg.Paths.Termux) {
 			continue
