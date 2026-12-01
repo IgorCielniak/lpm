@@ -1,0 +1,77 @@
+# Architecture
+
+```
+cmd/lpm                  main → cli.Main
+internal/cli             commands, package-spec parsing, transaction planning and output
+internal/config          lpm.toml (TOML subset), default sources per arch, XDG/root/Termux paths
+internal/arch            host arch detection and per-ecosystem arch names
+internal/fetch           HTTP: cache, conditional GET, retries, mirrors, parallel jobs, progress, Android DNS
+internal/verify          hashes, OpenPGP (clearsigned/detached), Alpine RSA, embedded keyrings
+internal/version         dpkg / rpm / alpm / apk / xbps version comparison, constraints
+internal/pkg             ecosystem-neutral Package / Index / Summary
+internal/backend         Backend interface + registry; apk deb pacman rpm xbps implementations
+internal/archive         decompression (gz xz zst bz2), ar, cpio, root-confined tar extraction
+internal/solver          backtracking dependency resolver, reverse deps, reachability
+internal/store           per-source rootfs: install/upgrade/remove, scripts, triggers, conffiles,
+                         generations, distro package-DB emulation, sysusers
+internal/runtime         bwrap / proot / direct launchers, ELF interpreter lookup, library paths
+internal/export          command shims, .desktop entries, icons
+internal/native          host package manager detection and drivers (13 managers), escalation
+internal/route           native-vs-store routing rules, cross-distro package name mapping
+internal/db              JSON state files with atomic writes, flock-based global lock
+internal/ui              colours, prompts, tables
+```
+
+## Data flow of `lpm install foo`
+
+1. **Parse specs** (`cli/install.go`): `source:name<op>version`.
+2. **Route** each spec:
+   - `native:` / `--native` → native manager.
+   - `route.Classify(name)` matches system-package patterns → native (when `native_fallback`).
+   - `prefer_native` and the native manager has the name → native.
+   - Otherwise `locate` picks the highest-priority installable source whose *summary index*
+     has the name (falling back to providers in full indexes), then re-classifies with
+     the package metadata (file lists, section).
+   - Native names are mapped with `route.Candidates` and checked with the manager's own
+     query command.
+3. **Plan** per store: `store.PlanInstall` adds the base set on first use (plus Debian's
+   essential packages) and calls `solver.Resolve` against that source's index.
+4. **Confirm**, then for each store `store.Apply`:
+   download in parallel (checksums verified while caching) → journal → prepare root
+   (usr-merge links) → for each package in dependency order: extract (`archive.Extractor`
+   never writes outside the root, re-roots absolute symlinks), record files and
+   directories, transfer ownership of shared files, delete files dropped by an upgrade,
+   preserve modified conffiles → write host files, accounts, `/bin/sh`, sysusers →
+   write the distribution's package DB → run post-install scripts in a fake-root sandbox →
+   triggers → bump generation, snapshot state.
+5. **Export** shims/desktop files for explicitly requested packages (and same-origin
+   packages, e.g. `python3` → `python3-minimal`'s binary).
+6. **Native** installs run last, through the escalator, and are recorded in `db.json`.
+
+## Indexes
+
+`lpm update` runs each backend's `Sync`, which downloads and verifies metadata
+(`Env.FetchMeta` records whether anything changed) and parses it into a `pkg.Index`.
+Two files are cached per source:
+
+- `<source>.gob` — the full index (dependencies, provides, file lists…).
+- `<source>.sum` — names, newest versions and descriptions; used by `search`, `info` and
+  `install` to find candidate sources without decoding full indexes.
+
+When nothing changed upstream, parsing is skipped (`backend.ErrUnchanged`).
+
+## Stores
+
+`stores/<source>/state.json` holds the installed packages with their metadata, file and
+directory lists, conffile hashes and maintainer scripts. `generations/N.json` snapshots it
+after every transaction. `runtime/` holds the merged passwd/group bound at run time.
+A non-nil `pending` journal marks an interrupted transaction; the next transaction
+re-installs whatever was not recorded.
+
+## Adding things
+
+- A new distribution with an existing format: add a default in `config/defaults.go`
+  (and keys in `verify/keys` if it signs with OpenPGP).
+- A new format: see [BACKENDS.md](BACKENDS.md).
+- A new native package manager: add an entry to `native.managers` and its os-release IDs
+  to `native.idMap`.

@@ -13,6 +13,10 @@ func DefaultSources(a arch.Arch, termux bool) []*Source {
 	if a == arch.AArch64 {
 		voidURL += "/aarch64"
 	}
+	suseURL := "https://download.opensuse.org/tumbleweed/repo/oss"
+	if a != arch.X86_64 && a != arch.I686 {
+		suseURL = "https://download.opensuse.org/ports/{arch}/tumbleweed/repo/oss"
+	}
 	linux := []string{"linux"}
 	srcs := []*Source{
 		{Name: "alpine", Backend: "apk", Flavor: "alpine", URL: "https://dl-cdn.alpinelinux.org/alpine",
@@ -31,6 +35,7 @@ func DefaultSources(a arch.Arch, termux bool) []*Source {
 			Metalink:   "https://mirrors.fedoraproject.org/metalink?repo={repo}&arch={arch}",
 			Components: []string{"fedora-{suite}", "updates-released-f{suite}"},
 			Suite:      "45", Priority: 50, Hosts: linux},
+		{Name: "opensuse", Backend: "rpm", Flavor: "opensuse", URL: suseURL, Priority: 45, Hosts: linux, Verify: "hash"},
 		{Name: "void", Backend: "xbps", Flavor: "void", URL: voidURL, Priority: 35, Hosts: linux},
 		{Name: "termux", Backend: "deb", Flavor: "termux", URL: "https://packages-cf.termux.dev/apt/termux-main",
 			Mirrors: []string{"https://packages.termux.dev/apt/termux-main"},
@@ -55,8 +60,11 @@ func DefaultSources(a arch.Arch, termux bool) []*Source {
 			s.Enabled = a == arch.AArch64 || a == arch.ARMv7
 		case "fedora":
 			s.Enabled = a == arch.X86_64 || a == arch.AArch64
-		case "ubuntu":
-			s.Enabled = false // overlaps debian; opt-in
+		case "ubuntu", "opensuse":
+			s.Enabled = false // overlaps debian/fedora; opt-in
+			if s.Flavor == "opensuse" && a != arch.X86_64 && a != arch.AArch64 {
+				s.Enabled = false
+			}
 		}
 		// On Android only Termux is directly usable; glibc distros need proot.
 		if termux {
