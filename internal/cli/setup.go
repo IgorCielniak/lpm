@@ -17,7 +17,7 @@ import (
 
 func init() {
 	register(&command{name: "setup", aliases: []string{"configure"}, lock: true,
-		args: "[--home DIR] [--bin DIR] [--export shim|symlink|alias] [--build-source SOURCE]",
+		args: "[--home DIR] [--bin DIR] [--export shim|symlink|alias] [--build-source SOURCE] [--command-not-found]",
 		help: `Change where lpm keeps things and how commands are exported
 
   --home DIR       stores, cache and programs live under DIR (e.g. /opt/lpm). The directory
@@ -28,6 +28,8 @@ func init() {
                    alias   shell aliases in a file sourced from ~/.bashrc, ~/.zshrc and fish
                            (interactive shells only; scripts will not see them)
   --build-source   store used for source builds (default: fedora, else alpine)
+  --command-not-found
+                   suggest lpm packages when a command is missing (bash, zsh, fish)
 
 Without options it prints the current setup.`,
 		run: cmdSetup})
@@ -134,6 +136,18 @@ func cmdSetup(a *App) error {
 			ui.Info("open a new shell (or `. %s`) to use them; aliases are not visible to scripts", sh)
 		}
 		changed = true
+	}
+	if a.Opts.Bool("command-not-found") {
+		files, err := export.EnsureHookRC(a.Cfg.Paths, export.Exe())
+		if err != nil {
+			return err
+		}
+		for _, f := range files {
+			ui.Info("added the command-not-found hook to %s", f)
+		}
+		if len(files) == 0 {
+			ui.Info("the command-not-found hook is already set up")
+		}
 	}
 	if b := a.Opts.Value("build-source"); b != "" {
 		if a.Cfg.Source(b) == nil {

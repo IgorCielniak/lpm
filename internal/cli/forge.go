@@ -664,6 +664,10 @@ func (a *App) upgradePrograms() {
 		if !ok {
 			continue
 		}
+		if _, held := a.Global.Holds[k]; held {
+			ui.Info("%s: held at %s", k, pr.Version)
+			continue
+		}
 		rel, err := c.LatestRelease(a.Ctx, r, "")
 		if err != nil || rel == nil {
 			a.Env.Logf("%s: %v", k, err)

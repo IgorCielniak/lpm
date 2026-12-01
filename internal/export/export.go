@@ -188,7 +188,14 @@ func writeArtifact(p config.Paths, s *db.Shim) error {
 		}
 		return nil
 	}
-	script := fmt.Sprintf("#!/bin/sh\n%s source=%s package=%s\nexec %s \"$@\"\n", shimMarker, s.Source, s.Package, command(Exe(), s))
+	var script string
+	if s.Path != "" {
+		script = fmt.Sprintf("#!/bin/sh\n%s source=%s package=%s\nexec %s \"$@\"\n", shimMarker, s.Source, s.Package, shq(s.Path))
+	} else {
+		// fall back to lpm on PATH if the binary moved since the shim was written
+		script = fmt.Sprintf("#!/bin/sh\n%s source=%s package=%s\nl=%s\n[ -x \"$l\" ] || l=$(command -v lpm) || { echo \"lpm: cannot find the lpm binary (run lpm doctor --fix)\" >&2; exit 127; }\nexec \"$l\" __exec %s %s \"$@\"\n",
+			shimMarker, s.Source, s.Package, shq(Exe()), shq(s.Source), shq(s.Target))
+	}
 	if err := os.WriteFile(path+".tmp", []byte(script), 0o755); err != nil {
 		return err
 	}
@@ -452,4 +459,49 @@ func hostCommand(cmd, binDir string) string {
 		}
 	}
 	return ""
+}
+
+const hookMarker = "# added by lpm (command-not-found hook)"
+
+// EnsureHookRC adds the command-not-found hook to existing bash/zsh startup
+// files and fish's conf.d; returns the files it changed.
+func EnsureHookRC(p config.Paths, lpm string) ([]string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil, err
+	}
+	var changed []string
+	for rc, shell := range map[string]string{".bashrc": "bash", ".zshrc": "zsh"} {
+		f := filepath.Join(home, rc)
+		b, err := os.ReadFile(f)
+		if err != nil || strings.Contains(string(b), hookMarker) {
+			continue
+		}
+		sep := ""
+		if len(b) > 0 && b[len(b)-1] != '\n' {
+			sep = "\n"
+		}
+		line := fmt.Sprintf("%s[ -x %s ] && eval \"$(%s hook %s)\"  %s\n", sep, shq(lpm), shq(lpm), shell, hookMarker)
+		fh, err := os.OpenFile(f, os.O_APPEND|os.O_WRONLY, 0)
+		if err != nil {
+			return changed, err
+		}
+		_, err = fh.WriteString(line)
+		fh.Close()
+		if err != nil {
+			return changed, err
+		}
+		changed = append(changed, f)
+	}
+	if fi, err := os.Stat(filepath.Join(home, ".config/fish")); err == nil && fi.IsDir() {
+		conf := filepath.Join(home, ".config/fish/conf.d/lpm-hook.fish")
+		if _, err := os.Stat(conf); err != nil {
+			os.MkdirAll(filepath.Dir(conf), 0o755)
+			src := fmt.Sprintf("%s\ntest -x %s; and %s hook fish | source\n", hookMarker, shq(lpm), shq(lpm))
+			if os.WriteFile(conf, []byte(src), 0o644) == nil {
+				changed = append(changed, conf)
+			}
+		}
+	}
+	return changed, nil
 }

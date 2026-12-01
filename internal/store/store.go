@@ -60,14 +60,16 @@ type State struct {
 
 // Store is an open store.
 type Store struct {
-	Src           *config.Source
-	B             backend.Backend
-	Env           *backend.Env
-	Dir           string
-	Root          string
-	State         *State
-	Scheme        version.Scheme
-	Termux        bool
+	Src    *config.Source
+	B      backend.Backend
+	Env    *backend.Env
+	Dir    string
+	Root   string
+	State  *State
+	Scheme version.Scheme
+	Termux bool
+	// Holds pins packages (name -> version) through upgrades.
+	Holds         map[string]string
 	warnedScripts bool
 }
 
@@ -166,7 +168,9 @@ func (s *Store) PlanInstall(ix *pkg.Index, reqs []version.Constraint, upgrade bo
 	// their dependencies and conflicts, so a new package cannot silently
 	// break an installed one. In upgrade mode newer versions win.
 	for n, i := range s.State.Packages {
-		if (i.Explicit || i.Base) && !plan.Explicit[n] {
+		if v, held := s.Holds[n]; held && v == i.Pkg.Version {
+			all = append(all, version.Constraint{Name: n, Op: version.EQ, Version: v})
+		} else if (i.Explicit || i.Base) && !plan.Explicit[n] {
 			all = append(all, version.Constraint{Name: n})
 		}
 	}
@@ -387,7 +391,8 @@ func (s *Store) applyFiles(plan *Plan, files map[string]string, o ApplyOpts) err
 	for _, p := range plan.Install {
 		old := s.State.Packages[p.Name]
 		if old != nil && !o.NoScripts && !o.Repair {
-			s.runScripts(old.Scripts, "pre-remove", nil) // old version leaving (upgrade)
+			// old version leaving because of an upgrade
+			s.runScripts(old.Scripts, "pre-remove", upgradeArgs(s.Src.Backend, "pre-remove", old.Pkg.Version, p.Version))
 		}
 		saved := s.saveConffiles(old)
 		ex, err := s.B.Extract(s.Env, s.Src, p, files[p.Name], s.Root)
@@ -441,7 +446,11 @@ func (s *Store) applyFiles(plan *Plan, files map[string]string, o ApplyOpts) err
 		if old != nil && !o.Repair {
 			phase = "post-upgrade"
 		}
-		post = append(post, postItem{inst, phase})
+		oldVer := ""
+		if old != nil {
+			oldVer = old.Pkg.Version
+		}
+		post = append(post, postItem{inst, phase, oldVer})
 	}
 	s.writeHostFiles()
 	s.seedAccounts()
@@ -450,8 +459,10 @@ func (s *Store) applyFiles(plan *Plan, files map[string]string, o ApplyOpts) err
 	s.writeNativeDB(plan.Explicit)
 	if !o.NoScripts {
 		for _, it := range post {
-			if !s.runScripts(it.inst.Scripts, it.phase, nil) && it.phase == "post-upgrade" {
-				s.runScripts(it.inst.Scripts, "post-install", nil)
+			nv := it.inst.Pkg.Version
+			if !s.runScripts(it.inst.Scripts, it.phase, upgradeArgs(s.Src.Backend, it.phase, it.oldVer, nv)) && it.phase == "post-upgrade" {
+				// formats without a separate upgrade script are told via arguments
+				s.runScripts(it.inst.Scripts, "post-install", upgradeArgs(s.Src.Backend, "post-install", it.oldVer, nv))
 			}
 		}
 	}
@@ -466,8 +477,9 @@ func (s *Store) applyFiles(plan *Plan, files map[string]string, o ApplyOpts) err
 }
 
 type postItem struct {
-	inst  *Installed
-	phase string
+	inst   *Installed
+	phase  string
+	oldVer string
 }
 
 func without(l []string, x string) []string {
@@ -754,7 +766,40 @@ func (s *Store) removePath(rel string) {
 // ---------------------------------------------------------------- scripts
 
 // runScripts runs the scripts of the given phase; returns whether any ran.
-func (s *Store) runScripts(scripts []backend.Script, phase string, extra []string) bool {
+// upgradeArgs returns the arguments each format passes to maintainer
+// scripts during an upgrade (nil when the stored arguments apply).
+func upgradeArgs(backendName, phase, oldVer, newVer string) []string {
+	if oldVer == "" {
+		return nil
+	}
+	switch backendName {
+	case "deb":
+		switch phase {
+		case "pre-remove":
+			return []string{"upgrade", newVer}
+		case "post-install":
+			return []string{"configure", oldVer}
+		}
+	case "rpm":
+		switch phase {
+		case "pre-remove":
+			return []string{"1"} // one instance remains after the old one goes
+		case "post-install":
+			return []string{"2"} // two instances during an upgrade
+		}
+	case "pacman", "apk":
+		if phase == "pre-upgrade" || phase == "post-upgrade" {
+			return []string{newVer, oldVer}
+		}
+	}
+	return nil
+}
+
+// runScripts runs the scripts of phase. args, when non-nil, replaces the
+// arguments stored with each script (upgrades); xbps scripts get their
+// "update" flag set instead.
+func (s *Store) runScripts(scripts []backend.Script, phase string, args []string) bool {
+	extra := []string(nil)
 	ran := false
 	for _, sc := range scripts {
 		if sc.Phase != phase {
@@ -788,12 +833,19 @@ func (s *Store) runScripts(scripts []backend.Script, phase string, extra []strin
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o755); err != nil {
 			continue
 		}
-		args := append([]string{"/var/lib/lpm/scripts/" + name}, sc.Args...)
-		args = append(args, extra...)
+		scArgs := sc.Args
+		if args != nil {
+			scArgs = args
+		} else if s.Src.Backend == "xbps" && len(sc.Args) >= 4 && (phase == "post-upgrade" || phase == "pre-remove") {
+			scArgs = append([]string{}, sc.Args...)
+			scArgs[3] = "yes"
+		}
+		argv := append([]string{"/var/lib/lpm/scripts/" + name}, scArgs...)
+		argv = append(argv, extra...)
 		var out strings.Builder
 		pw := newPipeWriter(&out)
 		null := devNull()
-		code, err := runtime.Run(kind, runtime.Spec{Root: s.Root, Argv: args, AsRoot: true, Isolate: true,
+		code, err := runtime.Run(kind, runtime.Spec{Root: s.Root, Argv: argv, AsRoot: true, Isolate: true,
 			Termux: s.Termux, Stdout: pw.f, Stderr: pw.f, Stdin: null, Timeout: ScriptTimeout})
 		pw.close()
 		if null != nil {
