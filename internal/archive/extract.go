@@ -122,15 +122,26 @@ func (x *Extractor) mkdirAll(rel string) error {
 	if err != nil {
 		return err
 	}
-	if fi, err := os.Stat(d); err == nil && fi.IsDir() {
-		return nil
+	if t, err := ResolveAll(x.Root, rel); err == nil {
+		if fi, err := os.Lstat(t); err == nil && fi.IsDir() {
+			return nil
+		}
 	}
 	if err := x.mkdirAll(parent(rel)); err != nil {
 		return err
 	}
+	if fi, err := os.Lstat(d); err == nil && fi.Mode()&os.ModeSymlink != 0 {
+		// dangling symlink to a directory: create its (re-rooted) target
+		t, err := ResolveAll(x.Root, rel)
+		if err != nil {
+			return err
+		}
+		return os.MkdirAll(t, 0o755)
+	}
 	if err := os.Mkdir(d, 0o755); err != nil && !errors.Is(err, fs.ErrExist) {
 		return err
 	}
+	x.Entries = append(x.Entries, Entry{rel, KDir}) // implicitly created
 	return nil
 }
 
