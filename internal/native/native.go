@@ -124,7 +124,7 @@ var managers = map[string]*Manager{
 		search: []string{"eopkg", "search"}, info: []string{"eopkg", "info"},
 		hasCmd: []string{"eopkg", "info"}, installedCmd: []string{"sh", "-c", `eopkg list-installed | grep -q "^$0 "`},
 		listCmd: []string{"sh", "-c", "eopkg list-installed | awk '{print $1}'"}, yes: []string{"-y"}},
-	"pkg": {Name: "pkg", Family: "deb", Bin: "pkg", NeedsRoot: false, Note: "Termux",
+	"pkg": {Name: "pkg", Family: "deb", Bin: "pkg", NeedsRoot: false,
 		install: []string{"pkg", "install"}, remove: []string{"pkg", "uninstall"},
 		update: []string{"pkg", "update"}, upgrade: []string{"pkg", "upgrade"},
 		search: []string{"pkg", "search"}, info: []string{"pkg", "show"},

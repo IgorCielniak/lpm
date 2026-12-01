@@ -200,7 +200,7 @@ func atoi(s string) int {
 	n := 0
 	for i := 0; i < len(s) && isDigit(s[i]); i++ {
 		n = n*10 + int(s[i]-'0')
-		if n > 1<<40 {
+		if n > 1<<30 {
 			break
 		}
 	}
