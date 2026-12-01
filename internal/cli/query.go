@@ -251,12 +251,12 @@ func cmdInfo(a *App) error {
 			}
 			continue
 		}
-		all, err := a.syncedSources()
+		synced, err := a.syncedSources()
 		if err != nil {
 			return err
 		}
 		var srcs []*config.Source
-		for _, s := range all {
+		for _, s := range synced {
 			if sp.Source != "" && s.Name != sp.Source {
 				continue
 			}
