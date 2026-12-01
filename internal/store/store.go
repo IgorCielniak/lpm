@@ -283,6 +283,7 @@ func dedupe(l []string) []string {
 
 // ApplyOpts tune a transaction.
 type ApplyOpts struct {
+	Repair       bool // re-extracting the same versions: no remove/upgrade scripts
 	NoScripts    bool
 	DownloadOnly bool
 	Parallel     int
@@ -352,7 +353,7 @@ func (s *Store) applyFiles(plan *Plan, files map[string]string, o ApplyOpts) err
 	var post []postItem
 	for _, p := range plan.Install {
 		old := s.State.Packages[p.Name]
-		if old != nil && !o.NoScripts {
+		if old != nil && !o.NoScripts && !o.Repair {
 			s.runScripts(old.Scripts, "pre-remove", nil) // old version leaving (upgrade)
 		}
 		saved := s.saveConffiles(old)
@@ -401,7 +402,7 @@ func (s *Store) applyFiles(plan *Plan, files map[string]string, o ApplyOpts) err
 		}
 		s.State.Packages[p.Name] = inst
 		phase := "post-install"
-		if old != nil {
+		if old != nil && !o.Repair {
 			phase = "post-upgrade"
 		}
 		post = append(post, postItem{inst, phase})
@@ -891,33 +892,58 @@ func (s *Store) PlanRollback(n int) (*Plan, error) {
 		}
 	}
 	sort.Strings(plan.Remove)
-	// order: reuse the order recorded in the target generation is not
-	// available; dependencies-first by a quick topological pass.
-	ix := &pkg.Index{Backend: s.Src.Backend}
-	for _, ti := range target.Packages {
-		ix.Packages = append(ix.Packages, ti.Pkg)
+	plan.Install = orderPackages(s.Scheme, s.Src.Backend, target.Packages, plan.Install)
+	return plan, nil
+}
+
+// orderPackages sorts pkgs dependencies-first, using the package set all
+// (name -> record) to find dependency edges.
+func orderPackages(sch version.Scheme, backendName string, all map[string]*Installed, pkgs []*pkg.Package) []*pkg.Package {
+	if len(pkgs) == 0 {
+		return pkgs
+	}
+	ix := &pkg.Index{Backend: backendName}
+	for _, i := range all {
+		ix.Packages = append(ix.Packages, i.Pkg)
 	}
 	ix.Build()
 	var names []version.Constraint
-	for _, p := range plan.Install {
+	want := map[string]bool{}
+	for _, p := range pkgs {
 		names = append(names, version.Constraint{Name: p.Name, Op: version.EQ, Version: p.Version})
+		want[p.Name] = true
 	}
-	if len(names) > 0 {
-		res, err := solver.Resolve(ix, s.Scheme, names, solver.Options{})
-		if err == nil {
-			want := map[string]bool{}
-			for _, p := range plan.Install {
-				want[p.Name] = true
-			}
-			plan.Install = plan.Install[:0]
-			for _, p := range res.Packages {
-				if want[p.Name] {
-					plan.Install = append(plan.Install, p)
-				}
-			}
+	res, err := solver.Resolve(ix, sch, names, solver.Options{})
+	if err != nil {
+		return pkgs
+	}
+	var out []*pkg.Package
+	for _, p := range res.Packages {
+		if want[p.Name] {
+			out = append(out, p)
+			delete(want, p.Name)
 		}
 	}
-	return plan, nil
+	for _, p := range pkgs { // anything the resolver did not order
+		if want[p.Name] {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// PlanRepair re-installs every package of the store at its current version.
+func (s *Store) PlanRepair() *Plan {
+	plan := &Plan{Explicit: map[string]bool{}, Base: map[string]bool{}}
+	var pkgs []*pkg.Package
+	for n, i := range s.State.Packages {
+		pkgs = append(pkgs, i.Pkg)
+		plan.Explicit[n] = i.Explicit
+		plan.Base[n] = i.Base
+	}
+	sort.Slice(pkgs, func(i, j int) bool { return pkgs[i].Name < pkgs[j].Name })
+	plan.Install = orderPackages(s.Scheme, s.Src.Backend, s.State.Packages, pkgs)
+	return plan
 }
 
 // ApplyCached applies a plan using only cached package files.

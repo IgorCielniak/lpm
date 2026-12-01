@@ -34,6 +34,9 @@ func init() {
 		help: "Return a store to its previous generation (packages come from the download cache)", run: cmdRollback})
 	register(&command{name: "generations", aliases: []string{"history"}, args: "<source>",
 		help: "List saved generations of a store", run: cmdGenerations})
+	register(&command{name: "repair", lock: true, args: "<source> [--scripts]",
+		help: "Re-extract every package of a store (after an interrupted transaction or damaged files)\n\nPackages come from the cache or are downloaded again. Maintainer scripts are not re-run unless --scripts is given.",
+		run:  cmdRepair})
 	register(&command{name: "clean", lock: true, args: "[--all]",
 		help: "Delete cached package files (--all also drops indexes and metadata)", run: cmdClean})
 	register(&command{name: "destroy", lock: true, args: "<source>",
@@ -542,4 +545,37 @@ complete -F _lpm lpm
 		return fmt.Errorf("unsupported shell %q", a.Opts.Pos[0])
 	}
 	return nil
+}
+
+func cmdRepair(a *App) error {
+	if len(a.Opts.Pos) != 1 {
+		return errors.New("usage: lpm repair <source>")
+	}
+	s := a.Cfg.Source(a.Opts.Pos[0])
+	if s == nil || !store.Exists(a.Cfg.Paths, a.Opts.Pos[0]) {
+		return fmt.Errorf("no store %q", a.Opts.Pos[0])
+	}
+	st, err := store.Open(a.Env, s)
+	if err != nil {
+		return err
+	}
+	plan := st.PlanRepair()
+	if st.State.Pending != nil {
+		ui.Info("%s: finishing interrupted transaction from %s", s.Name, st.State.Pending.Started.Format("2006-01-02 15:04"))
+	}
+	ui.Info("re-extracting %d packages into %s", len(plan.Install), st.Root)
+	if a.Opts.Bool("dry-run", "n") || !ui.Confirm("Proceed?") {
+		return nil
+	}
+	o := store.ApplyOpts{Repair: true, NoScripts: !a.Opts.Bool("scripts"), Parallel: a.Cfg.Settings.Parallel, Progress: !ui.Quiet}
+	if err := st.Apply(a.Ctx, plan, o); err != nil {
+		return err
+	}
+	for _, inst := range st.State.Packages {
+		if inst.Explicit {
+			export.Shims(a.Global, a.Cfg.Paths, s.Name, inst.Pkg.Name, export.Commands(commandFiles(st, inst)), false)
+		}
+	}
+	ui.Info("%s repaired", s.Name)
+	return a.saveGlobal()
 }
