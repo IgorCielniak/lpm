@@ -276,7 +276,7 @@ func cmdInstall(a *App) error {
 			return err
 		}
 		if st.State.Pending != nil {
-			ui.Warn("%s: a previous transaction was interrupted; it will be completed now", name)
+			ui.Warn("%s: a previous transaction was interrupted; if things misbehave run `lpm repair %s`", name, name)
 		}
 		var reqs []version.Constraint
 		for _, sp := range fr.specs {
