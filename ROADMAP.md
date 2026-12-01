@@ -84,14 +84,14 @@ Parsed indexes are cached as gob (`$cache/index/<source>.gob`) so search is fast
   `SHA256` list → `main/binary-<arch>/Packages.xz` (fallback `.gz`) verified by hash; RFC822 stanza parser;
   Depends/Pre-Depends/Provides/Conflicts/Breaks/Replaces with alternatives `|` and arch qualifiers `:any`;
   `.deb` = ar(`debian-binary`,`control.tar.*`,`data.tar.*`) with xz/zst/gz.
-  - [ ] `Contents-<arch>` for searching files that are not installed
+  - [x] `Contents-<arch>` for searching files that are not installed (`lpm provides`)
 - [x] **termux**: deb variant — repo `https://packages-cf.termux.dev/apt/termux-main` suite `stable`
   component `main`, arch names termux-style, install prefix `/data/data/com.termux/files/usr`.
 - [x] **pacman** (Arch, Arch Linux ARM, others): `<repo>.db` (tar.gz/zst of `name-ver/desc`), fields
   `%NAME% %VERSION% %DEPENDS% %PROVIDES% %CONFLICTS% %REPLACES% %CSIZE% %ISIZE% %SHA256SUM% %FILENAME%`
   etc; package `.pkg.tar.zst/.xz` with `.PKGINFO`, `.INSTALL`, `.MTREE`; sha256 always.
   - [x] `.sig` package signature verification (also rpm header signatures and xbps `.sig2`)
-  - [ ] `.files` db for file lists
+  - [x] `.files` db for file lists (`lpm provides`)
 - [x] **rpm** (Fedora, openSUSE…): `repodata/repomd.xml` → `primary.xml.{zst,gz,xz}` (verified by checksum);
   requires/provides/conflicts/obsoletes with `rpmlib(...)` filtering and file-path provides (`/bin/sh`);
   package = lead + signature header + header + cpio payload (zstd/xz/gz) → extract; scriptlets from header.

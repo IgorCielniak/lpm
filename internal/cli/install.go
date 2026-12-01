@@ -239,11 +239,15 @@ func cmdInstall(a *App) error {
 		s, p := a.locate(sp, srcs)
 		if s == nil {
 			if !forceForeign && haveNative {
-				if err := toNative(sp, "", "not found in any lpm source"); err == nil {
+				if n, _ := a.mapNative(sp.Name, ""); n != "" {
+					natives = append(natives, nativeReq{name: n, asked: sp.Name, reason: "not found in any lpm source"})
 					continue
 				}
 			}
-			return fmt.Errorf("package %q not found (try `lpm search %s`)", sp.Name, sp.Name)
+			if hint := a.commandHint(sp.Name, srcs); hint != "" {
+				return fmt.Errorf("package %q not found; %s", sp.Name, hint)
+			}
+			return fmt.Errorf("package %q not found (try `lpm search %s` or `lpm provides %s`)", sp.Name, sp.Name, sp.Name)
 		}
 		if p.Name != sp.Name {
 			ui.Info("%s is provided by %s:%s", sp.Name, s.Name, p.Name)

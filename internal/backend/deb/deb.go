@@ -99,9 +99,9 @@ func parseRelease(b []byte) (Stanza, map[string]releaseFile) {
 	return rel, files
 }
 
-func (b Backend) Sync(ctx context.Context, env *backend.Env, src *config.Source) (*pkg.Index, error) {
-	a := src.ArchName()
-	ix := &pkg.Index{Source: src.Name, Backend: "deb", Flavor: src.Flavor, Arch: a, Updated: time.Now()}
+// release fetches and verifies InRelease and returns its file list plus a
+// URL builder for paths under dists/<suite>/.
+func release(ctx context.Context, env *backend.Env, src *config.Source) (map[string]releaseFile, func(string) []string, []string, error) {
 	var bases []string
 	for _, u := range src.BaseURLs() {
 		bases = append(bases, strings.TrimRight(src.Expand(u, ""), "/"))
@@ -115,22 +115,22 @@ func (b Backend) Sync(ctx context.Context, env *backend.Env, src *config.Source)
 	}
 	inrel := backend.HTTPCache(env.Paths, src.Name, "InRelease")
 	if err := env.FetchMeta(ctx, urls("InRelease"), inrel, fetch.Opts{Conditional: true}); err != nil {
-		return nil, err
+		return nil, nil, nil, err
 	}
 	raw, err := os.ReadFile(inrel)
 	if err != nil {
-		return nil, err
+		return nil, nil, nil, err
 	}
 	var body []byte
 	if src.Verify == "strict" {
-		ring, err := verify.Keyring(src.Flavor)
+		ring, err := verify.Keyring(src.Flavor, src.Keys...)
 		if err != nil {
-			return nil, err
+			return nil, nil, nil, err
 		}
 		body, err = verify.ClearSigned(ring, raw)
 		if err != nil {
 			os.Remove(inrel + ".meta")
-			return nil, fmt.Errorf("%s InRelease: %w", src.Name, err)
+			return nil, nil, nil, fmt.Errorf("%s InRelease: %w", src.Name, err)
 		}
 	} else {
 		body = stripClearsign(raw)
@@ -138,8 +138,18 @@ func (b Backend) Sync(ctx context.Context, env *backend.Env, src *config.Source)
 	rel, files := parseRelease(body)
 	if vu := rel["Valid-Until"]; vu != "" && src.Verify == "strict" {
 		if t, err := time.Parse(time.RFC1123, vu); err == nil && time.Now().After(t) {
-			return nil, fmt.Errorf("%s: Release file expired on %s", src.Name, vu)
+			return nil, nil, nil, fmt.Errorf("%s: Release file expired on %s", src.Name, vu)
 		}
+	}
+	return files, urls, bases, nil
+}
+
+func (b Backend) Sync(ctx context.Context, env *backend.Env, src *config.Source) (*pkg.Index, error) {
+	a := src.ArchName()
+	ix := &pkg.Index{Source: src.Name, Backend: "deb", Flavor: src.Flavor, Arch: a, Updated: time.Now()}
+	files, urls, bases, err := release(ctx, env, src)
+	if err != nil {
+		return nil, err
 	}
 	chosenFiles := map[string]*releaseFile{}
 	for _, comp := range src.Components {
@@ -298,4 +308,95 @@ func (Backend) Extract(env *backend.Env, src *config.Source, p *pkg.Package, fil
 		}
 	}
 	return ex, nil
+}
+
+// SyncFiles downloads the Contents indexes listed in the signed InRelease.
+func (b Backend) SyncFiles(ctx context.Context, env *backend.Env, src *config.Source) ([]string, error) {
+	files, urls, _, err := release(ctx, env, src)
+	if err != nil {
+		return nil, err
+	}
+	a := src.ArchName()
+	pick := func(base string) *releaseFile {
+		for _, ext := range []string{".gz", ".xz", ""} {
+			if f, ok := files[base+ext]; ok {
+				return &f
+			}
+		}
+		return nil
+	}
+	var want []*releaseFile
+	for _, comp := range src.Components {
+		for _, n := range []string{comp + "/Contents-" + a, comp + "/Contents-all"} {
+			if f := pick(n); f != nil {
+				want = append(want, f)
+			}
+		}
+	}
+	if len(want) == 0 { // Ubuntu, Termux: one file at the top of the suite
+		for _, n := range []string{"Contents-" + a, "Contents-all"} {
+			if f := pick(n); f != nil {
+				want = append(want, f)
+			}
+		}
+	}
+	if len(want) == 0 {
+		return nil, errors.New("the repository publishes no Contents files")
+	}
+	var out []string
+	for _, f := range want {
+		dest := backend.HTTPCache(env.Paths, src.Name, f.path)
+		if err := env.FetchMeta(ctx, urls(f.path), dest, fetch.Opts{Checksum: f.sum, Size: f.size, Label: src.Name + " " + f.path}); err != nil {
+			return nil, err
+		}
+		out = append(out, dest)
+	}
+	return out, nil
+}
+
+// ScanFiles streams Contents files: "path   section/pkg[,section/pkg…]".
+func (b Backend) ScanFiles(src *config.Source, files []string, fn func(pkg, path string) bool) error {
+	for _, path := range files {
+		f, err := os.Open(path)
+		if err != nil {
+			return err
+		}
+		r, err := archive.Decompress(f)
+		if err != nil {
+			f.Close()
+			return err
+		}
+		sc := bufio.NewScanner(r)
+		sc.Buffer(make([]byte, 64*1024), 1<<20)
+		stop := false
+		for sc.Scan() && !stop {
+			line := sc.Text()
+			i := strings.LastIndexAny(line, " \t")
+			if i <= 0 {
+				continue
+			}
+			file := strings.TrimRight(line[:i], " \t")
+			locs := line[i+1:]
+			if locs == "LOCATION" {
+				continue
+			}
+			for _, loc := range strings.Split(locs, ",") {
+				name := loc[strings.LastIndexByte(loc, '/')+1:]
+				if !fn(name, "/"+strings.TrimPrefix(file, "/")) {
+					stop = true
+					break
+				}
+			}
+		}
+		err = sc.Err()
+		r.Close()
+		f.Close()
+		if err != nil {
+			return err
+		}
+		if stop {
+			return nil
+		}
+	}
+	return nil
 }
