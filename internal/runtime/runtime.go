@@ -224,10 +224,13 @@ func bwrapArgs(s Spec, dir string) []string {
 		a = append(a, "--tmpfs", "/tmp", "--chdir", "/")
 		return append(a, "--")
 	}
-	for _, f := range []string{"/etc/passwd", "/etc/group", "/etc/machine-id"} {
-		if exists(f) && !isSymlink(filepath.Join(s.Root, f)) {
-			a = append(a, "--ro-bind-try", f, f)
+	for _, f := range []string{"/etc/passwd", "/etc/group"} {
+		if m := mergedAccounts(s.Root, f); m != "" && !isSymlink(filepath.Join(s.Root, f)) {
+			a = append(a, "--ro-bind-try", m, f)
 		}
+	}
+	if exists("/etc/machine-id") && !isSymlink(filepath.Join(s.Root, "etc/machine-id")) {
+		a = append(a, "--ro-bind-try", "/etc/machine-id", "/etc/machine-id")
 	}
 	a = append(a, "--bind", "/tmp", "/tmp")
 	home, _ := os.UserHomeDir()
@@ -276,7 +279,11 @@ func prootArgs(s Spec, dir string) []string {
 		if rd := os.Getenv("XDG_RUNTIME_DIR"); rd != "" {
 			binds = append(binds, rd)
 		}
-		binds = append(binds, "/etc/passwd", "/etc/group")
+		for _, f := range []string{"/etc/passwd", "/etc/group"} {
+			if m := mergedAccounts(s.Root, f); m != "" {
+				a = append(a, "-b", m+":"+f)
+			}
+		}
 		if s.Termux {
 			binds = append(binds, "/storage", "/sdcard", "/data/data/com.termux", "/system", "/apex", "/linkerconfig/ld.config.txt")
 		}
@@ -439,4 +446,48 @@ func Run(kind Kind, s Spec) (int, error) {
 func isSymlink(p string) bool {
 	fi, err := os.Lstat(p)
 	return err == nil && fi.Mode()&os.ModeSymlink != 0
+}
+
+// mergedAccounts writes the store's passwd/group file extended with the host
+// entries it lacks (so the invoking user has a name inside the store while
+// system users the store's packages created keep working). Returns the path
+// of the merged file, or "" if there is nothing to merge.
+func mergedAccounts(root, file string) string {
+	host, err := os.ReadFile(file)
+	if err != nil {
+		return ""
+	}
+	storeData, _ := os.ReadFile(filepath.Join(root, file))
+	seen := map[string]bool{}
+	var out []string
+	for _, l := range strings.Split(string(storeData), "\n") {
+		if l == "" {
+			continue
+		}
+		seen[strings.SplitN(l, ":", 2)[0]] = true
+		out = append(out, l)
+	}
+	for _, l := range strings.Split(string(host), "\n") {
+		if l == "" || strings.HasPrefix(l, "#") {
+			continue
+		}
+		if name := strings.SplitN(l, ":", 2)[0]; !seen[name] {
+			seen[name] = true
+			out = append(out, l)
+		}
+	}
+	dir := filepath.Join(filepath.Dir(root), "runtime")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return file
+	}
+	dst := filepath.Join(dir, filepath.Base(file))
+	data := []byte(strings.Join(out, "\n") + "\n")
+	if old, err := os.ReadFile(dst); err == nil && string(old) == string(data) {
+		return dst
+	}
+	tmp := fmt.Sprintf("%s.%d", dst, os.Getpid())
+	if os.WriteFile(tmp, data, 0o644) != nil || os.Rename(tmp, dst) != nil {
+		return file
+	}
+	return dst
 }
