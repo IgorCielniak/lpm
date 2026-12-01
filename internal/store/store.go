@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/IgorCielniak/lpm/internal/archive"
@@ -310,8 +311,39 @@ func (s *Store) Download(ctx context.Context, pkgs []*pkg.Package, o ApplyOpts) 
 		s.Env.Fetch.Progress = pr
 		defer func() { pr.Finish(); s.Env.Fetch.Progress = nil }()
 	}
-	err := s.Env.Fetch.FetchAll(ctx, jobs, o.Parallel)
-	return files, err
+	if err := s.Env.Fetch.FetchAll(ctx, jobs, o.Parallel); err != nil {
+		return files, err
+	}
+	return files, s.verifyPackages(ctx, pkgs, files, o.Parallel)
+}
+
+// verifyPackages checks package signatures (strict sources only). A package
+// that fails is deleted from the cache so it is downloaded again next time.
+func (s *Store) verifyPackages(ctx context.Context, pkgs []*pkg.Package, files map[string]string, parallel int) error {
+	v, ok := s.B.(backend.PackageVerifier)
+	if !ok || s.Src.Verify != "strict" || len(pkgs) == 0 {
+		return nil
+	}
+	if parallel < 1 {
+		parallel = 1
+	}
+	sem := make(chan struct{}, parallel)
+	errs := make([]error, len(pkgs))
+	var wg sync.WaitGroup
+	for i, p := range pkgs {
+		wg.Add(1)
+		sem <- struct{}{}
+		go func(i int, p *pkg.Package) {
+			defer wg.Done()
+			defer func() { <-sem }()
+			if err := v.VerifyPackage(ctx, s.Env, s.Src, p, files[p.Name]); err != nil {
+				os.Remove(files[p.Name])
+				errs[i] = fmt.Errorf("%s: %w", p.NV(), err)
+			}
+		}(i, p)
+	}
+	wg.Wait()
+	return errors.Join(errs...)
 }
 
 // Apply executes a plan.

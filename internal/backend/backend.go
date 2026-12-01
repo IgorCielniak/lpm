@@ -87,6 +87,13 @@ type Backend interface {
 	BaseSet(src *config.Source) []string
 }
 
+// PackageVerifier is implemented by backends whose packages carry their own
+// signatures. It is called after download when the source's verify level is
+// "strict" (repository metadata hashes are always checked).
+type PackageVerifier interface {
+	VerifyPackage(ctx context.Context, env *Env, src *config.Source, p *pkg.Package, file string) error
+}
+
 var registry = map[string]Backend{}
 
 // Register adds a backend (called from init functions).

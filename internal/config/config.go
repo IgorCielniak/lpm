@@ -28,6 +28,7 @@ type Source struct {
 	Runtime    string   // auto | bwrap | proot | direct | host
 	Verify     string   // strict | hash | none
 	Hosts      []string // linux, android — where installs make sense
+	Keys       []string // extra OpenPGP key files trusted for this source
 }
 
 // Settings are global options.
@@ -121,6 +122,7 @@ func (c *Config) parse(src string) error {
 		s.Components = getList(t, "components")
 		s.Mirrors = getList(t, "mirrors")
 		s.Hosts = getList(t, "hosts")
+		s.Keys = getList(t, "keys")
 		if s.Name == "" || s.Backend == "" || s.URL == "" {
 			return fmt.Errorf("source #%d: name, backend and url are required", i+1)
 		}
@@ -173,6 +175,9 @@ func (c *Config) Save() error {
 		}
 		if len(s.Hosts) > 0 {
 			fmt.Fprintf(&b, "hosts = %s\n", tomlList(s.Hosts))
+		}
+		if len(s.Keys) > 0 {
+			fmt.Fprintf(&b, "keys = %s\n", tomlList(s.Keys))
 		}
 		fmt.Fprintf(&b, "priority = %d\n", s.Priority)
 		fmt.Fprintf(&b, "enabled = %v\n", s.Enabled)

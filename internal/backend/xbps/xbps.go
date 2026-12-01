@@ -17,6 +17,7 @@ import (
 	"github.com/IgorCielniak/lpm/internal/config"
 	"github.com/IgorCielniak/lpm/internal/fetch"
 	"github.com/IgorCielniak/lpm/internal/pkg"
+	"github.com/IgorCielniak/lpm/internal/verify"
 	"github.com/IgorCielniak/lpm/internal/version"
 )
 
@@ -297,4 +298,36 @@ func (Backend) Extract(env *backend.Env, src *config.Source, p *pkg.Package, fil
 			backend.Script{Phase: "post-remove", Body: string(b), Args: []string{"post", p.Name, p.Version, "no", "no", a}})
 	}
 	return ex, nil
+}
+
+// VerifyPackage checks the package's .sig2 (RSA, SHA-256) against Void's key.
+func (Backend) VerifyPackage(ctx context.Context, env *backend.Env, src *config.Source, p *pkg.Package, file string) error {
+	keys, err := verify.RSAPublicKeys("void")
+	if err != nil {
+		return err
+	}
+	for _, kf := range src.Keys {
+		if b, err := os.ReadFile(kf); err == nil {
+			if k, err := verify.ParseRSAPEM(b); err == nil {
+				keys = append(keys, k)
+			}
+		}
+	}
+	var urls []string
+	for _, u := range backend.PackageURLs(src, p) {
+		urls = append(urls, u+".sig2")
+	}
+	sigPath := file + ".sig2"
+	if _, err := env.Fetch.Fetch(ctx, urls, sigPath, fetch.Opts{}); err != nil {
+		return fmt.Errorf("package is not signed: %w", err)
+	}
+	sig, err := os.ReadFile(sigPath)
+	if err != nil {
+		return err
+	}
+	if err := verify.RSAFileSHA256(keys, file, sig); err != nil {
+		os.Remove(sigPath)
+		return err
+	}
+	return nil
 }

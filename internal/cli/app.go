@@ -82,6 +82,7 @@ func (f *Flags) Int(def int, names ...string) int {
 var valueFlags = map[string]bool{
 	"s": true, "source": true, "limit": true, "to": true, "as": true, "runtime": true, "arch": true,
 	"url": true, "backend": true, "suite": true, "components": true, "priority": true, "flavor": true,
+	"keys": true, "file": true,
 }
 
 // parseFlags parses args; stopAtFirst stops option parsing at the first

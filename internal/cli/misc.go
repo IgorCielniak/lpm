@@ -28,7 +28,7 @@ func init() {
 	register(&command{name: "owns", aliases: []string{"which"}, args: "<path|command>",
 		help: "Find which store package owns a file or provides a command", run: cmdOwns})
 	register(&command{name: "sources", aliases: []string{"repos"}, lock: true,
-		args: "[list | enable <name> | disable <name> | rm <name> | add <name> --backend B --url U [--suite S] [--components a,b] [--priority N] [--flavor F] | set <name> key=value...]",
+		args: "[list | enable <name> | disable <name> | rm <name> | add <name> --backend B --url U [--suite S] [--components a,b] [--priority N] [--flavor F] [--keys k1.asc,k2.asc] [--insecure] | set <name> key=value...]",
 		help: "Show or edit package sources", run: cmdSources})
 	register(&command{name: "rollback", lock: true, args: "<source> [--to N]",
 		help: "Return a store to its previous generation (packages come from the download cache)", run: cmdRollback})
@@ -244,6 +244,18 @@ func cmdSources(a *App) error {
 		if c := a.Opts.Value("components"); c != "" {
 			s.Components = strings.Split(c, ",")
 		}
+		if k := a.Opts.Value("keys"); k != "" {
+			for _, f := range strings.Split(k, ",") {
+				abs, err := filepath.Abs(f)
+				if err != nil {
+					return err
+				}
+				if _, err := os.Stat(abs); err != nil {
+					return fmt.Errorf("key file: %w", err)
+				}
+				s.Keys = append(s.Keys, abs)
+			}
+		}
 		if s.Flavor == "" {
 			s.Flavor = s.Name
 		}
@@ -290,6 +302,8 @@ func cmdSources(a *App) error {
 				s.Arch = v
 			case "mirrors":
 				s.Mirrors = strings.Split(v, ",")
+			case "keys":
+				s.Keys = strings.Split(v, ",")
 			default:
 				return fmt.Errorf("unknown key %q", k)
 			}

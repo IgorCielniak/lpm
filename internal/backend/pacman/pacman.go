@@ -4,6 +4,7 @@ package pacman
 import (
 	"archive/tar"
 	"context"
+	"encoding/base64"
 	"fmt"
 	"io"
 	"os"
@@ -17,6 +18,7 @@ import (
 	"github.com/IgorCielniak/lpm/internal/config"
 	"github.com/IgorCielniak/lpm/internal/fetch"
 	"github.com/IgorCielniak/lpm/internal/pkg"
+	"github.com/IgorCielniak/lpm/internal/verify"
 	"github.com/IgorCielniak/lpm/internal/version"
 )
 
@@ -187,6 +189,9 @@ func applyDesc(p *pkg.Package, m map[string][]string) {
 	} else if v := first(m, "MD5SUM"); v != "" && p.Checksum == "" {
 		p.Checksum = "md5:" + v
 	}
+	if v := first(m, "PGPSIG"); v != "" {
+		p.Signature = v
+	}
 	if v := m["GROUPS"]; len(v) > 0 {
 		p.Groups = v
 	}
@@ -241,4 +246,35 @@ func (Backend) Extract(env *backend.Env, src *config.Source, p *pkg.Package, fil
 		}
 	}
 	return ex, nil
+}
+
+// VerifyPackage checks the package's OpenPGP signature (from the repo
+// database's %PGPSIG%, or a .sig file next to the package).
+func (Backend) VerifyPackage(ctx context.Context, env *backend.Env, src *config.Source, p *pkg.Package, file string) error {
+	ring, err := verify.Keyring(src.Flavor, src.Keys...)
+	if err != nil {
+		return err
+	}
+	var sig []byte
+	if p.Signature != "" {
+		sig, err = base64.StdEncoding.DecodeString(p.Signature)
+		if err != nil {
+			return fmt.Errorf("bad PGPSIG: %w", err)
+		}
+	} else {
+		var urls []string
+		for _, u := range backend.PackageURLs(src, p) {
+			urls = append(urls, u+".sig")
+		}
+		sig, err = env.Fetch.GetBytes(ctx, urls)
+		if err != nil {
+			return fmt.Errorf("package is not signed: %w", err)
+		}
+	}
+	f, err := os.Open(file)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	return verify.DetachedReader(ring, f, sig)
 }
