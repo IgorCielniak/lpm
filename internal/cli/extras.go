@@ -115,6 +115,7 @@ func cmdOutdated(a *App) error {
 			continue
 		}
 		a.applyHolds(st)
+		st.AllowDowngrade = a.Opts.Bool("allow-downgrade")
 		plan, err := st.PlanInstall(ix, nil, true)
 		if err != nil {
 			ui.Warn("%s: %v", st.Src.Name, err)

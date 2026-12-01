@@ -69,8 +69,10 @@ type Store struct {
 	Scheme version.Scheme
 	Termux bool
 	// Holds pins packages (name -> version) through upgrades.
-	Holds         map[string]string
-	warnedScripts bool
+	Holds map[string]string
+	// AllowDowngrade lets a plan replace a package with an older version.
+	AllowDowngrade bool
+	warnedScripts  bool
 }
 
 // Open loads (or initialises) the store for src.
@@ -181,12 +183,24 @@ func (s *Store) PlanInstall(ix *pkg.Index, reqs []version.Constraint, upgrade bo
 		return nil, err
 	}
 	plan.Reason = res.Reason
+	var downgrades []string
 	for _, p := range res.Packages {
-		if cur := s.State.Packages[p.Name]; cur != nil && cur.Pkg.Version == p.Version {
+		cur := s.State.Packages[p.Name]
+		if cur != nil && cur.Pkg.Version == p.Version {
 			plan.Keep = append(plan.Keep, p)
 			continue
 		}
+		// a repository that suddenly offers older versions is stale or
+		// tampered with (Arch and Void databases are unsigned): refuse
+		if cur != nil && !cur.IsBuilt() && s.Scheme.Compare(p.Version, cur.Pkg.Version) < 0 && !s.AllowDowngrade {
+			downgrades = append(downgrades, fmt.Sprintf("%s %s → %s", p.Name, cur.Pkg.Version, p.Version))
+		}
 		plan.Install = append(plan.Install, p)
+	}
+	if len(downgrades) > 0 {
+		sort.Strings(downgrades)
+		return nil, fmt.Errorf("refusing to downgrade %s (the repository may be stale or a mirror out of date; pass --allow-downgrade to accept)",
+			strings.Join(downgrades, ", "))
 	}
 	// Requested names that resolved to a provider (virtual names): mark the
 	// provider explicit instead.

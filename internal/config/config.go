@@ -277,9 +277,30 @@ func (s *Source) ArchName() string {
 	return arch.For(eco, arch.Host())
 }
 
-// Expand substitutes {arch}, {suite} and {repo} in a URL template.
+// Expand substitutes {arch}, {suite} and {repo} in a URL template, plus
+// placeholders for distributions that lay out non-x86 ports differently,
+// so a configuration works unchanged on any architecture:
+//
+//	{ubuntu}   archive.ubuntu.com/ubuntu | ports.ubuntu.com/ubuntu-ports
+//	{opensuse} tumbleweed | ports/<arch>/tumbleweed
+//	{void}     "" | /aarch64  (Void's aarch64 repository subdirectory)
+//	{gentoo}   x86-64 | arm64 (binhost profile directory)
 func (s *Source) Expand(tmpl, repo string) string {
-	r := strings.NewReplacer("{arch}", s.ArchName(), "{suite}", s.Suite, "{repo}", repo)
+	h := arch.Host()
+	if s.Arch != "" {
+		h = arch.Parse(s.Arch)
+	}
+	ubuntu, suse, void, gentoo := "archive.ubuntu.com/ubuntu", "tumbleweed", "", "x86-64"
+	if h != arch.X86_64 && h != arch.I686 {
+		ubuntu = "ports.ubuntu.com/ubuntu-ports"
+		suse = "ports/" + s.ArchName() + "/tumbleweed"
+	}
+	if h == arch.AArch64 {
+		void, gentoo = "/aarch64", "arm64"
+	}
+	suite := strings.NewReplacer("{gentoo}", gentoo).Replace(s.Suite)
+	r := strings.NewReplacer("{arch}", s.ArchName(), "{suite}", suite, "{repo}", repo,
+		"{ubuntu}", ubuntu, "{opensuse}", suse, "{void}", void, "{gentoo}", gentoo)
 	return strings.TrimRight(r.Replace(tmpl), "/")
 }
 

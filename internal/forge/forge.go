@@ -399,3 +399,30 @@ func PickAsset(assets []Asset, a arch.Arch, termux bool) (*Asset, []string) {
 	}
 	return &cands[0].a, why
 }
+
+// SearchResult is a repository found by Search.
+type SearchResult struct {
+	Key, Description, Language string
+	Stars                      int
+}
+
+// Search finds GitHub repositories (most stars first).
+func (c *Client) Search(ctx context.Context, q string, n int) ([]SearchResult, error) {
+	u := "https://api.github.com/search/repositories?sort=stars&order=desc&per_page=" + fmt.Sprint(n) + "&q=" + url.QueryEscape(q)
+	var raw struct {
+		Items []struct {
+			FullName    string `json:"full_name"`
+			Description string `json:"description"`
+			Language    string `json:"language"`
+			Stars       int    `json:"stargazers_count"`
+		} `json:"items"`
+	}
+	if err := c.getJSON(ctx, "github", u, &raw); err != nil {
+		return nil, err
+	}
+	var out []SearchResult
+	for _, it := range raw.Items {
+		out = append(out, SearchResult{Key: "github:" + it.FullName, Description: it.Description, Language: it.Language, Stars: it.Stars})
+	}
+	return out, nil
+}
