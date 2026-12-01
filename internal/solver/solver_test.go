@@ -164,3 +164,28 @@ func TestReverseAndReachable(t *testing.T) {
 		t.Fatalf("reachable: %v", reach)
 	}
 }
+
+func TestInstalledConflictDetected(t *testing.T) {
+	// y (installed) needs lib << 2; x needs lib >= 2 -> must fail, not break y
+	ix := index("x 1;lib (>= 2)", "y 1;lib (<< 2)", "lib 1", "lib 2")
+	inst := map[string]*pkg.Package{"y": ix.Lookup("y")[0], "lib": ix.Lookup("lib")[1]}
+	_, err := Resolve(ix, version.Dpkg{}, []version.Constraint{{Name: "x"}, {Name: "y"}},
+		Options{Installed: inst, PreferInstalled: true})
+	if err == nil {
+		t.Fatal("expected a conflict between x and the installed y")
+	}
+}
+
+func TestVanishedInstalledPackageKept(t *testing.T) {
+	ix := index("app 2;lib", "lib 1")
+	gone := mk("oldtool 1;lib")
+	inst := map[string]*pkg.Package{"oldtool": gone, "lib": ix.Lookup("lib")[0]}
+	r, err := Resolve(ix, version.Dpkg{}, []version.Constraint{{Name: "app"}, {Name: "oldtool"}},
+		Options{Installed: inst})
+	if err != nil {
+		t.Fatalf("installed package missing from the repo must be kept: %v", err)
+	}
+	if !strings.Contains(names(r), "oldtool=1") {
+		t.Fatalf("got %s", names(r))
+	}
+}

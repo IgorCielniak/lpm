@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 
 	"github.com/IgorCielniak/lpm/internal/archive"
 )
@@ -38,7 +39,8 @@ type Spec struct {
 	Stdin   *os.File
 	Stdout  *os.File
 	Stderr  *os.File
-	Exec    bool // replace current process (syscall.Exec) when possible
+	Exec    bool          // replace current process (syscall.Exec) when possible
+	Timeout time.Duration // kill the program after this long (0 = no limit)
 }
 
 var (
@@ -200,9 +202,19 @@ func baseEnv(s Spec) []string {
 func exists(p string) bool { _, err := os.Stat(p); return err == nil }
 
 func bwrapArgs(s Spec, dir string) []string {
-	a := []string{bwrapPath, "--bind", s.Root, "/", "--dev-bind", "/dev", "/dev", "--proc", "/proc",
-		"--ro-bind", "/sys", "/sys", "--die-with-parent"}
-	if s.AsRoot {
+	a := []string{bwrapPath, "--bind", s.Root, "/", "--proc", "/proc", "--ro-bind", "/sys", "/sys", "--die-with-parent"}
+	if s.Isolate {
+		// maintainer scripts: private minimal /dev and namespaces; when lpm
+		// itself runs as root, also drop every capability so a foreign
+		// package's script cannot touch host devices or the kernel
+		a = append(a, "--dev", "/dev", "--unshare-pid", "--unshare-ipc", "--unshare-uts")
+		if os.Geteuid() == 0 {
+			a = append(a, "--cap-drop", "ALL")
+		}
+	} else {
+		a = append(a, "--dev-bind", "/dev", "/dev")
+	}
+	if s.AsRoot && os.Geteuid() != 0 {
 		a = append(a, "--unshare-user", "--uid", "0", "--gid", "0")
 	}
 	hostFiles := []string{"/etc/resolv.conf", "/etc/hosts", "/etc/localtime"}
@@ -432,7 +444,14 @@ func Run(kind Kind, s Spec) (int, error) {
 			return 126, err
 		}
 	}
-	err = cmd.Run()
+	if err := cmd.Start(); err != nil {
+		return 127, err
+	}
+	if s.Timeout > 0 {
+		t := time.AfterFunc(s.Timeout, func() { cmd.Process.Kill() })
+		defer t.Stop()
+	}
+	err = cmd.Wait()
 	var ee *exec.ExitError
 	if errors.As(err, &ee) {
 		return ee.ExitCode(), nil

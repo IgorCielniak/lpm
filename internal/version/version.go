@@ -88,8 +88,9 @@ func Satisfied(s Scheme, have string, op Op, want string) bool {
 		return false
 	}
 	if op == Fuz {
+		// apk "~1.2" matches 1.2, 1.2.x, 1.2-rN, 1.2_suffix — not 1.20
 		return have == want || strings.HasPrefix(have, want+".") || strings.HasPrefix(have, want+"-") ||
-			strings.HasPrefix(have, want+"_") || strings.HasPrefix(have, want)
+			strings.HasPrefix(have, want+"_")
 	}
 	// rpm/alpm: a constraint without release matches any release.
 	switch s.(type) {

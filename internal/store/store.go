@@ -161,12 +161,13 @@ func (s *Store) PlanInstall(ix *pkg.Index, reqs []version.Constraint, upgrade bo
 			}
 		}
 	}
-	if upgrade {
-		// keep every installed package, allowing newer versions
-		for n, i := range s.State.Packages {
-			if i.Explicit || i.Base {
-				all = append(all, version.Constraint{Name: n})
-			}
+	// Resolve the whole store, not just the request: installed packages keep
+	// their versions where possible (PreferInstalled) but the solver sees
+	// their dependencies and conflicts, so a new package cannot silently
+	// break an installed one. In upgrade mode newer versions win.
+	for n, i := range s.State.Packages {
+		if (i.Explicit || i.Base) && !plan.Explicit[n] {
+			all = append(all, version.Constraint{Name: n})
 		}
 	}
 	res, err := solver.Resolve(ix, s.Scheme, all, solver.Options{
@@ -391,6 +392,9 @@ func (s *Store) applyFiles(plan *Plan, files map[string]string, o ApplyOpts) err
 		saved := s.saveConffiles(old)
 		ex, err := s.B.Extract(s.Env, s.Src, p, files[p.Name], s.Root)
 		if err != nil {
+			// keep what was installed so far on record (Pending stays set, so
+			// the next transaction or `lpm repair` finishes the job)
+			s.Save()
 			return fmt.Errorf("installing %s: %w", p.NV(), err)
 		}
 		inst := &Installed{Pkg: p, Time: time.Now(), Scripts: ex.Scripts,
@@ -786,9 +790,13 @@ func (s *Store) runScripts(scripts []backend.Script, phase string, extra []strin
 		args = append(args, extra...)
 		var out strings.Builder
 		pw := newPipeWriter(&out)
+		null := devNull()
 		code, err := runtime.Run(kind, runtime.Spec{Root: s.Root, Argv: args, AsRoot: true, Isolate: true,
-			Termux: s.Termux, Stdout: pw.f, Stderr: pw.f, Stdin: devNull()})
+			Termux: s.Termux, Stdout: pw.f, Stderr: pw.f, Stdin: null, Timeout: ScriptTimeout})
 		pw.close()
+		if null != nil {
+			null.Close()
+		}
 		os.Remove(filepath.Join(dir, name))
 		if err != nil || code != 0 {
 			msg := strings.TrimSpace(out.String())
@@ -800,6 +808,9 @@ func (s *Store) runScripts(scripts []backend.Script, phase string, extra []strin
 	}
 	return ran
 }
+
+// ScriptTimeout bounds each maintainer script and trigger.
+var ScriptTimeout = 10 * time.Minute
 
 func fileExists(p string) bool { _, err := os.Stat(p); return err == nil }
 
@@ -846,8 +857,12 @@ func (s *Store) triggers() {
 		if err != nil || !fileExists(p) {
 			return
 		}
+		null := devNull()
 		runtime.Run(kind, runtime.Spec{Root: s.Root, Argv: argv, AsRoot: true, Isolate: true,
-			Stdout: devNull(), Stderr: devNull(), Stdin: devNull()})
+			Stdout: null, Stderr: null, Stdin: null, Timeout: ScriptTimeout})
+		if null != nil {
+			null.Close()
+		}
 	}
 	run("/sbin/ldconfig")
 	run("/usr/bin/update-ca-certificates")

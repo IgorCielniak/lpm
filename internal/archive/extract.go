@@ -243,8 +243,17 @@ func (x *Extractor) Add(name string, mode fs.FileMode, typ byte, linkname string
 		}
 		os.Remove(d)
 		if err := os.Link(src, d); err != nil {
-			// fall back to copy (cross-device or missing perms)
-			if err := copyFile(src, d); err != nil {
+			// fall back to a copy (cross-device or missing perms); resolve
+			// the target fully inside the root so a symlink cannot make us
+			// copy a host file into the store
+			real, rerr := ResolveAll(x.Root, trel)
+			if rerr != nil {
+				return fmt.Errorf("hardlink %s -> %s: %w", rel, trel, rerr)
+			}
+			if fi, err := os.Lstat(real); err != nil || !fi.Mode().IsRegular() {
+				return fmt.Errorf("hardlink %s -> %s: target is not a regular file", rel, trel)
+			}
+			if err := copyFile(real, d); err != nil {
 				return fmt.Errorf("hardlink %s -> %s: %w", rel, trel, err)
 			}
 		}

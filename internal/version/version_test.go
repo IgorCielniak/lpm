@@ -79,6 +79,8 @@ func TestSatisfied(t *testing.T) {
 		{Alpm{}, "3.2.1-1", ">=", "3.2", true},
 		{APK{}, "1.2.3-r1", "=", "1.2.3", true},
 		{APK{}, "1.2.3-r1", "~", "1.2", true},
+		{APK{}, "1.20.0-r0", "~", "1.2", false},
+		{APK{}, "1.2-r4", "~", "1.2", true},
 	}
 	for _, c := range cases {
 		if got := Satisfied(c.s, c.have, NormalizeOp(c.op), c.want); got != c.ok {
