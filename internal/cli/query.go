@@ -17,6 +17,7 @@ import (
 	"github.com/IgorCielniak/lpm/internal/hostindex"
 	"github.com/IgorCielniak/lpm/internal/pkg"
 	"github.com/IgorCielniak/lpm/internal/store"
+	"github.com/IgorCielniak/lpm/internal/trace"
 	"github.com/IgorCielniak/lpm/internal/ui"
 )
 
@@ -84,26 +85,31 @@ func (a *App) syncSources(srcs []*config.Source) error {
 			}
 			env := *a.Env // per-source copy: change tracking is per sync
 			env.Force = a.Opts.Bool("force", "f")
-			if _, err := os.Stat(backend.IndexPath(a.Cfg.Paths, s.Name)); err != nil {
-				env.Force = true
+			if _, err := pkg.OpenLix(backend.IndexPath(a.Cfg.Paths, s.Name)); err != nil {
+				env.Force = true // missing, or written in an older format
 			}
+			end := trace.Span("fetch+parse " + s.Name)
 			ix, err := b.Sync(a.Ctx, &env, s)
+			end()
 			unchanged := errors.Is(err, backend.ErrUnchanged)
 			n := 0
 			if unchanged {
-				var sm *pkg.Summary
-				if sm, err = backend.LoadSummary(a.Cfg.Paths, s.Name); err == nil {
-					n = sm.Total
+				var lx *pkg.Index
+				if lx, err = backend.LoadIndex(a.Cfg.Paths, s.Name); err == nil {
+					n = lx.Len()
 				}
 				ix = nil
 			} else if err == nil {
-				ix.Build()
+				end := trace.Span("write index " + s.Name)
 				err = backend.SaveIndex(a.Cfg.Paths, ix)
 				n = len(ix.Packages)
+				end()
 			}
 			note := ""
 			if err == nil {
+				end := trace.Span("file lists " + s.Name)
 				note, err = a.syncFiles(&env, s, ix, !unchanged)
+				end()
 			}
 			results[i] = res{src: s, n: n, err: err, dur: time.Since(start), unchanged: unchanged, files: note}
 		}(i, s)
@@ -236,26 +242,23 @@ func cmdSearch(a *App) error {
 		wg.Add(1)
 		go func(s *config.Source) {
 			defer wg.Done()
-			sm, err := backend.LoadSummary(a.Cfg.Paths, s.Name)
+			ix, err := backend.LoadIndex(a.Cfg.Paths, s.Name)
 			if err != nil {
 				ui.Warn("%v", err)
 				return
 			}
-			var installed map[string]*store.Installed
-			if store.Exists(a.Cfg.Paths, s.Name) {
-				if st, err := store.Open(a.Env, s); err == nil {
-					installed = st.State.Packages
-				}
-			}
+			installed := store.InstalledVersions(a.Cfg.Paths, s.Name)
 			var local []hit
-			for _, e := range sm.Entries {
-				sc := scoreEntry(e.Name, e.Description, q)
+			ix.EachName(func(name, ver, desc string) bool {
+				sc := scoreEntry(name, desc, q)
 				if sc == 0 || (exact && sc < 100) {
-					continue
+					return true
 				}
-				p := &pkg.Package{Name: e.Name, Version: e.Version, Description: e.Description, Source: s.Name}
-				local = append(local, hit{p: p, score: sc*1000 + s.Priority, inst: installed[e.Name] != nil})
-			}
+				// strings from the mapped index: copy what outlives the scan
+				p := &pkg.Package{Name: strings.Clone(name), Version: strings.Clone(ver), Description: strings.Clone(desc), Source: s.Name}
+				local = append(local, hit{p: p, score: sc*1000 + s.Priority, inst: installed[name] != ""})
+				return true
+			})
 			mu.Lock()
 			hits = append(hits, local...)
 			mu.Unlock()
@@ -272,7 +275,7 @@ func cmdSearch(a *App) error {
 					nativeRaw = true // metadata not readable: run the manager's own search
 					return
 				}
-				inst := hostindex.Installed(d.Manager)
+				inst := hostindex.InstalledCached(d.Manager, a.Cfg.Paths)
 				prio := 0
 				for _, s := range srcs {
 					prio = max(prio, s.Priority)
@@ -283,14 +286,15 @@ func cmdSearch(a *App) error {
 					prio = 0
 				}
 				var local []hit
-				for _, e := range sm.Entries {
-					sc := scoreEntry(e.Name, e.Description, q)
+				sm.EachName(func(name, ver, desc string) bool {
+					sc := scoreEntry(name, desc, q)
 					if sc == 0 || (exact && sc < 100) {
-						continue
+						return true
 					}
-					p := &pkg.Package{Name: e.Name, Version: e.Version, Description: e.Description, Source: "native"}
-					local = append(local, hit{p: p, score: sc*1000 + prio, inst: inst[e.Name]})
-				}
+					p := &pkg.Package{Name: strings.Clone(name), Version: strings.Clone(ver), Description: strings.Clone(desc), Source: "native"}
+					local = append(local, hit{p: p, score: sc*1000 + prio, inst: inst[name]})
+					return true
+				})
 				mu.Lock()
 				hits = append(hits, local...)
 				mu.Unlock()
@@ -388,7 +392,7 @@ func cmdInfo(a *App) error {
 			if sp.Source != "" && s.Name != sp.Source {
 				continue
 			}
-			if sm, err := backend.LoadSummary(a.Cfg.Paths, s.Name); err != nil || !sm.Has(sp.Name) {
+			if ix, err := a.Index(s.Name); err != nil || !ix.HasName(sp.Name) {
 				continue
 			}
 			srcs = append(srcs, s)

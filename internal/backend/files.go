@@ -84,7 +84,7 @@ func (c Commands) Add(cmd, pkgName string) {
 // index (rpm primary carries the bin directories) and apk "cmd:" provides.
 func IndexCommands(ix *pkg.Index) Commands {
 	c := Commands{}
-	for _, p := range ix.Packages {
+	for _, p := range ix.All() {
 		for _, f := range p.Files {
 			if cmd := CommandOf(f); cmd != "" {
 				c.Add(cmd, p.Name)

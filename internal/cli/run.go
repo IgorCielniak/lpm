@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/IgorCielniak/lpm/internal/config"
@@ -39,23 +40,21 @@ func (a *App) runtimeFor(s *config.Source) (runtime.Kind, error) {
 }
 
 func (a *App) execIn(s *config.Source, argv []string, asRoot bool) error {
-	if !store.Exists(a.Cfg.Paths, s.Name) {
+	// hot path (every exported command): no store state is read
+	root := filepath.Join(a.Cfg.Paths.StoreDir(s.Name), "root")
+	if _, err := os.Stat(root); err != nil {
 		return fmt.Errorf("store %s does not exist (install something from it first)", s.Name)
-	}
-	st, err := store.Open(a.Env, s)
-	if err != nil {
-		return err
 	}
 	kind, err := a.runtimeFor(s)
 	if err != nil {
 		return err
 	}
 	if kind != runtime.Direct {
-		if _, err := runtime.Which(st.Root, argv[0]); err != nil && !strings.Contains(argv[0], "/") {
+		if _, err := runtime.Which(root, argv[0]); err != nil && !strings.Contains(argv[0], "/") {
 			return err
 		}
 	}
-	spec := runtime.Spec{Root: st.Root, Argv: argv, AsRoot: asRoot, Termux: a.Cfg.Paths.Termux, Exec: true}
+	spec := runtime.Spec{Root: root, Argv: argv, AsRoot: asRoot, Termux: a.Cfg.Paths.Termux, Exec: true}
 	code, err := runtime.Run(kind, spec)
 	if err != nil {
 		return err

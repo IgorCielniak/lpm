@@ -17,6 +17,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/IgorCielniak/lpm/internal/archive"
@@ -60,31 +61,51 @@ func (b Backend) Sync(ctx context.Context, env *backend.Env, src *config.Source)
 	if len(repos) == 0 {
 		repos = []string{""}
 	}
-	var fetched []*fetchedRepo
+	// repositories are fetched concurrently: each needs a metalink round
+	// trip to MirrorManager before its mirror can be asked anything
+	fetched := make([]*fetchedRepo, len(repos))
+	errs := make([]error, len(repos))
+	var wg sync.WaitGroup
 	for i, repo := range repos {
-		repo = src.Expand(repo, "")
-		bases, mdSum := b.mirrors(ctx, env, src, repo, i == 0)
-		if len(bases) == 0 {
-			return nil, fmt.Errorf("%s: no mirrors for %s", src.Name, repo)
-		}
-		fr, err := fetchRepo(ctx, env, src, repo, bases, mdSum, "primary")
-		if err != nil {
-			if repo != "" {
-				return nil, fmt.Errorf("%s: %w", repo, err)
+		wg.Add(1)
+		go func(i int, repo string) {
+			defer wg.Done()
+			repo = src.Expand(repo, "")
+			bases, mdSum := b.mirrors(ctx, env, src, repo, i == 0)
+			if len(bases) == 0 {
+				errs[i] = fmt.Errorf("%s: no mirrors for %s", src.Name, repo)
+				return
 			}
+			fr, err := fetchRepo(ctx, env, src, repo, bases, mdSum, "primary")
+			if err != nil && repo != "" {
+				err = fmt.Errorf("%s: %w", repo, err)
+			}
+			fetched[i], errs[i] = fr, err
+		}(i, repo)
+	}
+	wg.Wait()
+	for _, err := range errs {
+		if err != nil {
 			return nil, err
 		}
-		fetched = append(fetched, fr)
 	}
 	if env.Unchanged() {
 		return nil, backend.ErrUnchanged
 	}
-	for _, fr := range fetched {
-		pkgs, err := parseRepo(src, fr)
-		if err != nil {
-			return nil, err
+	parsed := make([][]*pkg.Package, len(fetched))
+	for i, fr := range fetched {
+		wg.Add(1)
+		go func(i int, fr *fetchedRepo) {
+			defer wg.Done()
+			parsed[i], errs[i] = parseRepo(src, fr)
+		}(i, fr)
+	}
+	wg.Wait()
+	for i := range parsed {
+		if errs[i] != nil {
+			return nil, errs[i]
 		}
-		ix.Packages = append(ix.Packages, pkgs...)
+		ix.Packages = append(ix.Packages, parsed[i]...)
 	}
 	if len(ix.Packages) == 0 {
 		return nil, errors.New("no packages in primary metadata")
@@ -362,7 +383,16 @@ func richDep(s string) []pkg.Dep {
 
 // ParsePrimary streams primary.xml, keeping packages for the given arches.
 func ParsePrimary(r io.Reader, arches map[string]bool) ([]*pkg.Package, error) {
-	return parsePrimaryFast(r, arches)
+	return parsePrimaryParallel(r, arches, 8<<20)
+}
+
+// parsePrimaryParallel cuts the document after </package> tags and parses
+// the pieces on all CPUs; the scanner ignores everything outside <package>
+// elements, so each piece parses on its own.
+func parsePrimaryParallel(r io.Reader, arches map[string]bool, chunk int) ([]*pkg.Package, error) {
+	return backend.ParseChunked(r, []byte("</package>"), chunk, func(b []byte) ([]*pkg.Package, error) {
+		return parsePrimaryFast(bytes.NewReader(b), arches)
+	})
 }
 
 // parsePrimaryStd is the encoding/xml reference implementation, kept for

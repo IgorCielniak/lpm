@@ -144,7 +144,7 @@ func cmdOwns(a *App) error {
 		fmt.Printf("%s is exported from %s:%s\n", q, sh.Source, sh.Package)
 		return nil
 	}
-	stores, err := a.existingStores()
+	stores, err := a.storesNamed(nil) // the argument is a path, not a source
 	if err != nil {
 		return err
 	}
@@ -204,7 +204,7 @@ func cmdSources(a *App) error {
 			}
 			n := ui.Dim("not synced")
 			if ix, err := a.Index(s.Name); err == nil {
-				n = strconv.Itoa(len(ix.Packages))
+				n = strconv.Itoa(ix.Len())
 			}
 			if store.Exists(a.Cfg.Paths, s.Name) {
 				n += ui.Cyan(" (store)")

@@ -43,6 +43,9 @@ func (a *App) storeOf(sp Spec) (*store.Store, error) {
 			return nil, err
 		}
 		if st.State.Packages[sp.Name] != nil {
+			if err := st.LoadDetails(); err != nil {
+				return nil, err
+			}
 			found = append(found, st)
 		}
 	}
@@ -178,14 +181,18 @@ func onlyBase(st *store.Store) bool {
 	return true
 }
 
-func (a *App) existingStores() ([]*store.Store, error) {
+// existingStores opens the stores named by the positional arguments (or
+// -s), or every existing store.
+func (a *App) existingStores() ([]*store.Store, error) { return a.storesNamed(a.Opts.Pos) }
+
+func (a *App) storesNamed(names []string) ([]*store.Store, error) {
 	srcs, err := a.sourcesFor()
 	if err != nil {
 		return nil, err
 	}
-	if len(a.Opts.Pos) > 0 && (a.Opts.Value("s", "source") == "") {
+	if len(names) > 0 && (a.Opts.Value("s", "source") == "") {
 		srcs = nil
-		for _, n := range a.Opts.Pos {
+		for _, n := range names {
 			s := a.Cfg.Source(n)
 			if s == nil {
 				return nil, fmt.Errorf("unknown source %q", n)
@@ -205,7 +212,7 @@ func (a *App) existingStores() ([]*store.Store, error) {
 		out = append(out, st)
 	}
 	// include stores of disabled sources too when not filtered
-	if a.Opts.Value("s", "source") == "" && len(a.Opts.Pos) == 0 {
+	if a.Opts.Value("s", "source") == "" && len(names) == 0 {
 		for _, s := range a.Cfg.Sources {
 			if !s.Enabled && store.Exists(a.Cfg.Paths, s.Name) {
 				if st, err := store.Open(a.Env, s); err == nil {

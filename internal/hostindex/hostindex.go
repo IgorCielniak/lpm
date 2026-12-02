@@ -4,6 +4,7 @@
 package hostindex
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -68,7 +69,7 @@ func fingerprint(files []string) string {
 
 // Summary returns a summary of the native repositories, cached in the lpm
 // index directory and rebuilt when the host metadata changes.
-func Summary(m *native.Manager, p config.Paths) (*pkg.Summary, error) {
+func Summary(m *native.Manager, p config.Paths) (*pkg.Index, error) {
 	root := ""
 	if m.Name == "pkg" {
 		root = p.TermuxPrefix
@@ -78,11 +79,14 @@ func Summary(m *native.Manager, p config.Paths) (*pkg.Summary, error) {
 		return nil, ErrUnsupported
 	}
 	fp := fingerprint(files)
-	sumPath := filepath.Join(p.IndexDir(), "native-"+m.Name+".sum")
-	fpPath := sumPath + ".fp"
+	lixPath := filepath.Join(p.IndexDir(), "native-"+m.Name+".lix")
+	fpPath := lixPath + ".fp"
+	old := filepath.Join(p.IndexDir(), "native-"+m.Name+".sum") // older format
+	os.Remove(old)
+	os.Remove(old + ".fp")
 	if old, err := os.ReadFile(fpPath); err == nil && string(old) == fp {
-		if sm, err := pkg.LoadSummary(sumPath); err == nil {
-			return sm, nil
+		if ix, err := pkg.OpenLix(lixPath); err == nil {
+			return ix, nil
 		}
 	}
 	ix := &pkg.Index{Source: "native", Backend: m.Family}
@@ -99,12 +103,14 @@ func Summary(m *native.Manager, p config.Paths) (*pkg.Summary, error) {
 	if len(ix.Packages) == 0 {
 		return nil, ErrUnsupported
 	}
-	ix.Build()
-	sm := ix.Summarize()
-	if err := pkg.SaveGob(sumPath, sm); err == nil {
+	if err := pkg.WriteLix(ix, lixPath); err == nil {
 		os.WriteFile(fpPath, []byte(fp), 0o644)
+		if lx, err := pkg.OpenLix(lixPath); err == nil {
+			return lx, nil
+		}
 	}
-	return sm, nil
+	ix.Build()
+	return ix, nil
 }
 
 func parse(m *native.Manager, path string) ([]*pkg.Package, error) {
@@ -155,6 +161,143 @@ func Installed(m *native.Manager) map[string]bool {
 	set := make(map[string]bool, len(names))
 	for _, n := range names {
 		set[strings.TrimSpace(n)] = true
+	}
+	return set
+}
+
+// dbPath is the host package database whose change invalidates caches.
+func dbPath(m *native.Manager, termuxPrefix string) string {
+	switch m.Name {
+	case "apt":
+		return "/var/lib/dpkg/status"
+	case "pkg":
+		return termuxPrefix + "/var/lib/dpkg/status"
+	case "pacman":
+		return "/var/lib/pacman/local"
+	case "apk":
+		return "/lib/apk/db/installed"
+	case "dnf", "yum", "zypper", "rpm-ostree":
+		for _, p := range []string{"/usr/lib/sysimage/rpm", "/var/lib/rpm"} {
+			if _, err := os.Stat(p); err == nil {
+				return p
+			}
+		}
+	case "xbps":
+		return "/var/db/xbps"
+	}
+	return ""
+}
+
+// InstalledCached returns the natively installed package names, reading the
+// host database directly where its format is simple (dpkg, apk, pacman) and
+// caching the manager's own listing otherwise, until the database changes.
+func InstalledCached(m *native.Manager, p config.Paths) map[string]bool {
+	db := dbPath(m, p.TermuxPrefix)
+	switch m.Name {
+	case "apt", "pkg":
+		if set := dpkgStatus(db); set != nil {
+			return set
+		}
+	case "apk":
+		if set := apkInstalled(db); set != nil {
+			return set
+		}
+	case "pacman":
+		if set := pacmanLocal(db); set != nil {
+			return set
+		}
+	}
+	if db == "" {
+		return Installed(m)
+	}
+	fi, err := os.Stat(db)
+	if err != nil {
+		return Installed(m)
+	}
+	key := fmt.Sprintf("%s %d %d", db, fi.Size(), fi.ModTime().UnixNano())
+	cache := filepath.Join(p.IndexDir(), "native-"+m.Name+".installed")
+	if b, err := os.ReadFile(cache); err == nil {
+		if head, rest, ok := strings.Cut(string(b), "\n"); ok && head == key {
+			set := map[string]bool{}
+			for _, n := range strings.Fields(rest) {
+				set[n] = true
+			}
+			return set
+		}
+	}
+	set := Installed(m)
+	names := make([]string, 0, len(set))
+	for n := range set {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	os.WriteFile(cache, []byte(key+"\n"+strings.Join(names, "\n")+"\n"), 0o644)
+	return set
+}
+
+// dpkgStatus parses dpkg's status file for "install ok installed" packages.
+func dpkgStatus(path string) map[string]bool {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	set := map[string]bool{}
+	var name string
+	for len(b) > 0 {
+		i := bytes.IndexByte(b, '\n')
+		line := b
+		if i >= 0 {
+			line, b = b[:i], b[i+1:]
+		} else {
+			b = nil
+		}
+		switch {
+		case len(line) == 0:
+			name = ""
+		case bytes.HasPrefix(line, []byte("Package: ")):
+			name = string(line[9:])
+		case bytes.HasPrefix(line, []byte("Status: ")) && name != "":
+			// "want flag status": installed when the status word is "installed"
+			// (want may be install or hold)
+			if f := bytes.Fields(line[8:]); len(f) == 3 && string(f[2]) == "installed" {
+				set[name] = true
+			}
+		}
+	}
+	return set
+}
+
+func apkInstalled(path string) map[string]bool {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	set := map[string]bool{}
+	for _, line := range bytes.Split(b, []byte("\n")) {
+		if bytes.HasPrefix(line, []byte("P:")) {
+			set[string(line[2:])] = true
+		}
+	}
+	return set
+}
+
+func pacmanLocal(dir string) map[string]bool {
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	set := map[string]bool{}
+	for _, e := range ents {
+		if !e.IsDir() {
+			continue
+		}
+		n := e.Name() // name-pkgver-pkgrel
+		for k := 0; k < 2; k++ {
+			if i := strings.LastIndexByte(n, '-'); i > 0 {
+				n = n[:i]
+			}
+		}
+		set[n] = true
 	}
 	return set
 }

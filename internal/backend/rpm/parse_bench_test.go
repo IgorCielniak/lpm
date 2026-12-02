@@ -68,3 +68,43 @@ func TestScannerEdgeCases(t *testing.T) {
 		t.Fatalf("deps %v", p.Depends)
 	}
 }
+
+// TestParallelParserMatches checks chunked parsing against the sequential
+// scanner: synthetic input always, real metadata with LPM_PRIMARY.
+func TestParallelParserMatches(t *testing.T) {
+	arches := map[string]bool{"x86_64": true, "noarch": true}
+	var b strings.Builder
+	b.WriteString(`<?xml version="1.0"?><metadata xmlns="http://linux.duke.edu/metadata/common" xmlns:rpm="http://linux.duke.edu/metadata/rpm" packages="300">`)
+	for i := 0; i < 300; i++ {
+		b.WriteString(`<package type="rpm"><name>p` + strings.Repeat("x", i%7) + string(rune('a'+i%26)) + `</name><arch>x86_64</arch>`)
+		b.WriteString(`<version epoch="0" ver="1.` + strings.Repeat("1", i%5) + `" rel="1"/><summary>s &amp; t</summary>`)
+		b.WriteString(`<format><rpm:provides><rpm:entry name="cap` + string(rune('a'+i%26)) + `"/></rpm:provides></format></package>` + "\n")
+	}
+	b.WriteString(`</metadata>`)
+	doc := b.String()
+	want, err := parsePrimaryFast(strings.NewReader(doc), arches)
+	if err != nil || len(want) != 300 {
+		t.Fatalf("sequential: %d %v", len(want), err)
+	}
+	for _, chunk := range []int{16, 100, 4096, 1 << 20} {
+		got, err := parsePrimaryParallel(strings.NewReader(doc), arches, chunk)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("chunk %d: %d packages differ from sequential %d", chunk, len(got), len(want))
+		}
+	}
+	if p := os.Getenv("LPM_PRIMARY"); p != "" {
+		seq, ds := parseFile(t, p, func(r interface{ Read([]byte) (int, error) }) ([]*pkg.Package, error) {
+			return parsePrimaryFast(r, arches)
+		})
+		par, dp := parseFile(t, p, func(r interface{ Read([]byte) (int, error) }) ([]*pkg.Package, error) {
+			return parsePrimaryParallel(r, arches, 8<<20)
+		})
+		if !reflect.DeepEqual(seq, par) {
+			t.Fatal("parallel result differs on real metadata")
+		}
+		t.Logf("%d packages: sequential %v, parallel %v", len(seq), ds, dp)
+	}
+}

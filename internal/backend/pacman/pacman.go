@@ -36,36 +36,48 @@ func (Backend) BaseSet(*config.Source) []string {
 
 func (b Backend) Sync(ctx context.Context, env *backend.Env, src *config.Source) (*pkg.Index, error) {
 	ix := &pkg.Index{Source: src.Name, Backend: "pacman", Flavor: src.Flavor, Arch: src.ArchName(), Updated: time.Now()}
-	for _, repo := range src.Components {
+	repos := src.Components
+	err := backend.ForEach(len(repos), func(i int) error {
+		repo := repos[i]
 		var urls []string
 		for _, u := range src.BaseURLs() {
 			urls = append(urls, src.Expand(u, repo)+"/"+repo+".db")
 		}
 		dest := backend.HTTPCache(env.Paths, src.Name, repo+".db")
-		if err := env.FetchMeta(ctx, urls, dest, fetch.Opts{Conditional: true, Label: src.Name + "/" + repo}); err != nil {
-			return nil, err
-		}
+		return env.FetchMeta(ctx, urls, dest, fetch.Opts{Conditional: true, Label: src.Name + "/" + repo})
+	})
+	if err != nil {
+		return nil, err
 	}
 	if env.Unchanged() {
 		return nil, backend.ErrUnchanged
 	}
-	for _, repo := range src.Components {
+	parsed := make([][]*pkg.Package, len(repos))
+	err = backend.ForEach(len(repos), func(i int) error {
+		repo := repos[i]
 		dest := backend.HTTPCache(env.Paths, src.Name, repo+".db")
 		f, err := os.Open(dest)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		pkgs, err := ParseDB(f)
 		f.Close()
 		if err != nil {
 			os.Remove(dest + ".meta")
-			return nil, fmt.Errorf("%s/%s: %w", src.Name, repo, err)
+			return fmt.Errorf("%s/%s: %w", src.Name, repo, err)
 		}
 		base := src.Expand(src.URL, repo)
 		for _, p := range pkgs {
 			p.Source, p.Repo, p.BaseURL = src.Name, repo, base
 		}
-		ix.Packages = append(ix.Packages, pkgs...)
+		parsed[i] = pkgs
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	for _, ps := range parsed {
+		ix.Packages = append(ix.Packages, ps...)
 	}
 	return ix, nil
 }

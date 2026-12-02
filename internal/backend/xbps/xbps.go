@@ -51,7 +51,8 @@ func (b Backend) Sync(ctx context.Context, env *backend.Env, src *config.Source)
 	if len(repos) == 0 {
 		repos = []string{""}
 	}
-	for _, repo := range repos {
+	err := backend.ForEach(len(repos), func(i int) error {
+		repo := repos[i]
 		var urls []string
 		for _, u := range src.BaseURLs() {
 			base := src.Expand(u, repo)
@@ -61,28 +62,31 @@ func (b Backend) Sync(ctx context.Context, env *backend.Env, src *config.Source)
 			urls = append(urls, base+"/"+a+"-repodata")
 		}
 		dest := backend.HTTPCache(env.Paths, src.Name, repo+a+"-repodata")
-		if err := env.FetchMeta(ctx, urls, dest, fetch.Opts{Conditional: true, Label: src.Name}); err != nil {
-			return nil, err
-		}
+		return env.FetchMeta(ctx, urls, dest, fetch.Opts{Conditional: true, Label: src.Name})
+	})
+	if err != nil {
+		return nil, err
 	}
 	if env.Unchanged() {
 		return nil, backend.ErrUnchanged
 	}
-	for _, repo := range repos {
+	parsed := make([][]*pkg.Package, len(repos))
+	err = backend.ForEach(len(repos), func(i int) error {
+		repo := repos[i]
 		dest := backend.HTTPCache(env.Paths, src.Name, repo+a+"-repodata")
 		f, err := os.Open(dest)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		files, err := archive.ReadTarFiles(f, func(n string) bool { return n == "index.plist" })
 		f.Close()
 		if err != nil || files["index.plist"] == nil {
 			os.Remove(dest + ".meta")
-			return nil, fmt.Errorf("%s: bad repodata: %v", src.Name, err)
+			return fmt.Errorf("%s: bad repodata: %v", src.Name, err)
 		}
 		pkgs, err := ParseIndex(files["index.plist"])
 		if err != nil {
-			return nil, err
+			return err
 		}
 		base := src.Expand(src.URL, repo)
 		if repo != "" {
@@ -91,7 +95,14 @@ func (b Backend) Sync(ctx context.Context, env *backend.Env, src *config.Source)
 		for _, p := range pkgs {
 			p.Source, p.Repo, p.BaseURL = src.Name, repo, base
 		}
-		ix.Packages = append(ix.Packages, pkgs...)
+		parsed[i] = pkgs
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	for _, ps := range parsed {
+		ix.Packages = append(ix.Packages, ps...)
 	}
 	return ix, nil
 }
