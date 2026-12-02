@@ -26,3 +26,22 @@ func TestPacmanLocal(t *testing.T) {
 		t.Fatalf("%v", set)
 	}
 }
+
+func TestGlobAll(t *testing.T) {
+	d := t.TempDir()
+	for _, n := range []string{"a_Packages", "b_Packages.gz", "c_Sources", "d_Packages.xz"} {
+		os.WriteFile(filepath.Join(d, n), nil, 0o644)
+	}
+	os.MkdirAll(filepath.Join(d, "r1", "repodata"), 0o755)
+	os.WriteFile(filepath.Join(d, "r1", "repodata", "x-primary.xml.zst"), nil, 0o644)
+	got := globAll([]string{d + "/*_Packages", d + "/*_Packages.gz", d + "/*_Packages.xz", d + "/*/repodata/*primary.xml*", "/nonexistent/*"})
+	want := []string{d + "/a_Packages", d + "/b_Packages.gz", d + "/d_Packages.xz", d + "/r1/repodata/x-primary.xml.zst"}
+	if len(got) != len(want) {
+		t.Fatalf("%v", got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("%v", got)
+		}
+	}
+}

@@ -24,6 +24,10 @@ type details struct {
 
 func (s *Store) detailsPath() string { return filepath.Join(s.Dir, "details.gob") }
 
+// NeedsMigration reports whether state.json still carries the file lists
+// (written by an older lpm); Save moves them to details.gob.
+func (s *Store) NeedsMigration() bool { return s.detailsDirty }
+
 // LoadDetails reads file lists and scripts (once).
 func (s *Store) LoadDetails() error {
 	if s.detailsLoaded {
