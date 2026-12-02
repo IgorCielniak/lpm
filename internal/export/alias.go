@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 
 	"github.com/IgorCielniak/lpm/internal/config"
 	"github.com/IgorCielniak/lpm/internal/db"
@@ -21,6 +22,9 @@ func IsAlias(s *db.Shim) bool { return s.Name != s.Target }
 func Alias(g *db.Global, p config.Paths, mode, name string, target db.Shim, force bool) error {
 	if name == "" || name == "." || name == ".." || filepath.Base(name) != name {
 		return fmt.Errorf("invalid command name %q", name)
+	}
+	if strings.HasPrefix(name, "lpm") { // the multicall binary treats lpm* as itself
+		return fmt.Errorf("alias names cannot start with \"lpm\"")
 	}
 	mode = Mode(mode)
 	path := filepath.Join(p.Bin, name)
