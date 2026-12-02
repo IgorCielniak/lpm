@@ -187,6 +187,27 @@ func onlyBase(st *store.Store) bool {
 func (a *App) existingStores() ([]*store.Store, error) { return a.storesNamed(a.Opts.Pos) }
 
 func (a *App) storesNamed(names []string) ([]*store.Store, error) {
+	srcs, err := a.sourcesWithStores(names)
+	if err != nil {
+		return nil, err
+	}
+	var out []*store.Store
+	for _, s := range srcs {
+		st, err := store.Open(a.Env, s)
+		if err != nil {
+			if !s.Enabled {
+				continue // a broken store of a disabled source is not fatal
+			}
+			return nil, err
+		}
+		out = append(out, st)
+	}
+	return out, nil
+}
+
+// sourcesWithStores selects sources like storesNamed, keeping those that
+// have a store, without opening them.
+func (a *App) sourcesWithStores(names []string) ([]*config.Source, error) {
 	srcs, err := a.sourcesFor()
 	if err != nil {
 		return nil, err
@@ -201,24 +222,17 @@ func (a *App) storesNamed(names []string) ([]*store.Store, error) {
 			srcs = append(srcs, s)
 		}
 	}
-	var out []*store.Store
+	var out []*config.Source
 	for _, s := range srcs {
-		if !store.Exists(a.Cfg.Paths, s.Name) {
-			continue
+		if store.Exists(a.Cfg.Paths, s.Name) {
+			out = append(out, s)
 		}
-		st, err := store.Open(a.Env, s)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, st)
 	}
 	// include stores of disabled sources too when not filtered
 	if a.Opts.Value("s", "source") == "" && len(names) == 0 {
 		for _, s := range a.Cfg.Sources {
 			if !s.Enabled && store.Exists(a.Cfg.Paths, s.Name) {
-				if st, err := store.Open(a.Env, s); err == nil {
-					out = append(out, st)
-				}
+				out = append(out, s)
 			}
 		}
 	}

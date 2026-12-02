@@ -2,12 +2,15 @@ package store
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/gob"
 	"errors"
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/IgorCielniak/lpm/internal/backend"
 	"github.com/IgorCielniak/lpm/internal/config"
@@ -114,7 +117,7 @@ func (s *Store) saveInstalledTSV() error {
 		if i.Explicit {
 			flag = "e"
 		}
-		b.WriteString(n + "\t" + i.Pkg.Version + "\t" + flag + "\n")
+		b.WriteString(n + "\t" + i.Pkg.Version + "\t" + flag + "\t" + strconv.FormatInt(i.Time.Unix(), 10) + "\n")
 	}
 	return db.WriteFileAtomic(filepath.Join(s.Dir, "installed.tsv"), []byte(b.String()))
 }
@@ -147,4 +150,45 @@ func InstalledVersions(p config.Paths, src string) map[string]string {
 		}
 	}
 	return m
+}
+
+// ListRow is one row of a store's installed.tsv.
+type ListRow struct {
+	Name, Version string
+	Explicit      bool
+	Time          time.Time // zero in files written before the column existed
+}
+
+// InstalledList returns a store's packages sorted by name from
+// installed.tsv, without opening the store. ok is false when the file is
+// missing (older store): open the store instead.
+func InstalledList(p config.Paths, src string) (rows []ListRow, ok bool) {
+	b, err := os.ReadFile(filepath.Join(p.StoreDir(src), "installed.tsv"))
+	if err != nil {
+		return nil, false
+	}
+	for len(b) > 0 {
+		line := b
+		if i := bytes.IndexByte(b, '\n'); i >= 0 {
+			line, b = b[:i], b[i+1:]
+		} else {
+			b = nil
+		}
+		t1 := bytes.IndexByte(line, '\t')
+		if t1 < 0 {
+			continue
+		}
+		f := bytes.Split(line[t1+1:], []byte{'\t'})
+		r := ListRow{Name: string(line[:t1]), Version: string(f[0])}
+		if len(f) > 1 {
+			r.Explicit = len(f[1]) == 1 && f[1][0] == 'e'
+		}
+		if len(f) > 2 {
+			if sec, err := strconv.ParseInt(string(f[2]), 10, 64); err == nil {
+				r.Time = time.Unix(sec, 0)
+			}
+		}
+		rows = append(rows, r)
+	}
+	return rows, true
 }
