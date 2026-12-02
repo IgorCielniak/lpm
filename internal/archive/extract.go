@@ -42,6 +42,13 @@ type Extractor struct {
 	Capture  func(rel string) bool
 	Captured map[string][]byte
 	rootOK   bool
+
+	// Place caches resolved parent directories (relative dir -> host path),
+	// for the root and the staging tree; cleared whenever Place replaces or
+	// removes an existing entry.
+	placeDirs map[string]string
+	stageDirs map[string]string
+	stageRoot string // staging tree stageDirs belongs to
 }
 
 // Clean normalises an archive member name to a root-relative path, or "" if
@@ -110,6 +117,40 @@ func Resolve(root, rel string) (string, error) {
 	return cur, nil
 }
 
+// target creates rel's parent directory in the root and returns rel's host
+// path, caching resolved parent directories.
+func (x *Extractor) target(rel string) (string, error) {
+	pdir, base := parent(rel), rel[strings.LastIndexByte(rel, '/')+1:]
+	cacheable := !strings.Contains(rel, "..") && base != "" && base != "."
+	if hd, ok := x.placeDirs[pdir]; ok && cacheable {
+		return hd + "/" + base, nil
+	}
+	if err := x.mkdirAll(pdir); err != nil {
+		return "", fmt.Errorf("mkdir for %s: %w", rel, err)
+	}
+	d, err := x.dest(rel)
+	if err != nil {
+		return "", err
+	}
+	if cacheable {
+		if hd, err := ResolveAll(x.Root, pdir); err == nil {
+			if x.placeDirs == nil {
+				x.placeDirs = map[string]string{}
+			}
+			x.placeDirs[pdir] = hd
+		}
+	}
+	return d, nil
+}
+
+// replacing notes that an existing entry is about to be replaced: unless it
+// is a regular file, paths through it may now resolve differently.
+func (x *Extractor) replacing(fi fs.FileInfo) {
+	if !fi.Mode().IsRegular() {
+		x.placeDirs = nil
+	}
+}
+
 func (x *Extractor) dest(rel string) (string, error) {
 	return Resolve(x.Root, rel)
 }
@@ -167,10 +208,7 @@ func (x *Extractor) Add(name string, mode fs.FileMode, typ byte, linkname string
 		}
 		x.rootOK = true
 	}
-	if err := x.mkdirAll(parent(rel)); err != nil {
-		return fmt.Errorf("mkdir for %s: %w", rel, err)
-	}
-	d, err := x.dest(rel)
+	d, err := x.target(rel)
 	if err != nil {
 		return err
 	}
@@ -184,6 +222,7 @@ func (x *Extractor) Add(name string, mode fs.FileMode, typ byte, linkname string
 			return nil
 		}
 		if err == nil && !fi.IsDir() {
+			x.replacing(fi)
 			os.Remove(d)
 		}
 		if err := os.Mkdir(d, perm|0o700); err != nil && !errors.Is(err, fs.ErrExist) {
@@ -200,6 +239,7 @@ func (x *Extractor) Add(name string, mode fs.FileMode, typ byte, linkname string
 			if fi.IsDir() {
 				return fmt.Errorf("%s: is a directory", rel)
 			}
+			x.replacing(fi)
 			os.Remove(d)
 		}
 		f, err := os.OpenFile(d, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, perm|0o600)
@@ -217,6 +257,7 @@ func (x *Extractor) Add(name string, mode fs.FileMode, typ byte, linkname string
 		x.Entries = append(x.Entries, Entry{rel, KFile})
 	case tar.TypeSymlink:
 		if fi, err := os.Lstat(d); err == nil {
+			x.replacing(fi)
 			if fi.IsDir() && fi.Mode()&os.ModeSymlink == 0 {
 				// directory where a symlink should go (e.g. usrmerge): merge by keeping dir
 				// if non-empty; replace if empty.
@@ -241,7 +282,10 @@ func (x *Extractor) Add(name string, mode fs.FileMode, typ byte, linkname string
 		if err != nil {
 			return err
 		}
-		os.Remove(d)
+		if fi, err := os.Lstat(d); err == nil {
+			x.replacing(fi)
+			os.Remove(d)
+		}
 		if err := os.Link(src, d); err != nil {
 			// fall back to a copy (cross-device or missing perms); resolve
 			// the target fully inside the root so a symlink cannot make us
@@ -411,9 +455,25 @@ func (x *Extractor) Place(staging string, e Entry) error {
 		}
 		x.rootOK = true
 	}
-	src, err := Resolve(staging, rel)
-	if err != nil {
-		return err
+	pdir, base := parent(rel), rel[strings.LastIndexByte(rel, '/')+1:]
+	cacheable := !strings.Contains(rel, "..") && base != "" && base != "."
+	if staging != x.stageRoot {
+		x.stageDirs, x.stageRoot = nil, staging
+	}
+	var src string
+	if sd, ok := x.stageDirs[pdir]; ok && cacheable {
+		src = sd + "/" + base
+	} else {
+		var err error
+		if src, err = Resolve(staging, rel); err != nil {
+			return err
+		}
+		if cacheable {
+			if x.stageDirs == nil {
+				x.stageDirs = map[string]string{}
+			}
+			x.stageDirs[pdir] = filepath.Dir(src)
+		}
 	}
 	fi, err := os.Lstat(src)
 	if err != nil {
@@ -422,10 +482,7 @@ func (x *Extractor) Place(staging string, e Entry) error {
 		}
 		return err
 	}
-	if err := x.mkdirAll(parent(rel)); err != nil {
-		return fmt.Errorf("mkdir for %s: %w", rel, err)
-	}
-	d, err := x.dest(rel)
+	d, err := x.target(rel)
 	if err != nil {
 		return err
 	}
@@ -437,6 +494,7 @@ func (x *Extractor) Place(staging string, e Entry) error {
 			return nil
 		}
 		if err == nil && !cur.IsDir() {
+			x.replacing(cur)
 			os.Remove(d)
 		}
 		perm := fi.Mode().Perm() | (fi.Mode() & fs.ModeSticky) | 0o700
@@ -451,6 +509,7 @@ func (x *Extractor) Place(staging string, e Entry) error {
 			return err
 		}
 		if cur, err := os.Lstat(d); err == nil {
+			x.replacing(cur)
 			if cur.IsDir() && cur.Mode()&os.ModeSymlink == 0 {
 				if err := os.Remove(d); err != nil {
 					x.Skipped = append(x.Skipped, rel)

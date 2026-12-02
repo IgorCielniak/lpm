@@ -63,6 +63,7 @@ func (s *Store) stageAll(pkgs []*pkg.Package, files map[string]string) ([]staged
 
 // scriptRun is one program run inside the store as fake root.
 type scriptRun struct {
+	pkg   string // package the script belongs to ("" for triggers)
 	label string
 	body  string   // script text to write and run; "" = run argv directly
 	argv  []string // arguments (body set) or the command line (body empty)
@@ -70,7 +71,7 @@ type scriptRun struct {
 
 // scriptsFor prepares the maintainer scripts of a phase (see runScripts for
 // the argument rules).
-func (s *Store) scriptsFor(scripts []backend.Script, phase string, args []string) []scriptRun {
+func (s *Store) scriptsFor(pkgName string, scripts []backend.Script, phase string, args []string) []scriptRun {
 	var out []scriptRun
 	for _, sc := range scripts {
 		if sc.Phase != phase {
@@ -96,7 +97,7 @@ func (s *Store) scriptsFor(scripts []backend.Script, phase string, args []string
 			a = append([]string{}, sc.Args...)
 			a[3] = "yes"
 		}
-		out = append(out, scriptRun{label: phase, body: body, argv: a})
+		out = append(out, scriptRun{pkg: pkgName, label: phase, body: body, argv: a})
 	}
 	return out
 }
@@ -158,7 +159,11 @@ func (s *Store) runBatch(runs []scriptRun) {
 	defer os.RemoveAll(dir)
 	var d strings.Builder
 	d.WriteString("#!/bin/sh\ncd /\nD=/" + rel + "\n")
-	d.WriteString("run() { n=$1; shift; \"$@\" >\"$D/$n.log\" 2>&1 </dev/null; echo $? >\"$D/$n.rc\"; }\n")
+	if trace.Enabled() { // per-program timings for LPM_TRACE
+		d.WriteString("run() { n=$1; shift; read t0 _ </proc/uptime; \"$@\" >\"$D/$n.log\" 2>&1 </dev/null; echo $? >\"$D/$n.rc\"; read t1 _ </proc/uptime; echo \"$t0 $t1\" >\"$D/$n.time\"; }\n")
+	} else {
+		d.WriteString("run() { n=$1; shift; \"$@\" >\"$D/$n.log\" 2>&1 </dev/null; echo $? >\"$D/$n.rc\"; }\n")
+	}
 	for i, r := range runs {
 		id := fmt.Sprintf("%04d", i)
 		cmd := r.argv
@@ -190,6 +195,19 @@ func (s *Store) runBatch(runs []scriptRun) {
 	}
 	for i, r := range runs {
 		id := fmt.Sprintf("%04d", i)
+		if trace.Enabled() {
+			if b, err := os.ReadFile(filepath.Join(dir, id+".time")); err == nil {
+				var t0, t1 float64
+				fmt.Sscan(string(b), &t0, &t1)
+				what := r.label
+				if r.body == "" && len(r.argv) > 0 {
+					what += " " + r.argv[0]
+				} else if r.pkg != "" {
+					what += " " + r.pkg
+				}
+				fmt.Fprintf(os.Stderr, "trace   script %-40s %6.0fms\n", what, (t1-t0)*1000)
+			}
+		}
 		rc, _ := os.ReadFile(filepath.Join(dir, id+".rc"))
 		if c := strings.TrimSpace(string(rc)); c != "0" {
 			log, _ := os.ReadFile(filepath.Join(dir, id+".log"))
