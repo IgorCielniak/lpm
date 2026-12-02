@@ -82,6 +82,11 @@ func DetectFormat(path string) string {
 		name := strings.TrimPrefix(h.Name, "./")
 		switch {
 		case name == ".PKGINFO" && bytes.HasPrefix(head, []byte{0x1f, 0x8b}):
+			// both formats have one; makepkg's names the package base
+			info, _ := io.ReadAll(io.LimitReader(tr, 64*1024))
+			if bytes.Contains(info, []byte("\npkgbase = ")) || bytes.Contains(info, []byte("makepkg")) {
+				return "pacman"
+			}
 			return "apk"
 		case name == ".PKGINFO", name == ".BUILDINFO", name == ".MTREE":
 			return "pacman"
