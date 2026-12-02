@@ -129,14 +129,14 @@ func (s *Store) Save() error {
 			return err
 		}
 	}
-	if err := db.Save(filepath.Join(s.Dir, "state.json"), s.lightState()); err != nil {
+	if err := db.SaveCompact(filepath.Join(s.Dir, "state.json"), s.lightState()); err != nil {
 		return err
 	}
 	return s.saveInstalledTSV()
 }
 
 func (s *Store) snapshot() error {
-	return db.Save(filepath.Join(s.Dir, "generations", strconv.Itoa(s.State.Generation)+".json"), s.lightState())
+	return db.SaveCompact(filepath.Join(s.Dir, "generations", strconv.Itoa(s.State.Generation)+".json"), s.lightState())
 }
 
 // InstalledMap returns name -> package for the solver.
