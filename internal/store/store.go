@@ -340,6 +340,7 @@ type ApplyOpts struct {
 	DownloadOnly bool
 	Parallel     int
 	Progress     bool
+	Op           string // transaction kind reported to listeners ("" = install/upgrade)
 }
 
 // Download fetches all packages in the plan.
@@ -416,6 +417,17 @@ func (s *Store) Apply(ctx context.Context, plan *Plan, o ApplyOpts) error {
 }
 
 func (s *Store) applyFiles(plan *Plan, files map[string]string, o ApplyOpts) error {
+	op := o.Op
+	if op == "" {
+		op = "install"
+		if o.Repair {
+			op = "repair"
+		}
+	}
+	return s.transaction(op, plan, func() error { return s.applyFilesTx(plan, files, o) })
+}
+
+func (s *Store) applyFilesTx(plan *Plan, files map[string]string, o ApplyOpts) error {
 	if err := s.LoadDetails(); err != nil {
 		return err
 	}
@@ -742,6 +754,14 @@ func (s *Store) Remove(plan *Plan, o ApplyOpts) error {
 	if plan.Empty() {
 		return nil
 	}
+	op := o.Op
+	if op == "" {
+		op = "remove"
+	}
+	return s.transaction(op, plan, func() error { return s.removeTx(plan, o) })
+}
+
+func (s *Store) removeTx(plan *Plan, o ApplyOpts) error {
 	if err := s.LoadDetails(); err != nil {
 		return err
 	}
