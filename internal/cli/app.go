@@ -9,6 +9,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime/pprof"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -91,9 +92,11 @@ var valueFlags = map[string]bool{
 }
 
 // parseFlags parses args; stopAtFirst stops option parsing at the first
-// positional argument (used by `run`).
-func parseFlags(args []string, stopAtFirst bool) (*Flags, error) {
+// positional argument (used by `run`). switches are options that take no
+// value for this command even if valueFlags lists them for another one.
+func parseFlags(args []string, stopAtFirst bool, switches ...string) (*Flags, error) {
 	f := &Flags{Bools: map[string]bool{}, Values: map[string]string{}}
+	takesValue := func(name string) bool { return valueFlags[name] && !slices.Contains(switches, name) }
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		if a == "--" {
@@ -113,14 +116,14 @@ func parseFlags(args []string, stopAtFirst bool) (*Flags, error) {
 		if k, v, ok := strings.Cut(name, "="); ok {
 			name, val, hasVal = k, v, true
 		}
-		if !strings.HasPrefix(a, "--") && len(name) > 1 && !hasVal && !valueFlags[name] {
+		if !strings.HasPrefix(a, "--") && len(name) > 1 && !hasVal && !takesValue(name) {
 			// combined short flags: -yq
 			for _, c := range name {
 				f.Bools[string(c)] = true
 			}
 			continue
 		}
-		if valueFlags[name] {
+		if takesValue(name) {
 			if !hasVal {
 				if i+1 >= len(args) {
 					return nil, fmt.Errorf("option %s needs a value", a)
@@ -147,7 +150,10 @@ type command struct {
 	help    string
 	lock    bool
 	stop    bool // stop option parsing at first positional
-	run     func(a *App) error
+	// switches: options that are plain switches here though another
+	// command registered them as taking a value (x --keep vs gc --keep N)
+	switches []string
+	run      func(a *App) error
 }
 
 var commands []*command
@@ -200,7 +206,7 @@ func Main(args []string) int {
 	if c == nil {
 		return runPlugin(name, args[1:]) // lpm-<name> on PATH
 	}
-	fl, err := parseFlags(args[1:], c.stop)
+	fl, err := parseFlags(args[1:], c.stop, c.switches...)
 	if err != nil {
 		ui.Error("%v", err)
 		return 2

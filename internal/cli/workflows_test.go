@@ -139,17 +139,29 @@ func TestIsLocalFile(t *testing.T) {
 
 func TestXKeepIsASwitch(t *testing.T) {
 	valueFlags["keep"] = true // as `lpm gc --keep N` registers it
-	argv := []string{"x", "--keep", "jq", "--version"}
-	fl, err := parseFlags(argv[1:], true)
+	x := findCommand("x")
+	fl, err := parseFlags([]string{"--keep", "jq", "--version"}, x.stop, x.switches...)
 	if err != nil {
 		t.Fatal(err)
 	}
-	a := &App{Opts: fl}
-	xKeepFlags(a, argv)
-	if !a.Opts.Bool("keep") || !reflect.DeepEqual(a.Opts.Pos, []string{"jq"}) || !reflect.DeepEqual(a.Opts.Trailing, []string{"--version"}) {
-		t.Fatalf("parsed %+v", a.Opts)
+	if !fl.Bool("keep") || !reflect.DeepEqual(fl.Pos, []string{"jq"}) || !reflect.DeepEqual(fl.Trailing, []string{"--version"}) {
+		t.Fatalf("parsed %+v", fl)
 	}
-	if !valueFlags["keep"] {
-		t.Fatal("gc's --keep N must stay a value option")
+	gc := findCommand("gc")
+	fl, err = parseFlags([]string{"--keep", "3"}, gc.stop, gc.switches...)
+	if err != nil || fl.Value("keep") != "3" {
+		t.Fatalf("gc --keep 3: %+v %v", fl, err)
+	}
+}
+
+func TestCommandNamesUnique(t *testing.T) {
+	seen := map[string]string{}
+	for _, c := range commands {
+		for _, n := range append([]string{c.name}, c.aliases...) {
+			if prev, dup := seen[n]; dup {
+				t.Errorf("%q is used by both %s and %s", n, prev, c.name)
+			}
+			seen[n] = c.name
+		}
 	}
 }
