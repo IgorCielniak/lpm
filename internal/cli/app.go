@@ -256,6 +256,9 @@ func newApp(fl *Flags) (*App, error) {
 	}
 	ui.Yes = fl.Bool("y", "yes", "noconfirm")
 	ui.Quiet = fl.Bool("q", "quiet")
+	if err := applyGlobalFlags(fl); err != nil { // --color, LPM_YES, --json
+		return nil, err
+	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	_ = cancel
 	env := &backend.Env{Fetch: newFetch(cfg, fl), Paths: cfg.Paths, Parallel: cfg.Settings.Parallel, Log: os.Stderr,
@@ -429,6 +432,7 @@ Global options:
   -v, --verbose    more output                 -n, --dry-run   show what would happen
   -s, --source S   restrict to source(s)        --no-color      disable colours
   --offline        never touch the network (cached indexes and packages only)
+  --color WHEN     auto | always | never        LPM_YES=1       like -y, for unattended use
 `)
 	printPlugins()
 	fmt.Print("\nRun 'lpm help <command>' for details.\n")
