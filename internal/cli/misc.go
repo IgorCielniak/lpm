@@ -41,7 +41,7 @@ func init() {
 		help: "Delete cached package files (--all also drops indexes and metadata)", run: cmdClean})
 	register(&command{name: "destroy", lock: true, args: "<source>",
 		help: "Delete a store with everything installed in it", run: cmdDestroy})
-	register(&command{name: "doctor", aliases: []string{"status"}, lock: true, args: "[--fix] [--proot]", help: "Check the environment and show what lpm detected\n\n--fix fetches proot when no isolating runtime exists and rewrites shims; --proot forces fetching proot.", run: cmdDoctor})
+	register(&command{name: "doctor", aliases: []string{"status"}, lock: true, args: "[--fix] [--proot]", help: "Check the environment and show what lpm detected\n\n--fix fetches proot when no isolating runtime exists, rewrites shims, adds the bin directory to\nPATH in your shell startup files, removes exports of removed packages and stale temporary files,\nand downloads missing indexes; --proot forces fetching proot.", run: cmdDoctor})
 	register(&command{name: "version", help: "Print the version", run: func(a *App) error {
 		fmt.Printf("lpm %s (%s)\n", Version, arch.Host())
 		return nil
@@ -89,7 +89,7 @@ func cmdList(a *App) error {
 	if a.Opts.Bool("json") {
 		enc := json.NewEncoder(os.Stdout)
 		enc.SetIndent("", "  ")
-		return enc.Encode(rows)
+		return enc.Encode(append([]listRow{}, rows...)) // [] rather than null
 	}
 	if len(rows) == 0 {
 		ui.Info("Nothing installed yet")
@@ -515,6 +515,9 @@ func cmdDoctor(a *App) error {
 		}
 	}
 	fmt.Printf("%s %d of %d sources enabled for %s\n", ok(n > 0), n, len(a.Cfg.Sources), arch.Host())
+	if err := a.doctorRepairs(a.Opts.Bool("fix")); err != nil { // PATH, dangling shims, temp files, indexes
+		return err
+	}
 	if fixed := export.RewriteShims(a.Global, a.Cfg.Paths); fixed > 0 && a.Opts.Bool("fix") {
 		fmt.Printf("%s rewrote %d shims\n", ok(true), fixed)
 	}
@@ -532,40 +535,11 @@ func cmdCompletion(a *App) error {
 	if len(a.Opts.Pos) != 1 {
 		return errors.New("usage: lpm completion <bash|zsh|fish>")
 	}
-	var names []string
-	for _, c := range commands {
-		if !strings.HasPrefix(c.name, "__") {
-			names = append(names, c.name)
-		}
+	s, err := completionScript(a.Opts.Pos[0]) // dynamic: calls `lpm __complete`
+	if err != nil {
+		return err
 	}
-	cmds := strings.Join(names, " ")
-	switch a.Opts.Pos[0] {
-	case "bash":
-		fmt.Printf(`_lpm() {
-  local cur=${COMP_WORDS[COMP_CWORD]}
-  if [ "$COMP_CWORD" -eq 1 ]; then
-    COMPREPLY=($(compgen -W "%s" -- "$cur")); return
-  fi
-  case "${COMP_WORDS[1]}" in
-    remove|rm|files|export|unexport) COMPREPLY=($(compgen -W "$(lpm list -q 2>/dev/null | awk '{print $2}')" -- "$cur"));;
-    update|shell|rollback|generations|destroy) COMPREPLY=($(compgen -W "$(lpm sources 2>/dev/null | awk 'NR>1{print $1}')" -- "$cur"));;
-  esac
-}
-complete -F _lpm lpm
-`, cmds)
-	case "zsh":
-		fmt.Printf("#compdef lpm\n_arguments '1:command:(%s)' '*::arg:_files'\n", cmds)
-	case "fish":
-		for _, c := range commands {
-			if strings.HasPrefix(c.name, "__") {
-				continue
-			}
-			first, _, _ := strings.Cut(c.help, "\n")
-			fmt.Printf("complete -c lpm -n __fish_use_subcommand -a %s -d %q\n", c.name, first)
-		}
-	default:
-		return fmt.Errorf("unsupported shell %q", a.Opts.Pos[0])
-	}
+	fmt.Print(s)
 	return nil
 }
 
