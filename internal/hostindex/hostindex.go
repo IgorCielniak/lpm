@@ -48,10 +48,40 @@ func Files(m *native.Manager, root string) []string {
 	case "xbps":
 		globs = []string{root + "/var/db/xbps/*/*-repodata"}
 	}
+	return globAll(globs)
+}
+
+// globAll expands patterns, listing each directory only once when only
+// the last path element has wildcards (the usual case).
+func globAll(globs []string) []string {
 	var out []string
+	byDir := map[string][]string{}
+	var dirs []string
 	for _, g := range globs {
-		m, _ := filepath.Glob(g)
-		out = append(out, m...)
+		dir, base := filepath.Split(g)
+		if strings.ContainsAny(dir, "*?[") {
+			m, _ := filepath.Glob(g)
+			out = append(out, m...)
+			continue
+		}
+		if _, ok := byDir[dir]; !ok {
+			dirs = append(dirs, dir)
+		}
+		byDir[dir] = append(byDir[dir], base)
+	}
+	for _, dir := range dirs {
+		ents, err := os.ReadDir(dir)
+		if err != nil {
+			continue
+		}
+		for _, e := range ents {
+			for _, pat := range byDir[dir] {
+				if ok, _ := filepath.Match(pat, e.Name()); ok {
+					out = append(out, dir+e.Name())
+					break
+				}
+			}
+		}
 	}
 	sort.Strings(out)
 	return out
@@ -85,7 +115,7 @@ func Summary(m *native.Manager, p config.Paths) (*pkg.Index, error) {
 	os.Remove(old)
 	os.Remove(old + ".fp")
 	if old, err := os.ReadFile(fpPath); err == nil && string(old) == fp {
-		if ix, err := pkg.OpenLix(lixPath); err == nil {
+		if ix, err := pkg.OpenLix(lixPath); err == nil && !ix.OldFormat() {
 			return ix, nil
 		}
 	}
