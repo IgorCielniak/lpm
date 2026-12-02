@@ -966,7 +966,30 @@ func (a *App) commandPackage(cmd string) (*config.Source, string, error) {
 	return nil, "", fmt.Errorf("no package in any source provides the command %q (try `lpm update --files` for complete file lists)", cmd)
 }
 
+// xKeepFlags re-parses x's arguments when --keep was taken as a value
+// option ("lpm gc --keep N" registers it as one): for x it is a switch, and
+// the word after it is the command.
+func xKeepFlags(a *App, argv []string) {
+	if _, ok := a.Opts.Values["keep"]; !ok || len(argv) < 2 || findCommand(argv[0]) == nil || findCommand(argv[0]).name != "x" {
+		return
+	}
+	delete(valueFlags, "keep")
+	fl, err := parseFlags(argv[1:], true)
+	valueFlags["keep"] = true
+	if err != nil {
+		return
+	}
+	fl.Bools["keep"] = true
+	a.Opts = fl
+	if fl.Bool("y", "yes") {
+		ui.Yes = true
+	}
+}
+
 func cmdX(a *App) error {
+	if len(os.Args) > 1 {
+		xKeepFlags(a, os.Args[1:])
+	}
 	if len(a.Opts.Pos) == 0 {
 		return errors.New("usage: lpm x <command> [args...]")
 	}
