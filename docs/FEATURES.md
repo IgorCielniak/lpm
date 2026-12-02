@@ -1,6 +1,7 @@
 # 50 features for lpm (experimental branch)
 
-Grouped into five slices that touch mostly separate files. Status: `[ ]` open, `[x]` done.
+Grouped into five slices that touch mostly separate files. Status: all 50 implemented on
+`experimental` (2026-12-02); user documentation for each slice is in `docs/features/`.
 
 ## 1. Insight: what is installed and why (`internal/cli/insight.go`)
 
