@@ -76,6 +76,18 @@ lpm doctor      # what lpm detected: OS, native package manager, runtimes, paths
 lpm update      # download package indexes (takes ~15 s the first time)
 ```
 
+### Updating lpm itself
+
+```sh
+lpm self-update            # newest release from github.com/IgorCielniak/lpm (SHA256SUMS-verified)
+lpm self-update --check    # only report whether a newer version exists
+lpm self-update --source   # build the newest commit (host Go, or Go installed in a store)
+lpm self-update --rollback # go back to the previous binary
+```
+
+The new binary is test-run before it atomically replaces the old one, which is kept as
+`lpm.old`. Releases are built by `.github/workflows/release.yml` when a `v*` tag is pushed.
+
 ## Usage
 
 ```
@@ -212,6 +224,8 @@ openSUSE publish file lists; Alpine and Void do not. When a package name is not 
 | shims   | `~/.local/bin` | `/usr/local/bin` | `$PREFIX/bin` |
 
 `LPM_ROOT=/some/dir` puts everything under one directory (portable installs, tests).
+`LPM_TRACE=1` prints phase timings; `LPM_CPUPROFILE=file` writes a pprof CPU profile;
+`LPM_PURE_GO=1` avoids the system `xz`.
 
 ## Inside a store
 
