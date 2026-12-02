@@ -6,13 +6,17 @@ import (
 	"bufio"
 	"bytes"
 	"compress/bzip2"
-	"compress/gzip"
 	"errors"
 	"fmt"
 	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 
+	"github.com/klauspost/compress/gzip"
 	"github.com/klauspost/compress/zstd"
 	"github.com/ulikunitz/xz"
 )
@@ -30,6 +34,9 @@ func Decompress(r io.Reader) (io.ReadCloser, error) {
 		}
 		return z, nil
 	case bytes.HasPrefix(magic, []byte{0xfd, '7', 'z', 'X', 'Z', 0}):
+		if rc, ok := externalXZ(br); ok {
+			return rc, nil
+		}
 		z, err := xz.NewReader(br)
 		if err != nil {
 			return nil, err
@@ -181,4 +188,75 @@ func ReadCpio(r io.Reader, fn func(*CpioEntry) error) error {
 			return err
 		}
 	}
+}
+
+// ---------------------------------------------------------------- external xz
+
+var (
+	xzOnce sync.Once
+	xzPath string
+)
+
+// externalXZ decompresses through the system's xz (liblzma is ~3x faster
+// than the pure-Go decoder) when it is installed. LPM_PURE_GO=1 disables it.
+func externalXZ(r io.Reader) (io.ReadCloser, bool) {
+	xzOnce.Do(func() {
+		if os.Getenv("LPM_PURE_GO") != "" {
+			return
+		}
+		for _, n := range []string{"xz", "unxz"} {
+			if p, err := exec.LookPath(n); err == nil {
+				xzPath = p
+				return
+			}
+		}
+	})
+	if xzPath == "" {
+		return nil, false
+	}
+	cmd := exec.Command(xzPath, "-dc")
+	if filepath.Base(xzPath) == "unxz" {
+		cmd = exec.Command(xzPath, "-c")
+	}
+	cmd.Stdin = r
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, false
+	}
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Start(); err != nil {
+		return nil, false
+	}
+	return &procReader{r: out, cmd: cmd, stderr: &stderr}, true
+}
+
+type procReader struct {
+	r      io.ReadCloser
+	cmd    *exec.Cmd
+	stderr *bytes.Buffer
+	done   bool
+	err    error
+}
+
+func (p *procReader) Read(b []byte) (int, error) {
+	n, err := p.r.Read(b)
+	if err == io.EOF && !p.done {
+		p.done = true
+		if werr := p.cmd.Wait(); werr != nil {
+			p.err = fmt.Errorf("xz: %v: %s", werr, strings.TrimSpace(p.stderr.String()))
+			return n, p.err
+		}
+	}
+	return n, err
+}
+
+func (p *procReader) Close() error {
+	if !p.done {
+		p.done = true
+		p.r.Close()
+		p.cmd.Process.Kill()
+		p.cmd.Wait()
+	}
+	return nil
 }

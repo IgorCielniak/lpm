@@ -25,6 +25,7 @@ import (
 	"github.com/IgorCielniak/lpm/internal/pkg"
 	"github.com/IgorCielniak/lpm/internal/runtime"
 	"github.com/IgorCielniak/lpm/internal/solver"
+	"github.com/IgorCielniak/lpm/internal/trace"
 	"github.com/IgorCielniak/lpm/internal/version"
 )
 
@@ -176,6 +177,7 @@ func (s *Store) PlanInstall(ix *pkg.Index, reqs []version.Constraint, upgrade bo
 			all = append(all, version.Constraint{Name: n})
 		}
 	}
+	defer trace.Span("resolve")()
 	res, err := solver.Resolve(ix, s.Scheme, all, solver.Options{
 		Installed: s.InstalledMap(), PreferInstalled: !upgrade,
 	})
@@ -330,9 +332,12 @@ func (s *Store) Download(ctx context.Context, pkgs []*pkg.Package, o ApplyOpts) 
 		s.Env.Fetch.Progress = pr
 		defer func() { pr.Finish(); s.Env.Fetch.Progress = nil }()
 	}
+	endDL := trace.Span("download")
 	if err := s.Env.Fetch.FetchAll(ctx, jobs, o.Parallel); err != nil {
 		return files, err
 	}
+	endDL()
+	defer trace.Span("verify")()
 	return files, s.verifyPackages(ctx, pkgs, files, o.Parallel)
 }
 
@@ -400,22 +405,44 @@ func (s *Store) applyFiles(plan *Plan, files map[string]string, o ApplyOpts) err
 			return err
 		}
 	}
+	// 1. unpack every package into its own staging tree, in parallel
+	// (decompression dominates install time); the store is not touched yet
+	endStage := trace.Span("extract (parallel staging)")
+	staged, err := s.stageAll(plan.Install, files)
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(filepath.Join(s.Dir, "staging"))
+	endStage()
+	// 2. old versions' pre-remove scripts for upgrades, in one sandbox run
+	if !o.NoScripts && !o.Repair {
+		var batch []scriptRun
+		for _, p := range plan.Install {
+			if old := s.State.Packages[p.Name]; old != nil {
+				batch = append(batch, s.scriptsFor(old.Scripts, "pre-remove", upgradeArgs(s.Src.Backend, "pre-remove", old.Pkg.Version, p.Version))...)
+			}
+		}
+		s.runBatch(batch)
+	}
+	// 3. move them into the root in dependency order
 	owners := s.owners()
 	var post []postItem
-	for _, p := range plan.Install {
+	endExtract := trace.Span("place into root")
+	for i, p := range plan.Install {
 		old := s.State.Packages[p.Name]
-		if old != nil && !o.NoScripts && !o.Repair {
-			// old version leaving because of an upgrade
-			s.runScripts(old.Scripts, "pre-remove", upgradeArgs(s.Src.Backend, "pre-remove", old.Pkg.Version, p.Version))
-		}
 		saved := s.saveConffiles(old)
-		ex, err := s.B.Extract(s.Env, s.Src, p, files[p.Name], s.Root)
-		if err != nil {
-			// keep what was installed so far on record (Pending stays set, so
-			// the next transaction or `lpm repair` finishes the job)
-			s.Save()
-			return fmt.Errorf("installing %s: %w", p.NV(), err)
+		st := staged[i]
+		x := &archive.Extractor{Root: s.Root}
+		for _, e := range st.ex.Entries {
+			if err := x.Place(st.dir, e); err != nil {
+				s.Save()
+				return fmt.Errorf("installing %s: %s: %w", p.NV(), e.Path, err)
+			}
 		}
+		ex := st.ex
+		ex.Entries = x.Entries
+		ex.Skipped = append(ex.Skipped, x.Skipped...)
+		os.RemoveAll(st.dir)
 		inst := &Installed{Pkg: p, Time: time.Now(), Scripts: ex.Scripts,
 			Explicit: plan.Explicit[p.Name] || (old != nil && old.Explicit),
 			Base:     plan.Base[p.Name] || (old != nil && old.Base)}
@@ -466,21 +493,31 @@ func (s *Store) applyFiles(plan *Plan, files map[string]string, o ApplyOpts) err
 		}
 		post = append(post, postItem{inst, phase, oldVer})
 	}
+	endExtract()
+	defer trace.Span("post-install (db, scripts, triggers)")()
 	s.writeHostFiles()
 	s.seedAccounts()
 	s.ensureShell()
 	s.sysusers()
 	s.writeNativeDB(plan.Explicit)
+	// all post-install scripts and triggers in ONE sandbox run (a bwrap
+	// start per script used to dominate this phase)
+	var batch []scriptRun
+	batch = append(batch, s.triggerRuns(true)...) // ldconfig first: scripts may run new binaries
 	if !o.NoScripts {
 		for _, it := range post {
 			nv := it.inst.Pkg.Version
-			if !s.runScripts(it.inst.Scripts, it.phase, upgradeArgs(s.Src.Backend, it.phase, it.oldVer, nv)) && it.phase == "post-upgrade" {
+			runs := s.scriptsFor(it.inst.Scripts, it.phase, upgradeArgs(s.Src.Backend, it.phase, it.oldVer, nv))
+			if len(runs) == 0 && it.phase == "post-upgrade" {
 				// formats without a separate upgrade script are told via arguments
-				s.runScripts(it.inst.Scripts, "post-install", upgradeArgs(s.Src.Backend, "post-install", it.oldVer, nv))
+				runs = s.scriptsFor(it.inst.Scripts, "post-install", upgradeArgs(s.Src.Backend, "post-install", it.oldVer, nv))
 			}
+			batch = append(batch, runs...)
 		}
 	}
-	s.triggers() // lpm's own housekeeping (ldconfig, locales, caches): not package scripts
+	batch = append(batch, s.triggerRuns(false)...)
+	s.runBatch(batch)
+	s.ensureLocalesBatch()
 	s.State.Pending = nil
 	s.State.Bootstrapped = true
 	s.State.Generation++
@@ -931,7 +968,6 @@ func (s *Store) ensureLocales(run func(argv ...string)) {
 	// lpm decompresses the charmap itself
 	charmap := "/var/tmp/lpm-charmap-UTF-8"
 	host := filepath.Join(s.Root, strings.TrimPrefix(charmap, "/"))
-	defer os.Remove(host)
 	for dir, src := range want {
 		if fileExists(filepath.Join(s.Root, "usr/lib/locale", dir, "LC_CTYPE")) || !fileExists(filepath.Join(s.Root, "usr/share/i18n/locales", src[0])) {
 			continue
@@ -967,35 +1003,8 @@ func alternatives(p string) []string {
 
 // triggers performs common post-transaction housekeeping.
 func (s *Store) triggers() {
-	kind := runtime.ChooseForScripts()
-	if kind == "" || (s.Src.Flavor == "termux" && !s.Termux) {
-		return
-	}
-	run := func(argv ...string) {
-		found := false
-		for _, cand := range alternatives(argv[0]) {
-			if p, err := archive.ResolveAll(s.Root, strings.TrimPrefix(cand, "/")); err == nil && fileExists(p) {
-				argv[0], found = cand, true
-				break
-			}
-		}
-		if !found {
-			return
-		}
-		null := devNull()
-		runtime.Run(kind, runtime.Spec{Root: s.Root, Argv: argv, AsRoot: true, Isolate: true,
-			Stdout: null, Stderr: null, Stdin: null, Timeout: ScriptTimeout})
-		if null != nil {
-			null.Close()
-		}
-	}
-	run("/sbin/ldconfig")
-	s.ensureLocales(run)
-	run("/usr/bin/update-ca-certificates")
-	if fileExists(filepath.Join(s.Root, "usr/share/glib-2.0/schemas")) {
-		run("/usr/bin/glib-compile-schemas", "/usr/share/glib-2.0/schemas")
-	}
-	run("/usr/bin/fc-cache", "-s")
+	s.runBatch(s.triggerRuns(false))
+	s.ensureLocalesBatch()
 }
 
 // ---------------------------------------------------------------- queries

@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime/pprof"
 	"sort"
 	"strconv"
 	"strings"
@@ -24,6 +25,7 @@ import (
 	"github.com/IgorCielniak/lpm/internal/native"
 	"github.com/IgorCielniak/lpm/internal/pkg"
 	"github.com/IgorCielniak/lpm/internal/runtime"
+	"github.com/IgorCielniak/lpm/internal/trace"
 	"github.com/IgorCielniak/lpm/internal/ui"
 )
 
@@ -168,6 +170,12 @@ func findCommand(name string) *command {
 
 // Main runs lpm and returns the process exit code.
 func Main(args []string) int {
+	if p := os.Getenv("LPM_CPUPROFILE"); p != "" {
+		if f, err := os.Create(p); err == nil {
+			pprof.StartCPUProfile(f)
+			defer func() { pprof.StopCPUProfile(); f.Close() }()
+		}
+	}
 	fetch.Version = Version
 	if len(args) == 0 {
 		usage()
@@ -284,6 +292,7 @@ func (a *App) Index(src string) (*pkg.Index, error) {
 	if ix := a.indexes[src]; ix != nil {
 		return ix, nil
 	}
+	defer trace.Span("load index " + src)()
 	ix, err := backend.LoadIndex(a.Cfg.Paths, src)
 	if err != nil {
 		return nil, err
