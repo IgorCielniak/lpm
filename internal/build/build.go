@@ -6,6 +6,7 @@ package build
 import (
 	"bufio"
 	"fmt"
+	"github.com/IgorCielniak/lpm/internal/lazyre"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -134,13 +135,13 @@ func goSteps(dir string) string {
 GOBIN="$DESTDIR$PREFIX/bin" go install -trimpath -ldflags "-s -w" %s`, target)
 }
 
-var pkgMainRe = regexp.MustCompile(`(?m)^package main\b`)
+var pkgMainRe = lazyre.New(`(?m)^package main\b`)
 
 func isGoMain(dir string) bool {
 	ents, _ := os.ReadDir(dir)
 	for _, e := range ents {
 		if strings.HasSuffix(e.Name(), ".go") && !strings.HasSuffix(e.Name(), "_test.go") {
-			if pkgMainRe.MatchString(read(dir, e.Name())) {
+			if pkgMainRe().MatchString(read(dir, e.Name())) {
 				return true
 			}
 		}
@@ -211,11 +212,11 @@ func guessLanguage(dir string) string {
 // ---------------------------------------------------------------- pkg-config scanning
 
 var (
-	mesonDepRe  = regexp.MustCompile(`dependency\(\s*'([^']+)'`)
-	cmakePkgRe  = regexp.MustCompile(`(?is)pkg_(?:check|search)_modules?\s*\(\s*\w+((?:\s+[^)\s]+)+)\s*\)`)
-	cmakeFindRe = regexp.MustCompile(`(?i)find_package\s*\(\s*(\w+)`)
-	acPkgRe     = regexp.MustCompile(`PKG_CHECK_MODULES\(\s*\[?\w+\]?\s*,\s*\[?([^\],)]+)`)
-	mkPkgRe     = regexp.MustCompile(`(?:pkg-config|\$\(PKG_CONFIG\)|\$\{PKG_CONFIG\}|\$\(PKGCONFIG\))((?:\s+--[\w-]+(?:=\S+)?)*)((?:\s+[A-Za-z][\w.+-]*)+)`)
+	mesonDepRe  = lazyre.New(`dependency\(\s*'([^']+)'`)
+	cmakePkgRe  = lazyre.New(`(?is)pkg_(?:check|search)_modules?\s*\(\s*\w+((?:\s+[^)\s]+)+)\s*\)`)
+	cmakeFindRe = lazyre.New(`(?i)find_package\s*\(\s*(\w+)`)
+	acPkgRe     = lazyre.New(`PKG_CHECK_MODULES\(\s*\[?\w+\]?\s*,\s*\[?([^\],)]+)`)
+	mkPkgRe     = lazyre.New(`(?:pkg-config|\$\(PKG_CONFIG\)|\$\{PKG_CONFIG\}|\$\(PKGCONFIG\))((?:\s+--[\w-]+(?:=\S+)?)*)((?:\s+[A-Za-z][\w.+-]*)+)`)
 )
 
 var cmakePackages = map[string]string{
@@ -279,21 +280,21 @@ func scanPkgConfig(dir string) []string {
 		name := d.Name()
 		switch {
 		case name == "meson.build" || name == "meson_options.txt":
-			for _, m := range mesonDepRe.FindAllStringSubmatch(read(filepath.Dir(p), name), -1) {
+			for _, m := range mesonDepRe().FindAllStringSubmatch(read(filepath.Dir(p), name), -1) {
 				out = append(out, moduleNames(m[1])...)
 			}
 		case name == "CMakeLists.txt" || strings.HasSuffix(name, ".cmake"):
 			src := read(filepath.Dir(p), name)
-			for _, m := range cmakePkgRe.FindAllStringSubmatch(src, -1) {
+			for _, m := range cmakePkgRe().FindAllStringSubmatch(src, -1) {
 				out = append(out, moduleNames(m[1])...)
 			}
-			for _, m := range cmakeFindRe.FindAllStringSubmatch(src, -1) {
+			for _, m := range cmakeFindRe().FindAllStringSubmatch(src, -1) {
 				if pc := cmakePackages[strings.ToLower(m[1])]; pc != "" {
 					out = append(out, pc)
 				}
 			}
 		case name == "configure.ac" || name == "configure.in":
-			for _, m := range acPkgRe.FindAllStringSubmatch(read(filepath.Dir(p), name), -1) {
+			for _, m := range acPkgRe().FindAllStringSubmatch(read(filepath.Dir(p), name), -1) {
 				out = append(out, moduleNames(m[1])...)
 			}
 		case name == "Makefile" || name == "makefile" || name == "GNUmakefile" || strings.HasSuffix(name, ".mk") || name == "config.mk":
@@ -303,7 +304,7 @@ func scanPkgConfig(dir string) []string {
 			}
 			sc := bufio.NewScanner(f)
 			for sc.Scan() {
-				for _, m := range mkPkgRe.FindAllStringSubmatch(sc.Text(), -1) {
+				for _, m := range mkPkgRe().FindAllStringSubmatch(sc.Text(), -1) {
 					out = append(out, moduleNames(m[2])...)
 				}
 			}

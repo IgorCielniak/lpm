@@ -6,8 +6,8 @@ import (
 	"context"
 	"encoding/xml"
 	"fmt"
+	"github.com/IgorCielniak/lpm/internal/lazyre"
 	"os"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -202,11 +202,11 @@ func strs(m map[string]any, k string) []string {
 }
 func num(m map[string]any, k string) int64 { n, _ := m[k].(int64); return n }
 
-var pkgverRe = regexp.MustCompile(`^(.+)-([^-]+_[0-9]+)$`)
+var pkgverRe = lazyre.New(`^(.+)-([^-]+_[0-9]+)$`)
 
 // SplitPkgver splits "foo-1.2_3" into ("foo", "1.2_3").
 func SplitPkgver(s string) (string, string) {
-	if m := pkgverRe.FindStringSubmatch(s); m != nil {
+	if m := pkgverRe().FindStringSubmatch(s); m != nil {
 		return m[1], m[2]
 	}
 	return s, ""
