@@ -207,8 +207,21 @@ func cmdRestore(a *App) error {
 				continue
 			}
 		}
-		installed := store.InstalledVersions(a.Cfg.Paths, src.Name)
+		installed := map[string]string{}
+		explicit := map[string]bool{}
+		if store.Exists(a.Cfg.Paths, src.Name) {
+			st, err := store.Open(a.Env, src)
+			if err != nil {
+				return err
+			}
+			for n, i := range st.State.Packages {
+				installed[n], explicit[n] = i.Pkg.Version, i.Explicit
+			}
+		}
 		for _, p := range ls.Packages {
+			if explicit[p.Name] && installed[p.Name] == p.Version {
+				continue // already as locked
+			}
 			if p.Built {
 				if installed[p.Name] != p.Version {
 					builds = append(builds, build{src.Name, p.Name, buildRef(p.Version)})
