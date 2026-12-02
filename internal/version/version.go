@@ -66,10 +66,10 @@ func NormalizeOp(s string) Op {
 
 // Constraint is a parsed dependency atom such as "libfoo>=1.2".
 type Constraint struct {
-	Name    string
-	Op      Op
-	Version string
-	Arch    string // deb arch qualifier (":any", ":amd64"), informational
+	Name    string `json:",omitempty"`
+	Op      Op     `json:",omitempty"`
+	Version string `json:",omitempty"`
+	Arch    string `json:",omitempty"` // deb arch qualifier (":any", ":amd64"), informational
 }
 
 func (c Constraint) String() string {

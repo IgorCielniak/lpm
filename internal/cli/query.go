@@ -51,6 +51,7 @@ func cmdUpdate(a *App) error {
 		}
 	}
 	err = a.syncSources(srcs)
+	a.migrateStores(srcs)
 	if a.Opts.Bool("native") {
 		if r, nerr := a.nativeRunner(); nerr == nil {
 			ui.Info("Refreshing %s", r.M.Name)
@@ -91,8 +92,8 @@ func (a *App) syncSources(srcs []*config.Source) error {
 			}
 			env := *a.Env // per-source copy: change tracking is per sync
 			env.Force = a.Opts.Bool("force", "f")
-			if _, err := pkg.OpenLix(backend.IndexPath(a.Cfg.Paths, s.Name)); err != nil {
-				env.Force = true // missing, or written in an older format
+			if lx, err := pkg.OpenLix(backend.IndexPath(a.Cfg.Paths, s.Name)); err != nil || lx.OldFormat() {
+				env.Force = true // missing, unreadable or in an older format
 			}
 			end := trace.Span("fetch+parse " + s.Name)
 			ix, err := b.Sync(a.Ctx, &env, s)
@@ -194,17 +195,37 @@ func equalFoldASCII(a, b string) bool {
 	return true
 }
 
-// containsFold reports whether s contains the lower-case needle q, ignoring
-// ASCII case, without allocating.
+// containsFold reports whether s contains q, ignoring ASCII case; q must be
+// lower case. Candidate positions are found with IndexByte (vectorized),
+// once for the lower- and once for the upper-case first byte.
 func containsFold(s, q string) bool {
 	if q == "" {
 		return true
 	}
-	first := q[0]
-	for i := 0; i+len(q) <= len(s); i++ {
-		if lowerASCII(s[i]) == first && equalFoldASCII(s[i:i+len(q)], q) {
-			return true
+	if len(q) > len(s) {
+		return false
+	}
+	last := len(s) - len(q) // last possible start
+	lo := q[0]
+	scan := func(c byte) bool {
+		for i := 0; i <= last; {
+			j := strings.IndexByte(s[i:last+1], c)
+			if j < 0 {
+				return false
+			}
+			i += j
+			if equalFoldASCII(s[i+1:i+len(q)], q[1:]) {
+				return true
+			}
+			i++
 		}
+		return false
+	}
+	if scan(lo) {
+		return true
+	}
+	if lo >= 'a' && lo <= 'z' {
+		return scan(lo - 32)
 	}
 	return false
 }
@@ -255,7 +276,7 @@ func cmdSearch(a *App) error {
 			}
 			installed := store.InstalledVersions(a.Cfg.Paths, s.Name)
 			var local []hit
-			ix.EachName(func(name, ver, desc string) bool {
+			ix.EachMatch(q, func(name, ver, desc string) bool {
 				sc := scoreEntry(name, desc, q)
 				if sc == 0 || (exact && sc < 100) {
 					return true
@@ -292,7 +313,7 @@ func cmdSearch(a *App) error {
 					prio = 0
 				}
 				var local []hit
-				sm.EachName(func(name, ver, desc string) bool {
+				sm.EachMatch(q, func(name, ver, desc string) bool {
 					sc := scoreEntry(name, desc, q)
 					if sc == 0 || (exact && sc < 100) {
 						return true
@@ -488,4 +509,19 @@ func printInfo(p *pkg.Package, inst *store.Installed, s *config.Source) {
 		row("Conflicts", strings.Join(conf, ", "))
 	}
 	fmt.Println()
+}
+
+// migrateStores rewrites stores still in the old single-file state format
+// (file lists inline in state.json) so later read-only commands stay fast.
+func (a *App) migrateStores(srcs []*config.Source) {
+	for _, s := range srcs {
+		if !store.Exists(a.Cfg.Paths, s.Name) {
+			continue
+		}
+		if st, err := store.Open(a.Env, s); err == nil && st.NeedsMigration() {
+			if err := st.Save(); err != nil {
+				a.Env.Logf("%s: migrating store state: %v", s.Name, err)
+			}
+		}
+	}
 }
