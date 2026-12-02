@@ -59,11 +59,23 @@ type listRow struct {
 func cmdList(a *App) error {
 	var rows []listRow
 	if !a.Opts.Bool("native") {
-		stores, err := a.existingStores()
+		srcs, err := a.sourcesWithStores(nil)
 		if err != nil {
 			return err
 		}
-		for _, st := range stores {
+		for _, s := range srcs {
+			if inst, ok := store.InstalledList(a.Cfg.Paths, s.Name); ok {
+				for _, i := range inst {
+					if i.Explicit || !a.Opts.Bool("explicit", "e") {
+						rows = append(rows, listRow{s.Name, i.Name, i.Version, i.Explicit})
+					}
+				}
+				continue
+			}
+			st, err := store.Open(a.Env, s)
+			if err != nil {
+				return err
+			}
 			for _, n := range st.Names() {
 				i := st.State.Packages[n]
 				if a.Opts.Bool("explicit", "e") && !i.Explicit {
