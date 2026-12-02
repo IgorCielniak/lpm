@@ -66,12 +66,23 @@ func Load(path string, v any) error {
 	return nil
 }
 
-// Save writes v as JSON atomically.
-func Save(path string, v any) error {
+// Save writes v as indented JSON atomically.
+func Save(path string, v any) error { return save(path, v, true) }
+
+// SaveCompact writes v as compact JSON atomically (large machine-read files).
+func SaveCompact(path string, v any) error { return save(path, v, false) }
+
+func save(path string, v any, indent bool) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
-	b, err := json.MarshalIndent(v, "", "  ")
+	var b []byte
+	var err error
+	if indent {
+		b, err = json.MarshalIndent(v, "", "  ")
+	} else {
+		b, err = json.Marshal(v)
+	}
 	if err != nil {
 		return err
 	}

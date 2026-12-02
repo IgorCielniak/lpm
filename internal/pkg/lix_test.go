@@ -1,8 +1,10 @@
 package pkg
 
 import (
+	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -64,5 +66,85 @@ func TestLixRoundTrip(t *testing.T) {
 	}
 	if len(lx.All()) != 4 {
 		t.Fatal("All")
+	}
+}
+
+func TestEachMatch(t *testing.T) {
+	ix := &Index{Source: "s", Backend: "apk"}
+	ix.Packages = []*Package{
+		{Name: "ripgrep", Version: "14", Description: "Recursively searches directories"},
+		{Name: "ripgrep", Version: "13", Description: "old description with GREP"},
+		{Name: "grep", Version: "3", Description: "GNU grep"},
+		{Name: "jq", Version: "1.7", Description: "Command-line JSON processor"},
+		{Name: "RipStop", Version: "1", Description: "multi\nline\x00desc"},
+	}
+	path := filepath.Join(t.TempDir(), "s.lix")
+	if err := WriteLix(ix, path); err != nil {
+		t.Fatal(err)
+	}
+	lx, err := OpenLix(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, x := range []*Index{lx, ix} { // lazy and in-memory paths
+		got := func(q string) []string {
+			var out []string
+			x.EachMatch(q, func(n, v, d string) bool { out = append(out, n+"="+v); return true })
+			return out
+		}
+		check := func(q string, want ...string) {
+			t.Helper()
+			g := got(q)
+			if !reflect.DeepEqual(g, want) && !(len(g) == 0 && len(want) == 0) {
+				t.Fatalf("%v: EachMatch(%q) = %v, want %v", x.view != nil, q, g, want)
+			}
+		}
+		check("rip", "RipStop=1", "ripgrep=14")
+		check("grep", "grep=3", "ripgrep=14")
+		check("json", "jq=1.7")
+		check("recursively", "ripgrep=14")
+		check("line line") // newline is not a space match across entries... separators become spaces
+		check("zzz")
+		check("p\x00g")
+	}
+}
+
+// An index written by the previous format version (no search section) must
+// still open, and search must fall back to scanning entries.
+func TestLixReadsVersion3(t *testing.T) {
+	ix := &Index{Source: "s", Backend: "apk", Packages: []*Package{{Name: "ripgrep", Version: "1", Description: "Fast GREP"}}}
+	path := filepath.Join(t.TempDir(), "s.lix")
+	if err := WriteLix(ix, path); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile(path)
+	lx, _ := OpenLix(path)
+	cut := len(data) - len(lx.view.search) - len(lx.view.searchOff)
+	v3 := append([]byte(nil), data[:cut]...)
+	v3[5] = 3
+	os.WriteFile(path, v3, 0o644)
+	old, err := OpenLix(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	old.EachMatch("grep", func(string, string, string) bool { n++; return true })
+	if n != 1 || old.view.search != nil || !old.OldFormat() || lx.OldFormat() {
+		t.Fatalf("v3 fallback: %d matches", n)
+	}
+	v3[5] = 9 // from the future
+	os.WriteFile(path, v3, 0o644)
+	if _, err := OpenLix(path); err == nil {
+		t.Fatal("unknown future version must be rejected")
+	}
+}
+
+func TestIndexAnchored(t *testing.T) {
+	for _, s := range []string{"", "a", "ripgrep", "xxripgrepxx", "ripgreripgrep", "gggg", "zripgre", "pqz pqzz"} {
+		for _, q := range []string{"a", "ripgrep", "rip", "grep", "gg", "z", "pqzz", "qz"} {
+			if got, want := indexAnchored(s, q, rarestByte(q)), strings.Index(s, q); got != want {
+				t.Errorf("indexAnchored(%q, %q) = %d, want %d", s, q, got, want)
+			}
+		}
 	}
 }

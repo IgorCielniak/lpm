@@ -53,7 +53,7 @@ func (a *App) syncFiles(env *backend.Env, s *config.Source, ix *pkg.Index, index
 	if err != nil {
 		return "", fmt.Errorf("file lists: %w", err)
 	}
-	if !indexChanged && fenv.Unchanged() && have && backend.LoadCommands(a.Cfg.Paths, s.Name) != nil {
+	if !indexChanged && fenv.Unchanged() && have && backend.HasCommands(a.Cfg.Paths, s.Name) {
 		return "file lists up to date", nil
 	}
 	if ix == nil {
@@ -240,13 +240,16 @@ func globToRegexp(g string) string {
 
 // commandProviders returns packages of s that ship command cmd.
 func (a *App) commandProviders(s *config.Source, cmd string) []string {
-	c := backend.LoadCommands(a.Cfg.Paths, s.Name)
-	if c == nil {
-		if ix, err := backend.LoadIndex(a.Cfg.Paths, s.Name); err == nil {
-			c = backend.IndexCommands(ix)
-			backend.SaveCommands(a.Cfg.Paths, s.Name, c)
-		}
+	if pkgs, ok := backend.LookupCommand(a.Cfg.Paths, s.Name, cmd); ok {
+		return pkgs
 	}
+	// no command index yet (older lpm): build it once from the package index
+	ix, err := backend.LoadIndex(a.Cfg.Paths, s.Name)
+	if err != nil {
+		return nil
+	}
+	c := backend.IndexCommands(ix)
+	backend.SaveCommands(a.Cfg.Paths, s.Name, c)
 	return c[cmd]
 }
 
