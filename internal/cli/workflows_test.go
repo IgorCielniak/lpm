@@ -136,3 +136,20 @@ func TestIsLocalFile(t *testing.T) {
 		t.Fatal("an existing path is a file")
 	}
 }
+
+func TestXKeepIsASwitch(t *testing.T) {
+	valueFlags["keep"] = true // as `lpm gc --keep N` registers it
+	argv := []string{"x", "--keep", "jq", "--version"}
+	fl, err := parseFlags(argv[1:], true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := &App{Opts: fl}
+	xKeepFlags(a, argv)
+	if !a.Opts.Bool("keep") || !reflect.DeepEqual(a.Opts.Pos, []string{"jq"}) || !reflect.DeepEqual(a.Opts.Trailing, []string{"--version"}) {
+		t.Fatalf("parsed %+v", a.Opts)
+	}
+	if !valueFlags["keep"] {
+		t.Fatal("gc's --keep N must stay a value option")
+	}
+}
