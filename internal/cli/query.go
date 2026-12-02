@@ -33,6 +33,9 @@ func init() {
 }
 
 func cmdUpdate(a *App) error {
+	if err := a.offline("update indexes"); err != nil {
+		return err
+	}
 	srcs, err := a.sourcesFor()
 	if err != nil {
 		return err
@@ -61,6 +64,9 @@ func cmdUpdate(a *App) error {
 }
 
 func (a *App) syncSources(srcs []*config.Source) error {
+	if err := a.offline("download package indexes"); err != nil {
+		return err
+	}
 	type res struct {
 		src       *config.Source
 		n         int

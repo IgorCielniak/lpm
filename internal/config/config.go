@@ -45,6 +45,11 @@ type Settings struct {
 	BinDir         string // where exported commands go; "" = default (~/.local/bin, /usr/local/bin, $PREFIX/bin)
 	ExportMode     string // shim | symlink | alias
 	BuildSource    string // store used for source builds; "" = automatic
+	Offline        bool   // never touch the network
+	Proxy          string // http(s):// or socks5:// proxy; "" = environment (https_proxy, …)
+	Timeout        string // connect / response / stall timeout ("30s"); "" = built-in
+	Retries        int    // download retries per URL
+	AutoUpdateAge  string // refresh indexes older than this before install/upgrade ("24h", "7d"); "" = off
 }
 
 // Route holds user overrides for native/foreign routing.
@@ -59,6 +64,7 @@ type Config struct {
 	Route    Route
 	Sources  []*Source
 	Paths    Paths
+	Prefer   map[string]string // package name -> source (or "native") for bare names
 }
 
 // Load reads lpm.toml, creating it with defaults on first use.
@@ -105,7 +111,7 @@ func (c *Config) ApplyLocations() {
 // DefaultSettings returns built-in settings.
 func DefaultSettings() Settings {
 	return Settings{Runtime: "auto", NativeFallback: true, PreferNative: true, SearchNative: true, Color: "auto",
-		Parallel: 6, ExportDesktop: true, Escalate: "auto", ExportMode: "shim"}
+		Parallel: 6, ExportDesktop: true, Escalate: "auto", ExportMode: "shim", Retries: 3}
 }
 
 func (c *Config) parse(src string) error {
@@ -127,7 +133,16 @@ func (c *Config) parse(src string) error {
 		getStr(s, "bin_dir", &c.Settings.BinDir)
 		getStr(s, "export_mode", &c.Settings.ExportMode)
 		getStr(s, "build_source", &c.Settings.BuildSource)
+		getBool(s, "offline", &c.Settings.Offline)
+		getStr(s, "proxy", &c.Settings.Proxy)
+		getStr(s, "timeout", &c.Settings.Timeout)
+		getInt(s, "retries", &c.Settings.Retries)
+		getStr(s, "auto_update_age", &c.Settings.AutoUpdateAge)
+		if err := checkSettings(&c.Settings); err != nil {
+			return err
+		}
 	}
+	c.Prefer = getMap(doc.Tables["prefer"])
 	if r := doc.Tables["route"]; r != nil {
 		c.Route.ForceNative = getList(r, "force_native")
 		c.Route.ForceForeign = getList(r, "force_foreign")
@@ -181,40 +196,18 @@ func (c *Config) Save() error {
 	fmt.Fprintf(&b, "bin_dir = %s             # exported commands; empty = default\n", tomlString(c.Settings.BinDir))
 	fmt.Fprintf(&b, "export_mode = %s     # shim | symlink | alias\n", tomlString(c.Settings.ExportMode))
 	fmt.Fprintf(&b, "build_source = %s        # store used for source builds; empty = automatic\n", tomlString(c.Settings.BuildSource))
+	fmt.Fprintf(&b, "offline = %v              # never touch the network (also: --offline)\n", c.Settings.Offline)
+	fmt.Fprintf(&b, "proxy = %s               # http://, https:// or socks5:// proxy; empty = $https_proxy etc.\n", tomlString(c.Settings.Proxy))
+	fmt.Fprintf(&b, "timeout = %s             # connect/response/stall timeout, e.g. \"20s\"; empty = built-in\n", tomlString(c.Settings.Timeout))
+	fmt.Fprintf(&b, "retries = %d               # download retries per URL\n", c.Settings.Retries)
+	fmt.Fprintf(&b, "auto_update_age = %s     # refresh indexes older than this before install/upgrade (\"24h\", \"7d\"); empty = off\n", tomlString(c.Settings.AutoUpdateAge))
 	b.WriteString("\n[route]\n")
 	fmt.Fprintf(&b, "force_native = %s\n", tomlList(c.Route.ForceNative))
 	fmt.Fprintf(&b, "force_foreign = %s\n", tomlList(c.Route.ForceForeign))
+	writePrefer(&b, c.Prefer)
 	for _, s := range c.Sources {
-		b.WriteString("\n[[source]]\n")
-		fmt.Fprintf(&b, "name = %s\n", tomlString(s.Name))
-		fmt.Fprintf(&b, "backend = %s\n", tomlString(s.Backend))
-		fmt.Fprintf(&b, "flavor = %s\n", tomlString(s.Flavor))
-		fmt.Fprintf(&b, "url = %s\n", tomlString(s.URL))
-		if len(s.Mirrors) > 0 {
-			fmt.Fprintf(&b, "mirrors = %s\n", tomlList(s.Mirrors))
-		}
-		if s.Metalink != "" {
-			fmt.Fprintf(&b, "metalink = %s\n", tomlString(s.Metalink))
-		}
-		if s.Suite != "" {
-			fmt.Fprintf(&b, "suite = %s\n", tomlString(s.Suite))
-		}
-		if len(s.Components) > 0 {
-			fmt.Fprintf(&b, "components = %s\n", tomlList(s.Components))
-		}
-		if s.Arch != "" {
-			fmt.Fprintf(&b, "arch = %s\n", tomlString(s.Arch))
-		}
-		if len(s.Hosts) > 0 {
-			fmt.Fprintf(&b, "hosts = %s\n", tomlList(s.Hosts))
-		}
-		if len(s.Keys) > 0 {
-			fmt.Fprintf(&b, "keys = %s\n", tomlList(s.Keys))
-		}
-		fmt.Fprintf(&b, "priority = %d\n", s.Priority)
-		fmt.Fprintf(&b, "enabled = %v\n", s.Enabled)
-		fmt.Fprintf(&b, "runtime = %s\n", tomlString(s.Runtime))
-		fmt.Fprintf(&b, "verify = %s\n", tomlString(s.Verify))
+		b.WriteString("\n")
+		writeSource(&b, s)
 	}
 	tmp := c.Paths.ConfigFile() + ".tmp"
 	if err := os.MkdirAll(filepath.Dir(tmp), 0o755); err != nil {
@@ -224,6 +217,40 @@ func (c *Config) Save() error {
 		return err
 	}
 	return os.Rename(tmp, c.Paths.ConfigFile())
+}
+
+// writeSource formats one [[source]] block.
+func writeSource(b *strings.Builder, s *Source) {
+	b.WriteString("[[source]]\n")
+	fmt.Fprintf(b, "name = %s\n", tomlString(s.Name))
+	fmt.Fprintf(b, "backend = %s\n", tomlString(s.Backend))
+	fmt.Fprintf(b, "flavor = %s\n", tomlString(s.Flavor))
+	fmt.Fprintf(b, "url = %s\n", tomlString(s.URL))
+	if len(s.Mirrors) > 0 {
+		fmt.Fprintf(b, "mirrors = %s\n", tomlList(s.Mirrors))
+	}
+	if s.Metalink != "" {
+		fmt.Fprintf(b, "metalink = %s\n", tomlString(s.Metalink))
+	}
+	if s.Suite != "" {
+		fmt.Fprintf(b, "suite = %s\n", tomlString(s.Suite))
+	}
+	if len(s.Components) > 0 {
+		fmt.Fprintf(b, "components = %s\n", tomlList(s.Components))
+	}
+	if s.Arch != "" {
+		fmt.Fprintf(b, "arch = %s\n", tomlString(s.Arch))
+	}
+	if len(s.Hosts) > 0 {
+		fmt.Fprintf(b, "hosts = %s\n", tomlList(s.Hosts))
+	}
+	if len(s.Keys) > 0 {
+		fmt.Fprintf(b, "keys = %s\n", tomlList(s.Keys))
+	}
+	fmt.Fprintf(b, "priority = %d\n", s.Priority)
+	fmt.Fprintf(b, "enabled = %v\n", s.Enabled)
+	fmt.Fprintf(b, "runtime = %s\n", tomlString(s.Runtime))
+	fmt.Fprintf(b, "verify = %s\n", tomlString(s.Verify))
 }
 
 // Source returns the source with the given name.
@@ -321,6 +348,15 @@ func getInt(m map[string]any, k string, dst *int) {
 	if v, ok := m[k].(int64); ok {
 		*dst = int(v)
 	}
+}
+func getMap(m map[string]any) map[string]string {
+	out := map[string]string{}
+	for k, v := range m {
+		if s, ok := v.(string); ok {
+			out[k] = s
+		}
+	}
+	return out
 }
 func getList(m map[string]any, k string) []string {
 	l, _ := m[k].([]any)

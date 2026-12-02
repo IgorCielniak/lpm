@@ -34,6 +34,8 @@ type Client struct {
 	// StallTimeout aborts a transfer that receives no data for this long
 	// (it is then retried / failed over like any other error).
 	StallTimeout time.Duration
+	// Offline forbids network access: only already-cached files are used.
+	Offline bool
 }
 
 // ErrStalled is returned when a transfer stops making progress.
@@ -134,6 +136,9 @@ func (c *Client) Fetch(ctx context.Context, urls []string, dest string, o Opts) 
 			}
 			return false, nil
 		}
+	}
+	if c.Offline {
+		return false, c.offlineCached(urls, dest, o)
 	}
 	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
 		return false, err
@@ -279,6 +284,9 @@ func (c *Client) FetchAll(ctx context.Context, jobs []Job, parallel int) error {
 
 // GetBytes downloads a small resource into memory (no cache).
 func (c *Client) GetBytes(ctx context.Context, urls []string) ([]byte, error) {
+	if c.Offline && len(urls) > 0 {
+		return nil, offlineErr(urls[0])
+	}
 	var lastErr error
 	nf := 0
 	for _, u := range urls {
@@ -471,6 +479,9 @@ func setupResolver() {
 
 // Get fetches a URL with extra request headers (APIs); 404 → ErrNotFound.
 func (c *Client) Get(ctx context.Context, url string, headers map[string]string) ([]byte, error) {
+	if c.Offline {
+		return nil, offlineErr(url)
+	}
 	rctx := ctx
 	var wd *watchdog
 	if c.StallTimeout > 0 {
