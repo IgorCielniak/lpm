@@ -1,7 +1,8 @@
 # lpm — a universal Linux package manager
 
 lpm installs software from the repositories of **Alpine, Debian, Ubuntu, Arch Linux,
-Arch Linux ARM, Fedora, Void and Termux** on any Linux machine — x86_64, aarch64, armv7,
+Arch Linux ARM, Fedora, openSUSE, Gentoo, Void and Termux**, straight from GitHub/GitLab/Codeberg
+releases, or by building projects from source, on any Linux machine — x86_64, aarch64, armv7,
 i686, riscv64 — and on Android inside Termux.
 
 ```console
@@ -80,10 +81,15 @@ lpm update      # download package indexes (takes ~15 s the first time)
 ```
 lpm update [source...]              refresh indexes (--files: also file lists; --native: also the host)
 lpm search <query> [--exact]        search every enabled source and the host package manager
+lpm search --github <query>         search GitHub repositories
 lpm info <pkg>                      details from every source that has it
 lpm install <pkg...>                install (routing explained below)
+lpm install github:owner/repo       prebuilt release binary, else a source build
+lpm build <github:…|./dir>          build from source in a store (language + build system detected)
 lpm remove <pkg...> [--cascade]     remove, together with dependencies nobody needs
-lpm upgrade [--refresh]             upgrade every store, then the host system
+lpm upgrade [--refresh] [--builds]  upgrade stores, programs, (source builds), then the host
+lpm outdated                        what upgrade would change
+lpm hold / unhold <pkg>             keep a package at its version
 lpm list [--explicit] [--native]    installed packages
 lpm run <source:cmd> [args]         run a command from a store
 lpm shell <source> [--root]         interactive shell inside a store
@@ -93,7 +99,8 @@ lpm export / unexport <pkg>         manage shims and desktop entries
 lpm generations <source>            history of a store
 lpm rollback <source> [--to N]      return to an earlier generation
 lpm sources [list|add|rm|enable|disable|set]
-lpm autoremove | clean [--all] | destroy <source> | doctor [--fix] | completion <shell>
+lpm setup [--home DIR] [--export shim|symlink|alias] [--command-not-found]
+lpm autoremove | clean [--all] | destroy <source> | doctor [--fix] | completion <shell> | hook <shell>
 ```
 
 Global options: `-y` (yes), `-n` (dry run), `-q`, `-v`, `-s source[,source]`, `--no-color`.
@@ -126,6 +133,7 @@ ubuntu 45 and opensuse 45 (both opt-in), alpine 40, void 35. Change them with
 | opensuse | openSUSE Tumbleweed (opt-in) | rpm | x86_64 aarch64 | SHA256 from repomd/primary; rpm header signature (v3) → payload digest |
 | void    | Void Linux (glibc) | xbps | x86_64 aarch64 armv7l i686 | per-package `.sig2` (RSA-4096, fingerprint 60:ae:0c:d6:…) + SHA256 |
 | termux  | Termux (Android only) | deb | aarch64 arm x86_64 i686 | OpenPGP `InRelease` |
+| gentoo  | Gentoo binhost (opt-in) | gentoo (GPKG) | amd64 arm64 | per-package OpenPGP-signed Manifest (releng key) → SHA-512 of every part |
 
 Signing keys are embedded in the binary (`internal/verify/keys`); `verify = "strict"` (the
 default) requires valid signatures, `"hash"` checks only repository checksums. Extra keys for a
@@ -137,6 +145,52 @@ lpm sources add sid --backend deb --flavor debian --url https://deb.debian.org/d
 lpm sources add leap --backend rpm --url https://download.opensuse.org/distribution/leap/16.0/repo/oss --insecure
 lpm sources enable opensuse   # built in, opt-in
 ```
+
+## GitHub, GitLab, Codeberg and source builds
+
+```sh
+lpm install github:BurntSushi/ripgrep      # prebuilt release binary for this machine
+lpm install github:junegunn/fzf@v0.56.0    # a specific release
+lpm build github:jarun/nnn                 # always build from source
+lpm build ./my-project --in arch           # a local directory, built in the arch store
+lpm info github:sharkdp/hexyl              # language, latest release, which asset would be used
+lpm search --github "terminal file manager"
+```
+
+**Prebuilt binaries.** lpm picks the release asset matching your OS, CPU and libc
+(static musl builds preferred), verifies the checksum GitHub publishes, unpacks it into
+`<home>/programs/<host>/<owner>/<repo>/<tag>`, checks that each ELF binary can run on this
+machine, and exports its commands. `lpm upgrade` follows new releases; `lpm hold` pins one.
+
+**Source builds.** Without a usable asset (or with `lpm build`), lpm downloads the source,
+detects the build system — Cargo, Go, Meson, CMake, Autotools, Make, Python, Node, Zig — and
+the language, and builds inside a store (`build_source`, default Fedora) so nothing touches
+your system. The toolchain is installed into that store, and library dependencies are found
+from the build files: pkg-config modules (Meson, CMake, configure.ac, Makefiles), CMake
+`find_package` names and Rust `-sys` crates, mapped to packages through Fedora's
+`pkgconfig()` / Alpine's `pc:` metadata, file lists, or name heuristics. `--with pkg,…` adds
+anything the detection missed. Projects with git submodules are cloned with git. The result
+is installed under `/usr/local` in the store, tracked like a package (remove, rollback,
+`lpm files`), and its commands are exported. Tested with CMake (md4c), Make + ncurses (nnn),
+Go (fzf) and Rust (hexyl).
+
+## Install location and how commands appear
+
+```sh
+lpm setup --home /opt/lpm          # stores, cache and programs under /opt/lpm (created with sudo,
+                                   # owned by you); existing data is moved there
+lpm setup --export symlink         # or: shim (default) | alias
+lpm setup --command-not-found      # suggest `lpm install …` for unknown commands
+```
+
+| export mode | what lpm creates | notes |
+|-------------|------------------|-------|
+| `shim`    | a small script per command in `~/.local/bin` | works everywhere, including scripts and cron |
+| `symlink` | `~/.local/bin/<cmd>` → the lpm binary (lpm dispatches on the name it was run as); programs link straight to their binary | no per-command scripts |
+| `alias`   | `alias cmd='lpm __exec …'` lines in `~/.config/lpm/aliases.sh` (+ fish), sourced from `.bashrc`/`.zshrc` | interactive shells only; nothing added to PATH |
+
+lpm never shadows a command your system already has unless you pass `--force-export`
+(`lpm run arch:cmd` always works).
 
 ## Finding packages by file
 
@@ -187,6 +241,12 @@ from the download cache.
   scriptlets are skipped.
 - Termux packages are built for Android's bionic libc and only run on Android; on Termux
   they are installed through `pkg`.
+- Gentoo binpkg maintainer phases (pkg_postinst) are not run, and `/var/db/pkg` is not
+  written; most programs do not need either.
+- Source builds need bubblewrap or proot, and a build-store toolchain that can build the
+  project; unusual build systems need `--with` or a manual `lpm shell <store>`.
+- Upgrades refuse to move a package to an older version (a stale or tampered mirror) unless
+  `--allow-downgrade` is given.
 - Stores duplicate base libraries (a Debian store with python3 is ~130 MB).
 - No AUR, Flatpak, AppImage, Nix or language package managers yet.
 
