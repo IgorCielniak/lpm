@@ -50,9 +50,9 @@ type imageConfig struct {
 }
 
 // imageSkip reports whether a root-relative path is lpm runtime state that
-// does not belong in an image. Directories that are kept but emptied
-// (tmp) report keepDir.
-func imageSkip(rel string, isDir bool) (skip bool) {
+// does not belong in an image (the tmp, var/tmp and run directories are
+// kept, empty).
+func imageSkip(rel string) bool {
 	switch rel {
 	case "etc/resolv.conf", "etc/hosts": // copies of the host's, written by lpm
 		return true
@@ -159,7 +159,7 @@ func writeLayer(w io.Writer, root string) ([]string, error) {
 			return nil
 		}
 		rel := filepath.ToSlash(p[len(root)+1:])
-		if imageSkip(rel, d.IsDir()) {
+		if imageSkip(rel) {
 			if d.IsDir() {
 				return fs.SkipDir
 			}
@@ -297,7 +297,7 @@ func writeImage(out, root string, cfg imageConfig) (int64, []string, error) {
 		"mediaType":     "application/vnd.oci.image.index.v1+json",
 		"manifests": []descriptor{{MediaType: "application/vnd.oci.image.manifest.v1+json", Digest: "sha256:" + manifestDigest,
 			Size: int64(len(manifest)), Annotations: map[string]string{
-				"io.containerd.image.name":         full + ":" + tag,
+				"io.containerd.image.name":          full + ":" + tag,
 				"org.opencontainers.image.ref.name": tag,
 			}}},
 	})

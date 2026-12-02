@@ -188,6 +188,12 @@ func suggestNames(name string, each func(func(name, version, desc string) bool),
 	}
 	var best []hit
 	row := make([]int, 0, 64)
+	var qh [128]int8 // the query's letters, for a cheap lower bound
+	for i := 0; i < len(q); i++ {
+		if q[i] < 128 && qh[q[i]] < 127 {
+			qh[q[i]]++
+		}
+	}
 	each(func(c, _, _ string) bool {
 		if c == name || abs(len(c)-len(q)) > maxD {
 			return true
@@ -196,7 +202,7 @@ func suggestNames(name string, each func(func(name, version, desc string) bool),
 		if len(best) == max {
 			limit = best[len(best)-1].d - 1 // only better hits can enter
 		}
-		if limit < 0 {
+		if limit < 0 || letterBound(&qh, len(q), c) > limit {
 			return true
 		}
 		d := osaDistance(q, c, limit, &row)
@@ -231,6 +237,27 @@ func rankSuggestions(name string, names []string, max int) []string {
 		names = names[:max]
 	}
 	return names
+}
+
+// letterBound is a lower bound of the edit distance between the query
+// (letter counts qh, length n) and c: every letter one side has in surplus
+// needs an edit (transpositions keep the letters, so the bound holds for OSA).
+func letterBound(qh *[128]int8, n int, c string) int {
+	h := *qh
+	extra := 0
+	for i := 0; i < len(c); i++ {
+		b := lower(c[i])
+		if b < 128 && h[b] > 0 {
+			h[b]--
+		} else {
+			extra++
+		}
+	}
+	missing := n - (len(c) - extra)
+	if missing > extra {
+		return missing
+	}
+	return extra
 }
 
 func abs(n int) int {
@@ -959,6 +986,15 @@ func cmdX(a *App) error {
 				argv[0] = sh.Target
 			}
 			return a.execIn(s, argv, false)
+		}
+	}
+	if srcs, err := a.sourcesFor(); err == nil { // installed but not exported
+		for _, s := range srcs {
+			root := filepath.Join(a.Cfg.Paths.StoreDir(s.Name), "root")
+			if _, err := runtime.Which(root, cmd); err == nil {
+				a.Env.Logf("%s is installed in the %s store", cmd, s.Name)
+				return a.execIn(s, argv, false)
+			}
 		}
 	}
 	src, name, err := a.commandPackage(cmd)
