@@ -254,6 +254,7 @@ func cmdAutoremove(a *App) error {
 }
 
 func cmdUpgrade(a *App) error {
+	a.refreshStaleStores() // auto_update_age
 	if a.Opts.Bool("refresh", "r") {
 		srcs, _ := a.sourcesFor()
 		var with []*config.Source
