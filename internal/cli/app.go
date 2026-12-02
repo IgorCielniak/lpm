@@ -177,10 +177,7 @@ func Main(args []string) int {
 		}
 	}
 	fetch.Version = Version
-	for len(args) > 0 && args[0] == "--offline" { // global flag before the command
-		os.Setenv("LPM_OFFLINE", "1")
-		args = args[1:]
-	}
+	args = hoistGlobalFlags(args)
 	if len(args) == 0 {
 		usage()
 		return 0
@@ -436,4 +433,37 @@ Global options:
 `)
 	printPlugins()
 	fmt.Print("\nRun 'lpm help <command>' for details.\n")
+}
+
+// hoistGlobalFlags moves global options written before the command
+// ("lpm --color=never -y install x") to just after the command name, where
+// option parsing handles them. A lone "lpm -v" still means version.
+func hoistGlobalFlags(args []string) []string {
+	var pre []string
+	for len(args) > 1 {
+		a := args[0]
+		switch {
+		case a == "--offline":
+			os.Setenv("LPM_OFFLINE", "1")
+		case a == "--no-color" || a == "-y" || a == "--yes" || a == "-q" || a == "--quiet" ||
+			a == "-v" || a == "--verbose" || a == "--json" || strings.HasPrefix(a, "--color=") ||
+			strings.HasPrefix(a, "--source="):
+			pre = append(pre, a)
+		case (a == "--color" || a == "-s" || a == "--source") && len(args) > 2:
+			pre = append(pre, a, args[1])
+			args = args[1:]
+		default:
+			goto done
+		}
+		args = args[1:]
+	}
+done:
+	if len(pre) == 0 {
+		return args
+	}
+	if len(args) == 0 { // only options: let usage() show
+		return nil
+	}
+	out := append([]string{args[0]}, pre...)
+	return append(out, args[1:]...)
 }

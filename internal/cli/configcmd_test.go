@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -114,6 +115,23 @@ func TestSourceLiteral(t *testing.T) {
 	for _, kv := range [][2]string{{"priority", "high"}, {"verify", "maybe"}, {"color", "x"}, {"url", ""}} {
 		if _, err := sourceLiteral(kv[0], kv[1]); err == nil {
 			t.Errorf("%s=%s accepted", kv[0], kv[1])
+		}
+	}
+}
+
+func TestHoistGlobalFlags(t *testing.T) {
+	cases := map[string]string{
+		"--color=never -y install jq": "install --color=never -y jq",
+		"--color never doctor":        "doctor --color never",
+		"-s alpine search jq":         "search -s alpine jq",
+		"-v":                          "-v",
+		"install -y jq":               "install -y jq",
+		"-q run alpine:jq -c .":       "run -q alpine:jq -c .",
+		"--offline install jq":        "install jq",
+	}
+	for in, want := range cases {
+		if got := strings.Join(hoistGlobalFlags(strings.Fields(in)), " "); got != want {
+			t.Errorf("%q -> %q, want %q", in, got, want)
 		}
 	}
 }
