@@ -19,7 +19,7 @@ func init() {
 		help: "Keep packages at their installed version through upgrades (no arguments: list holds)", run: cmdHold})
 	register(&command{name: "unhold", lock: true, args: "<source:package | github:owner/repo>...",
 		help: "Allow held packages to be upgraded again", run: cmdUnhold})
-	register(&command{name: "outdated", aliases: []string{"updates"}, args: "[-s source]",
+	register(&command{name: "outdated", aliases: []string{"updates"}, args: "[-s source] [--json]",
 		help: "List packages, programs and source builds with newer versions available (run `lpm update` first)",
 		run:  cmdOutdated})
 	register(&command{name: "hook", args: "<bash|zsh|fish>",
@@ -107,7 +107,8 @@ func cmdOutdated(a *App) error {
 	if err != nil {
 		return err
 	}
-	w := ui.Table(os.Stdout)
+	var rows []outdatedRow // --json (integrate.go)
+	w := ui.Table(tableOut(a))
 	n := 0
 	for _, st := range stores {
 		ix, err := a.Index(st.Src.Name)
@@ -127,11 +128,13 @@ func cmdOutdated(a *App) error {
 				continue
 			}
 			fmt.Fprintf(w, "%s\t%s\t%s\t→ %s\n", ui.Magenta(st.Src.Name), p.Name, ui.Dim(old.Pkg.Version), ui.Green(p.Version))
+			rows = append(rows, outdatedRow{Source: st.Src.Name, Name: p.Name, Installed: old.Pkg.Version, Available: p.Version})
 			n++
 		}
 		for name, v := range st.Holds {
 			if ip := ix.Newest(name); ip != nil && ip.Version != v {
 				fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", ui.Magenta(st.Src.Name), name, ui.Dim(v), ui.Yellow("held (newest "+ip.Version+")"))
+				rows = append(rows, outdatedRow{Source: st.Src.Name, Name: name, Installed: v, Available: ip.Version, Held: true})
 			}
 		}
 	}
@@ -158,9 +161,14 @@ func cmdOutdated(a *App) error {
 			note = ui.Dim(" (no prebuilt binary; lpm build)")
 		}
 		fmt.Fprintf(w, "%s\t%s\t%s\t→ %s%s\n", ui.Magenta("program"), k, ui.Dim(pr.Version), ui.Green(rel.Tag), note)
+		_, held := a.Global.Holds[k]
+		rows = append(rows, outdatedRow{Source: "program", Name: k, Installed: pr.Version, Available: rel.Tag, Held: held})
 		n++
 	}
 	w.Flush()
+	if a.Opts.Bool("json") {
+		return writeJSON(append([]outdatedRow{}, rows...))
+	}
 	for _, st := range stores {
 		a.upgradeBuilds(st, false)
 	}
