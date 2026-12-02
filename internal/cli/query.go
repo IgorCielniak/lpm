@@ -449,7 +449,7 @@ func cmdInfo(a *App) error {
 		return enc.Encode(all)
 	}
 	if !found {
-		return fmt.Errorf("no package %q found in any source", strings.Join(a.Opts.Pos, " "))
+		return fmt.Errorf("no package %q found in any source%s", strings.Join(a.Opts.Pos, " "), a.posHint())
 	}
 	return nil
 }

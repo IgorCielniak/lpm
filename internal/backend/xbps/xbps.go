@@ -242,37 +242,7 @@ func ParseIndex(data []byte) ([]*pkg.Package, error) {
 		if !ok {
 			continue
 		}
-		pv := str(m, "pkgver")
-		_, ver := SplitPkgver(pv)
-		arch := str(m, "architecture")
-		p := &pkg.Package{
-			Name: name, Version: ver, Arch: arch, Description: str(m, "short_desc"),
-			URL: str(m, "homepage"), License: str(m, "license"), Maintainer: str(m, "maintainer"),
-			Size: num(m, "filename-size"), InstalledSize: num(m, "installed_size"),
-			Filename: pv + "." + arch + ".xbps",
-		}
-		if s := str(m, "filename-sha256"); s != "" {
-			p.Checksum = "sha256:" + s
-		}
-		for _, d := range strs(m, "run_depends") {
-			p.Depends = append(p.Depends, pkg.Dep{pattern(d)})
-		}
-		for _, d := range strs(m, "shlib-requires") {
-			p.Depends = append(p.Depends, pkg.Dep{{Name: "so:" + d}})
-		}
-		for _, d := range strs(m, "shlib-provides") {
-			p.Provides = append(p.Provides, version.Constraint{Name: "so:" + d})
-		}
-		for _, d := range strs(m, "provides") {
-			c := pattern(d)
-			p.Provides = append(p.Provides, c)
-		}
-		for _, d := range strs(m, "conflicts") {
-			p.Conflicts = append(p.Conflicts, pattern(d))
-		}
-		for _, d := range strs(m, "replaces") {
-			p.Replaces = append(p.Replaces, pattern(d))
-		}
+		p := pkgFromProps(name, m)
 		out = append(out, p)
 	}
 	return out, nil
