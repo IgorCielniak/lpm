@@ -31,6 +31,8 @@ func SetColor(mode string) {
 		Color = true
 	case "never":
 		Color = false
+	case "auto":
+		Color = isTTY(os.Stdout)
 	}
 	if os.Getenv("NO_COLOR") != "" {
 		Color = false

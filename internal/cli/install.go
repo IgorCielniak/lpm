@@ -222,6 +222,7 @@ func cmdInstall(a *App) error {
 		if err != nil {
 			return err
 		}
+		a.applyPrefer(&sp, forceNative)
 		if sp.Source == "native" || forceNative {
 			if err := toNative(sp, "", "requested"); err != nil {
 				return err
@@ -287,6 +288,8 @@ func cmdInstall(a *App) error {
 		}
 		addForeign(s, sp)
 	}
+
+	a.refreshStale(order) // auto_update_age
 
 	// Plan foreign transactions.
 	var txs []txn
@@ -447,6 +450,7 @@ func cmdInstall(a *App) error {
 		if err := r.Run("install", names...); err != nil {
 			return err
 		}
+		a.noteNative("install", names)
 		for _, n := range natives {
 			a.Global.Native[n.name] = &db.NativeRecord{Name: n.name, Manager: r.M.Name, Requested: n.asked, Time: time.Now()}
 		}

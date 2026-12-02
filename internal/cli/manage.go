@@ -167,6 +167,7 @@ func cmdRemove(a *App) error {
 		if err := r.Run("remove", natives...); err != nil {
 			return err
 		}
+		a.noteNative("remove", natives)
 		for _, n := range natives {
 			delete(a.Global.Native, n)
 		}
@@ -257,6 +258,7 @@ func cmdAutoremove(a *App) error {
 }
 
 func cmdUpgrade(a *App) error {
+	a.refreshStaleStores() // auto_update_age
 	if a.Opts.Bool("refresh", "r") {
 		srcs, _ := a.sourcesFor()
 		var with []*config.Source
