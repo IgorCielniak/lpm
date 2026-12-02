@@ -42,7 +42,7 @@ type App struct {
 
 	nativeOnce sync.Once
 	nativeDet  *native.Detection
-	nativeSum  *pkg.Summary
+	nativeSum  *pkg.Index
 	nativeSumT bool
 	lock       *db.Lock
 	indexes    map[string]*pkg.Index
@@ -258,6 +258,7 @@ func newApp(fl *Flags) (*App, error) {
 	env := &backend.Env{Fetch: fetch.New(), Paths: cfg.Paths, Parallel: cfg.Settings.Parallel, Log: os.Stderr,
 		Verbose: fl.Bool("v", "verbose")}
 	runtime.ExtraProot = filepath.Join(cfg.Paths.Data, "tools", "proot")
+	runtime.ProbeCache = filepath.Join(cfg.Paths.Cache, "bwrap-probe")
 	g, err := db.LoadGlobal(cfg.Paths.DBFile())
 	if err != nil {
 		return nil, err
@@ -327,7 +328,7 @@ func (a *App) preload(srcs []*config.Source) {
 
 // nativeSummary returns the native repositories' summary (nil if the
 // manager's metadata cannot be read). Loaded once per invocation.
-func (a *App) nativeSummary() *pkg.Summary {
+func (a *App) nativeSummary() *pkg.Index {
 	if a.nativeSumT {
 		return a.nativeSum
 	}

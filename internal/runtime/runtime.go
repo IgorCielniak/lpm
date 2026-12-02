@@ -53,13 +53,15 @@ var (
 // ExtraProot can point at a proot binary lpm installed itself.
 var ExtraProot string
 
+// ProbeCache is a file remembering whether bwrap works (set by the CLI);
+// the probe starts a sandbox, so it runs at most once a day per bwrap binary.
+var ProbeCache string
+
 func detect() {
 	detectOnce.Do(func() {
 		if p, err := exec.LookPath("bwrap"); err == nil {
 			bwrapPath = p
-			// probe: can we create a user namespace?
-			cmd := exec.Command(p, "--ro-bind", "/", "/", "--unshare-user", "--uid", "0", "true")
-			bwrapOK = cmd.Run() == nil
+			bwrapOK = probeBwrap(p)
 		}
 		if p, err := exec.LookPath("proot"); err == nil {
 			prootPath = p
@@ -538,4 +540,31 @@ func fixLocale(root string, env []string) []string {
 		env[i] = k + "=C.UTF-8"
 	}
 	return env
+}
+
+func probeBwrap(p string) bool {
+	key := ""
+	if fi, err := os.Stat(p); err == nil {
+		key = fmt.Sprintf("%s %d %d", p, fi.Size(), fi.ModTime().UnixNano())
+	}
+	if ProbeCache != "" && key != "" {
+		if fi, err := os.Stat(ProbeCache); err == nil && time.Since(fi.ModTime()) < 24*time.Hour {
+			if b, err := os.ReadFile(ProbeCache); err == nil {
+				if k, v, ok := strings.Cut(strings.TrimSpace(string(b)), "\t"); ok && k == key {
+					return v == "ok"
+				}
+			}
+		}
+	}
+	// probe: can we create a user namespace?
+	ok := exec.Command(p, "--ro-bind", "/", "/", "--unshare-user", "--uid", "0", "true").Run() == nil
+	if ProbeCache != "" && key != "" {
+		v := "fail"
+		if ok {
+			v = "ok"
+		}
+		os.MkdirAll(filepath.Dir(ProbeCache), 0o755)
+		os.WriteFile(ProbeCache, []byte(key+"\t"+v+"\n"), 0o644)
+	}
+	return ok
 }

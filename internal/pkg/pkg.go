@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/IgorCielniak/lpm/internal/version"
@@ -98,10 +99,18 @@ type Index struct {
 
 	byName    map[string][]*Package
 	byProvide map[string][]*Package
+
+	view     *lixView // set when loaded from a .lix file (lazy)
+	lazyMu   sync.Mutex
+	lazyName map[string][]*Package
+	lazyProv map[string][]*Package
 }
 
 // Build creates lookup tables. Call after loading or modifying Packages.
 func (ix *Index) Build() {
+	if ix.view != nil {
+		return // lazily indexed: lookups go to the mapped file
+	}
 	ix.byName = make(map[string][]*Package, len(ix.Packages))
 	ix.byProvide = make(map[string][]*Package)
 	for _, p := range ix.Packages {
@@ -118,6 +127,19 @@ func (ix *Index) Build() {
 
 // Lookup returns packages named exactly name, newest first.
 func (ix *Index) Lookup(name string) []*Package {
+	if ix.view != nil {
+		ix.lazyMu.Lock()
+		defer ix.lazyMu.Unlock()
+		if l, ok := ix.lazyName[name]; ok {
+			return l
+		}
+		if ix.lazyName == nil {
+			ix.lazyName = map[string][]*Package{}
+		}
+		l := ix.view.lookup(name)
+		ix.lazyName[name] = l
+		return l
+	}
 	if ix.byName == nil {
 		ix.Build()
 	}
@@ -126,6 +148,19 @@ func (ix *Index) Lookup(name string) []*Package {
 
 // Providers returns packages that provide name (not counting real names).
 func (ix *Index) Providers(name string) []*Package {
+	if ix.view != nil {
+		ix.lazyMu.Lock()
+		defer ix.lazyMu.Unlock()
+		if l, ok := ix.lazyProv[name]; ok {
+			return l
+		}
+		if ix.lazyProv == nil {
+			ix.lazyProv = map[string][]*Package{}
+		}
+		l := ix.view.providers(name)
+		ix.lazyProv[name] = l
+		return l
+	}
 	if ix.byName == nil {
 		ix.Build()
 	}
@@ -238,7 +273,7 @@ func (ix *Index) Summarize() *Summary {
 	if ix.byName == nil {
 		ix.Build()
 	}
-	sm := &Summary{Source: ix.Source, Total: len(ix.Packages)}
+	sm := &Summary{Source: ix.Source, Total: ix.Len()}
 	for name, l := range ix.byName {
 		sm.Entries = append(sm.Entries, SummaryEntry{Name: name, Version: l[0].Version, Description: l[0].Description})
 	}

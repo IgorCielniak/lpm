@@ -61,14 +61,16 @@ type State struct {
 
 // Store is an open store.
 type Store struct {
-	Src    *config.Source
-	B      backend.Backend
-	Env    *backend.Env
-	Dir    string
-	Root   string
-	State  *State
-	Scheme version.Scheme
-	Termux bool
+	Src           *config.Source
+	B             backend.Backend
+	Env           *backend.Env
+	Dir           string
+	Root          string
+	State         *State
+	Scheme        version.Scheme
+	Termux        bool
+	detailsLoaded bool // Files, Dirs and Scripts of every package are in memory
+	detailsDirty  bool
 	// Holds pins packages (name -> version) through upgrades.
 	Holds map[string]string
 	// AllowDowngrade lets a plan replace a package with an older version.
@@ -93,7 +95,24 @@ func Open(env *backend.Env, src *config.Source) (*Store, error) {
 		st.Packages = map[string]*Installed{}
 	}
 	s.State = st
+	// a state written by older lpm versions carries the file lists inline:
+	// keep them and move them to details.gob on the next save
+	for _, i := range st.Packages {
+		if i.Files != nil || i.Dirs != nil || i.Scripts != nil {
+			s.detailsLoaded, s.detailsDirty = true, true
+			break
+		}
+	}
 	return s, nil
+}
+
+// OpenFull opens a store with file lists and scripts loaded.
+func OpenFull(env *backend.Env, src *config.Source) (*Store, error) {
+	s, err := Open(env, src)
+	if err != nil {
+		return nil, err
+	}
+	return s, s.LoadDetails()
 }
 
 // Exists reports whether a store has any installed packages.
@@ -102,11 +121,22 @@ func Exists(p config.Paths, src string) bool {
 	return err == nil
 }
 
-// Save persists state.json.
-func (s *Store) Save() error { return db.Save(filepath.Join(s.Dir, "state.json"), s.State) }
+// Save persists the light state.json, the installed.tsv summary and (when
+// loaded) the file lists and scripts in details.gob.
+func (s *Store) Save() error {
+	if s.detailsLoaded {
+		if err := s.saveDetails(); err != nil {
+			return err
+		}
+	}
+	if err := db.Save(filepath.Join(s.Dir, "state.json"), s.lightState()); err != nil {
+		return err
+	}
+	return s.saveInstalledTSV()
+}
 
 func (s *Store) snapshot() error {
-	return db.Save(filepath.Join(s.Dir, "generations", strconv.Itoa(s.State.Generation)+".json"), s.State)
+	return db.Save(filepath.Join(s.Dir, "generations", strconv.Itoa(s.State.Generation)+".json"), s.lightState())
 }
 
 // InstalledMap returns name -> package for the solver.
@@ -158,8 +188,8 @@ func (s *Store) PlanInstall(ix *pkg.Index, reqs []version.Constraint, upgrade bo
 			}
 		}
 		if s.Src.Backend == "deb" && s.Src.Flavor != "termux" {
-			for _, p := range ix.Packages {
-				if p.Essential && !plan.Base[p.Name] && ix.Newest(p.Name) == p {
+			for _, p := range ix.Essentials() {
+				if !plan.Base[p.Name] {
 					all = append(all, version.Constraint{Name: p.Name})
 					plan.Base[p.Name] = true
 				}
@@ -386,6 +416,9 @@ func (s *Store) Apply(ctx context.Context, plan *Plan, o ApplyOpts) error {
 }
 
 func (s *Store) applyFiles(plan *Plan, files map[string]string, o ApplyOpts) error {
+	if err := s.LoadDetails(); err != nil {
+		return err
+	}
 	j := &Journal{Started: time.Now(), Remove: plan.Remove}
 	for _, p := range plan.Install {
 		j.Install = append(j.Install, p.Name)
@@ -709,6 +742,9 @@ func (s *Store) Remove(plan *Plan, o ApplyOpts) error {
 	if plan.Empty() {
 		return nil
 	}
+	if err := s.LoadDetails(); err != nil {
+		return err
+	}
 	s.State.Pending = &Journal{Started: time.Now(), Remove: plan.Remove}
 	if err := s.Save(); err != nil {
 		return err
@@ -1011,6 +1047,7 @@ func (s *Store) triggers() {
 
 // Owner returns the package owning a path inside the store.
 func (s *Store) Owner(rel string) string {
+	s.LoadDetails()
 	rel = strings.TrimPrefix(filepath.Clean("/"+rel), "/")
 	for n, i := range s.State.Packages {
 		for _, f := range i.Files {

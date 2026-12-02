@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/IgorCielniak/lpm/internal/backend"
 	"github.com/IgorCielniak/lpm/internal/config"
 	"github.com/IgorCielniak/lpm/internal/db"
 	"github.com/IgorCielniak/lpm/internal/export"
@@ -90,7 +89,7 @@ func (a *App) locate(sp Spec, srcs []*config.Source) (*config.Source, *pkg.Packa
 		if !s.Installable(a.Cfg.Paths.Termux) {
 			continue
 		}
-		if sm, err := backend.LoadSummary(a.Cfg.Paths, s.Name); err != nil || !sm.Has(sp.Name) {
+		if ix, err := a.Index(s.Name); err != nil || !ix.HasName(sp.Name) {
 			continue
 		}
 		ix, err := a.Index(s.Name)
@@ -138,7 +137,7 @@ func (a *App) mapNative(name, fromFamily string) (string, []string) {
 		}
 		// fast path: the host's own metadata; the manager's query also
 		// resolves virtual names, so a miss falls back to it
-		if (sm != nil && sm.Has(c)) || m.Has(c) {
+		if (sm != nil && sm.HasName(c)) || m.Has(c) {
 			return c, cands
 		}
 	}
@@ -485,6 +484,7 @@ func (a *App) exportAll(stores []*store.Store, foreign map[string]*foreignReq) e
 }
 
 func (a *App) exportPackage(st *store.Store, inst *store.Installed, force bool) {
+	st.LoadDetails()
 	cmds := export.Commands(commandFiles(st, inst))
 	res := export.Shims(a.Global, a.Cfg.Paths, a.Cfg.Settings.ExportMode, st.Src.Name, inst.Pkg.Name, cmds, force)
 	if len(res.Created) > 0 && !ui.Quiet {
@@ -531,6 +531,7 @@ func inPath(dir string) bool {
 // explicitly installed package: its own, plus those of installed packages
 // built from the same source package (e.g. python3 -> python3-minimal).
 func commandFiles(st *store.Store, inst *store.Installed) []string {
+	st.LoadDetails()
 	files := append([]string{}, inst.Files...)
 	if inst.Pkg.Origin == "" {
 		return files
@@ -547,7 +548,7 @@ func commandFiles(st *store.Store, inst *store.Installed) []string {
 
 // nativeHas reports whether the native repositories have name.
 func (a *App) nativeHas(name string) bool {
-	if sm := a.nativeSummary(); sm != nil && sm.Has(name) {
+	if sm := a.nativeSummary(); sm != nil && sm.HasName(name) {
 		return true
 	}
 	return a.Native().Manager.Has(name)

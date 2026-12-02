@@ -50,36 +50,49 @@ func repoBase(src *config.Source, repo string) string {
 // Sync fetches APKINDEX.tar.gz for each component.
 func (b Backend) Sync(ctx context.Context, env *backend.Env, src *config.Source) (*pkg.Index, error) {
 	ix := &pkg.Index{Source: src.Name, Backend: "apk", Flavor: src.Flavor, Arch: src.ArchName(), Updated: time.Now()}
-	dests := map[string]string{}
-	for _, repo := range src.Components {
+	repos := src.Components
+	dests := make([]string, len(repos))
+	for i, repo := range repos {
+		dests[i] = backend.HTTPCache(env.Paths, src.Name, repo+"-APKINDEX.tar.gz")
+	}
+	err := backend.ForEach(len(repos), func(i int) error {
+		repo := repos[i]
 		var urls []string
 		for _, u := range src.BaseURLs() {
 			urls = append(urls, fmt.Sprintf("%s/%s/%s/%s/APKINDEX.tar.gz", strings.TrimRight(src.Expand(u, repo), "/"), src.Suite, repo, src.ArchName()))
 		}
-		dests[repo] = backend.HTTPCache(env.Paths, src.Name, repo+"-APKINDEX.tar.gz")
-		if err := env.FetchMeta(ctx, urls, dests[repo], fetch.Opts{Conditional: true, Label: src.Name + "/" + repo}); err != nil {
-			return nil, err
-		}
+		return env.FetchMeta(ctx, urls, dests[i], fetch.Opts{Conditional: true, Label: src.Name + "/" + repo})
+	})
+	if err != nil {
+		return nil, err
 	}
 	if env.Unchanged() {
 		return nil, backend.ErrUnchanged
 	}
-	for _, repo := range src.Components {
-		dest := dests[repo]
+	parsed := make([][]*pkg.Package, len(repos))
+	err = backend.ForEach(len(repos), func(i int) error {
+		repo, dest := repos[i], dests[i]
 		data, err := os.ReadFile(dest)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		pkgs, err := ParseIndex(data, src.Verify != "none")
 		if err != nil {
 			os.Remove(dest + ".meta")
-			return nil, fmt.Errorf("%s/%s: %w", src.Name, repo, err)
+			return fmt.Errorf("%s/%s: %w", src.Name, repo, err)
 		}
 		base := repoBase(src, repo)
 		for _, p := range pkgs {
 			p.Source, p.Repo, p.BaseURL = src.Name, repo, base
 		}
-		ix.Packages = append(ix.Packages, pkgs...)
+		parsed[i] = pkgs
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	for _, ps := range parsed {
+		ix.Packages = append(ix.Packages, ps...)
 	}
 	return ix, nil
 }

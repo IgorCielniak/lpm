@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync/atomic"
 
 	"github.com/IgorCielniak/lpm/internal/archive"
 	"github.com/IgorCielniak/lpm/internal/config"
@@ -28,7 +29,7 @@ type Env struct {
 	Verbose  bool
 	// Force makes Sync re-parse metadata even when nothing changed.
 	Force       bool
-	metaChanged bool
+	metaChanged int32 // atomic: repositories may be fetched concurrently
 }
 
 // ErrUnchanged is returned by Sync when no metadata changed upstream and the
@@ -39,14 +40,14 @@ var ErrUnchanged = errors.New("metadata unchanged")
 func (e *Env) FetchMeta(ctx context.Context, urls []string, dest string, o fetch.Opts) error {
 	changed, err := e.Fetch.Fetch(ctx, urls, dest, o)
 	if changed {
-		e.metaChanged = true
+		atomic.StoreInt32(&e.metaChanged, 1)
 	}
 	return err
 }
 
 // Unchanged reports whether all metadata fetched so far was unchanged (and
 // re-parsing may be skipped).
-func (e *Env) Unchanged() bool { return !e.metaChanged && !e.Force }
+func (e *Env) Unchanged() bool { return atomic.LoadInt32(&e.metaChanged) == 0 && !e.Force }
 
 // Logf prints a verbose message.
 func (e *Env) Logf(format string, a ...any) {
@@ -121,50 +122,47 @@ func Names() []string {
 
 // IndexPath is where a source's parsed index is cached.
 func IndexPath(p config.Paths, src string) string {
-	return filepath.Join(p.IndexDir(), src+".gob")
-}
-
-// SummaryPath is where a source's summary index is cached.
-func SummaryPath(p config.Paths, src string) string {
-	return filepath.Join(p.IndexDir(), src+".sum")
+	return filepath.Join(p.IndexDir(), src+".lix")
 }
 
 // SaveIndex writes the full index, its summary and (unless full file lists
 // are maintained for the source) the metadata-derived command index.
 func SaveIndex(p config.Paths, ix *pkg.Index) error {
-	if err := ix.Save(IndexPath(p, ix.Source)); err != nil {
-		return err
+	// the command index is built from the in-memory packages while the
+	// index file is written
+	cmdErr := make(chan error, 1)
+	go func() {
+		if _, ok := LoadFileLists(p, ix.Source); !ok {
+			cmdErr <- SaveCommands(p, ix.Source, IndexCommands(ix))
+			return
+		}
+		cmdErr <- nil
+	}()
+	err := pkg.WriteLix(ix, IndexPath(p, ix.Source))
+	if cerr := <-cmdErr; err == nil {
+		err = cerr
 	}
-	if err := pkg.SaveGob(SummaryPath(p, ix.Source), ix.Summarize()); err != nil {
-		return err
-	}
-	if _, ok := LoadFileLists(p, ix.Source); !ok {
-		return SaveCommands(p, ix.Source, IndexCommands(ix))
-	}
-	return nil
+	// superseded by the .lix
+	os.Remove(filepath.Join(p.IndexDir(), ix.Source+".sum"))
+	os.Remove(filepath.Join(p.IndexDir(), ix.Source+".gob"))
+	return err
 }
 
 func gobDecode(r io.Reader, v any) error { return gob.NewDecoder(r).Decode(v) }
 
-// LoadSummary loads a source's summary, rebuilding it from the full index
-// when missing.
-func LoadSummary(p config.Paths, src string) (*pkg.Summary, error) {
-	if sm, err := pkg.LoadSummary(SummaryPath(p, src)); err == nil {
-		return sm, nil
-	}
-	ix, err := LoadIndex(p, src)
-	if err != nil {
-		return nil, err
-	}
-	sm := ix.Summarize()
-	pkg.SaveGob(SummaryPath(p, src), sm)
-	return sm, nil
-}
-
 // LoadIndex loads a cached index, or returns an error asking for update.
 func LoadIndex(p config.Paths, src string) (*pkg.Index, error) {
-	ix, err := pkg.LoadIndex(IndexPath(p, src))
+	ix, err := pkg.OpenLix(IndexPath(p, src))
 	if os.IsNotExist(err) {
+		// an index written by an older lpm (.gob) is converted on first use
+		old := filepath.Join(p.IndexDir(), src+".gob")
+		if gix, gerr := pkg.LoadIndex(old); gerr == nil {
+			if werr := pkg.WriteLix(gix, IndexPath(p, src)); werr == nil {
+				os.Remove(old)
+				return pkg.OpenLix(IndexPath(p, src))
+			}
+			return gix, nil
+		}
 		return nil, fmt.Errorf("no index for %s; run `lpm update`", src)
 	}
 	return ix, err

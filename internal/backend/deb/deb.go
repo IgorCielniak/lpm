@@ -151,8 +151,10 @@ func (b Backend) Sync(ctx context.Context, env *backend.Env, src *config.Source)
 	if err != nil {
 		return nil, err
 	}
-	chosenFiles := map[string]*releaseFile{}
-	for _, comp := range src.Components {
+	comps := src.Components
+	chosenFiles := make([]*releaseFile, len(comps))
+	err = backend.ForEach(len(comps), func(i int) error {
+		comp := comps[i]
 		var chosen *releaseFile
 		for _, ext := range []string{".xz", ".gz", ""} {
 			if f, ok := files[comp+"/binary-"+a+"/Packages"+ext]; ok {
@@ -162,43 +164,55 @@ func (b Backend) Sync(ctx context.Context, env *backend.Env, src *config.Source)
 		}
 		if chosen == nil {
 			env.Warnf("%s: no Packages for %s/%s", src.Name, comp, a)
-			continue
+			return nil
 		}
 		dest := backend.HTTPCache(env.Paths, src.Name, chosen.path)
 		if err := env.FetchMeta(ctx, urls(chosen.path), dest, fetch.Opts{Checksum: chosen.sum, Size: chosen.size}); err != nil {
-			return nil, err
+			return err
 		}
-		chosenFiles[comp] = chosen
+		chosenFiles[i] = chosen
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	if env.Unchanged() {
 		return nil, backend.ErrUnchanged
 	}
-	for _, comp := range src.Components {
-		chosen := chosenFiles[comp]
+	parsed := make([][]*pkg.Package, len(comps))
+	err = backend.ForEach(len(comps), func(i int) error {
+		chosen := chosenFiles[i]
 		if chosen == nil {
-			continue
+			return nil
 		}
-		dest := backend.HTTPCache(env.Paths, src.Name, chosen.path)
-		f, err := os.Open(dest)
+		comp := comps[i]
+		f, err := os.Open(backend.HTTPCache(env.Paths, src.Name, chosen.path))
 		if err != nil {
-			return nil, err
+			return err
 		}
+		defer f.Close()
 		r, err := archive.Decompress(f)
 		if err != nil {
-			f.Close()
-			return nil, err
+			return err
 		}
-		err = ParseStanzas(r, func(s Stanza) {
-			if p := stanzaToPkg(s); p != nil {
-				p.Source, p.Repo, p.BaseURL = src.Name, comp, bases[0]
-				ix.Packages = append(ix.Packages, p)
-			}
+		defer r.Close()
+		parsed[i], err = backend.ParseChunked(r, []byte("\n\n"), 4<<20, func(b []byte) ([]*pkg.Package, error) {
+			var out []*pkg.Package
+			err := ParseStanzas(bytes.NewReader(b), func(s Stanza) {
+				if p := stanzaToPkg(s); p != nil {
+					p.Source, p.Repo, p.BaseURL = src.Name, comp, bases[0]
+					out = append(out, p)
+				}
+			})
+			return out, err
 		})
-		r.Close()
-		f.Close()
-		if err != nil {
-			return nil, err
-		}
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	for _, ps := range parsed {
+		ix.Packages = append(ix.Packages, ps...)
 	}
 	if len(ix.Packages) == 0 {
 		return nil, errors.New("no packages found")
