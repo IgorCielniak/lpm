@@ -7,9 +7,9 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
+	"github.com/IgorCielniak/lpm/internal/lazyre"
 	"io"
 	"os"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -225,7 +225,7 @@ func applyDesc(p *pkg.Package, m map[string][]string) {
 	}
 }
 
-var fnRe = regexp.MustCompile(`(?m)^\s*(pre_install|post_install|pre_upgrade|post_upgrade|pre_remove|post_remove)\s*\(\)`)
+var fnRe = lazyre.New(`(?m)^\s*(pre_install|post_install|pre_upgrade|post_upgrade|pre_remove|post_remove)\s*\(\)`)
 
 // Extract unpacks a .pkg.tar.* into root.
 func (Backend) Extract(env *backend.Env, src *config.Source, p *pkg.Package, file, root string) (*backend.Extracted, error) {
@@ -253,7 +253,7 @@ func (Backend) Extract(env *backend.Env, src *config.Source, p *pkg.Package, fil
 			"pre_upgrade": "pre-upgrade", "post_upgrade": "post-upgrade",
 			"pre_remove": "pre-remove", "post_remove": "post-remove",
 		}
-		for _, m := range fnRe.FindAllStringSubmatch(string(install), -1) {
+		for _, m := range fnRe().FindAllStringSubmatch(string(install), -1) {
 			body := "#!/bin/sh\n" + string(install) + "\n" + m[1] + ` "$@"` + "\n"
 			ex.Scripts = append(ex.Scripts, backend.Script{Phase: phases[m[1]], Body: body, Args: []string{p.Version}})
 		}

@@ -6,10 +6,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/IgorCielniak/lpm/internal/lazyre"
 	"net/url"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strings"
 
@@ -45,7 +45,7 @@ func (r *Ref) Name() string {
 	return strings.TrimSuffix(filepath.Base(strings.TrimRight(r.URL, "/")), ".git")
 }
 
-var hostRe = regexp.MustCompile(`^https?://(github\.com|gitlab\.com|codeberg\.org)/([^/]+)/([^/#?]+?)(?:\.git)?/?(?:/(?:tree|releases/tag)/([^/?#]+))?$`)
+var hostRe = lazyre.New(`^https?://(github\.com|gitlab\.com|codeberg\.org)/([^/]+)/([^/#?]+?)(?:\.git)?/?(?:/(?:tree|releases/tag)/([^/?#]+))?$`)
 
 // Parse recognises forge specs:
 //
@@ -84,7 +84,7 @@ func Parse(spec string) (*Ref, bool) {
 		}
 		return nil, false
 	}
-	if m := hostRe.FindStringSubmatch(spec); m != nil {
+	if m := hostRe().FindStringSubmatch(spec); m != nil {
 		host := map[string]string{"github.com": "github", "gitlab.com": "gitlab", "codeberg.org": "codeberg"}[m[1]]
 		return &Ref{Host: host, Owner: m[2], Repo: m[3], Ref: m[4]}, true
 	}
@@ -324,7 +324,7 @@ var archTokens = map[arch.Arch][]string{
 	arch.RISCV64: {"riscv64"},
 }
 
-var rejectRe = regexp.MustCompile(`(?i)(windows|win32|win64|\.exe$|darwin|macos|osx|apple|freebsd|netbsd|openbsd|illumos|solaris|\.sha\d*(sum)?$|\.sig$|\.asc$|\.pem$|\.sbom|\.spdx|\.json$|checksums?|\.txt$|\.md$|\.deb$|\.rpm$|\.apk$|\.msi$|\.dmg$|\.pkg$|\.flatpak|\.snap$|\.appimage$|\.zsync$|source|src\.|vendor|debug|symbols|\.dsym|\.pdb$|\.b3$|\.intoto|attestation|\.whl$|\.vsix$|\.jar$)`)
+var rejectRe = lazyre.New(`(?i)(windows|win32|win64|\.exe$|darwin|macos|osx|apple|freebsd|netbsd|openbsd|illumos|solaris|\.sha\d*(sum)?$|\.sig$|\.asc$|\.pem$|\.sbom|\.spdx|\.json$|checksums?|\.txt$|\.md$|\.deb$|\.rpm$|\.apk$|\.msi$|\.dmg$|\.pkg$|\.flatpak|\.snap$|\.appimage$|\.zsync$|source|src\.|vendor|debug|symbols|\.dsym|\.pdb$|\.b3$|\.intoto|attestation|\.whl$|\.vsix$|\.jar$)`)
 
 // PickAsset chooses the release asset for this machine; nil if none fits.
 func PickAsset(assets []Asset, a arch.Arch, termux bool) (*Asset, []string) {
@@ -335,7 +335,7 @@ func PickAsset(assets []Asset, a arch.Arch, termux bool) (*Asset, []string) {
 	var cands []cand
 	for _, as := range assets {
 		n := strings.ToLower(as.Name)
-		if rejectRe.MatchString(n) {
+		if rejectRe().MatchString(n) {
 			continue
 		}
 		if strings.Contains(n, "android") != termux && strings.Contains(n, "android") {

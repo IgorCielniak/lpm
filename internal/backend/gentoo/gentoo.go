@@ -10,9 +10,9 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"github.com/IgorCielniak/lpm/internal/lazyre"
 	"io"
 	"os"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -75,11 +75,11 @@ func (b Backend) Sync(ctx context.Context, env *backend.Env, src *config.Source)
 	return ix, nil
 }
 
-var cpvRe = regexp.MustCompile(`^(.+?)-(\d[^-]*(?:-r\d+)?)$`)
+var cpvRe = lazyre.New(`^(.+?)-(\d[^-]*(?:-r\d+)?)$`)
 
 // SplitCPV splits "app-misc/tmux-3.6a-r1" into ("app-misc/tmux", "3.6a-r1").
 func SplitCPV(cpv string) (string, string) {
-	if m := cpvRe.FindStringSubmatch(cpv); m != nil {
+	if m := cpvRe().FindStringSubmatch(cpv); m != nil {
 		return m[1], m[2]
 	}
 	return cpv, ""
@@ -150,11 +150,11 @@ func sonames(s string) []string {
 	return out
 }
 
-var atomRe = regexp.MustCompile(`^(!{0,2})(<=|>=|<|>|=|~)?([A-Za-z0-9+_.-]+/[A-Za-z0-9+_-]+?)(?:-(\d[^:\[]*?))?(\*)?(?::[^\[]*)?(?:\[.*\])?$`)
+var atomRe = lazyre.New(`^(!{0,2})(<=|>=|<|>|=|~)?([A-Za-z0-9+_.-]+/[A-Za-z0-9+_-]+?)(?:-(\d[^:\[]*?))?(\*)?(?::[^\[]*)?(?:\[.*\])?$`)
 
 // ParseAtom converts a Gentoo dependency atom.
 func ParseAtom(a string) (c version.Constraint, blocker bool, ok bool) {
-	m := atomRe.FindStringSubmatch(a)
+	m := atomRe().FindStringSubmatch(a)
 	if m == nil {
 		return c, false, false
 	}

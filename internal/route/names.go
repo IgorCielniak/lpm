@@ -1,7 +1,7 @@
 package route
 
 import (
-	"regexp"
+	"github.com/IgorCielniak/lpm/internal/lazyre"
 	"strings"
 )
 
@@ -71,9 +71,9 @@ func col(family string) int {
 }
 
 var (
-	debDev   = regexp.MustCompile(`^lib(.+?)(\d+(\.\d+)*)?-dev$`)
-	rpmDevel = regexp.MustCompile(`^(.+)-devel$`)
-	apkDev   = regexp.MustCompile(`^(.+)-dev$`)
+	debDev   = lazyre.New(`^lib(.+?)(\d+(\.\d+)*)?-dev$`)
+	rpmDevel = lazyre.New(`^(.+)-devel$`)
+	apkDev   = lazyre.New(`^(.+)-dev$`)
 )
 
 // Candidates returns names to try in the target family for a package known
@@ -117,7 +117,7 @@ func Candidates(name, from, to string) []string {
 		add("perl-" + strings.TrimSuffix(strings.TrimPrefix(name, "lib"), "-perl"))
 	}
 	// development headers
-	if m := debDev.FindStringSubmatch(name); m != nil {
+	if m := debDev().FindStringSubmatch(name); m != nil {
 		base := m[1]
 		switch to {
 		case "rpm", "xbps":
@@ -131,7 +131,7 @@ func Candidates(name, from, to string) []string {
 			add("lib" + base + "-dev")
 		}
 	}
-	if m := rpmDevel.FindStringSubmatch(name); m != nil {
+	if m := rpmDevel().FindStringSubmatch(name); m != nil {
 		switch to {
 		case "deb", "termux":
 			add("lib" + strings.TrimPrefix(m[1], "lib") + "-dev")
@@ -141,7 +141,7 @@ func Candidates(name, from, to string) []string {
 			add(m[1] + "-dev")
 		}
 	}
-	if m := apkDev.FindStringSubmatch(name); m != nil && to == "pacman" {
+	if m := apkDev().FindStringSubmatch(name); m != nil && to == "pacman" {
 		add(m[1])
 	}
 	// kernel headers & dkms naming
