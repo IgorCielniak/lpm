@@ -440,6 +440,7 @@ func cmdInstall(a *App) error {
 		if err := r.Run("install", names...); err != nil {
 			return err
 		}
+		a.noteNative("install", names)
 		for _, n := range natives {
 			a.Global.Native[n.name] = &db.NativeRecord{Name: n.name, Manager: r.M.Name, Requested: n.asked, Time: time.Now()}
 		}

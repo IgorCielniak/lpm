@@ -32,7 +32,7 @@ func init() {
 		help: "Show or edit package sources", run: cmdSources})
 	register(&command{name: "rollback", lock: true, args: "<source> [--to N]",
 		help: "Return a store to its previous generation (packages come from the download cache)", run: cmdRollback})
-	register(&command{name: "generations", aliases: []string{"history"}, args: "<source>",
+	register(&command{name: "generations", aliases: []string{"gens"}, args: "<source>",
 		help: "List saved generations of a store", run: cmdGenerations})
 	register(&command{name: "repair", lock: true, args: "<source> [--scripts]",
 		help: "Re-extract every package of a store (after an interrupted transaction or damaged files)\n\nPackages come from the cache or are downloaded again. Maintainer scripts are not re-run unless --scripts is given.",
@@ -388,19 +388,7 @@ func cmdRollback(a *App) error {
 	if a.Opts.Bool("dry-run", "n") || !ui.Confirm("Proceed?") {
 		return nil
 	}
-	for _, n := range plan.Remove {
-		export.RemoveShims(a.Global, a.Cfg.Paths, s.Name, n)
-		export.RemoveDesktop(a.Global, s.Name, n)
-	}
-	if err := st.ApplyCached(plan, store.ApplyOpts{NoScripts: a.Opts.Bool("no-scripts"), Op: "rollback"}); err != nil {
-		return err
-	}
-	for _, inst := range st.State.Packages {
-		if inst.Explicit {
-			export.Shims(a.Global, a.Cfg.Paths, a.Cfg.Settings.ExportMode, s.Name, inst.Pkg.Name, export.Commands(commandFiles(st, inst)), false)
-		}
-	}
-	return a.saveGlobal()
+	return a.applyRollback(st, plan, "rollback")
 }
 
 func dirSize(p string) int64 {
