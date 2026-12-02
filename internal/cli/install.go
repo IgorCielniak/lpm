@@ -211,6 +211,13 @@ func cmdInstall(a *App) error {
 		}
 	}
 	for _, arg := range a.Opts.Pos {
+		if s, sp, ok, err := a.localSpec(arg); ok || err != nil { // ./file.deb etc.
+			if err != nil {
+				return err
+			}
+			addForeign(s, sp)
+			continue
+		}
 		sp, err := a.spec(arg)
 		if err != nil {
 			return err
@@ -262,7 +269,7 @@ func cmdInstall(a *App) error {
 			if hint := a.commandHint(sp.Name, srcs); hint != "" {
 				return fmt.Errorf("package %q not found; %s", sp.Name, hint)
 			}
-			return fmt.Errorf("package %q not found (try `lpm search %s` or `lpm provides %s`)", sp.Name, sp.Name, sp.Name)
+			return fmt.Errorf("package %q not found%s (try `lpm search %s` or `lpm provides %s`)", sp.Name, a.didYouMean(sp.Name, srcs), sp.Name, sp.Name)
 		}
 		if p.Name != sp.Name {
 			ui.Info("%s is provided by %s:%s", sp.Name, s.Name, p.Name)
@@ -305,7 +312,7 @@ func cmdInstall(a *App) error {
 		st.AllowDowngrade = a.Opts.Bool("allow-downgrade")
 		plan, err := st.PlanInstall(ix, reqs, false)
 		if err != nil {
-			return fmt.Errorf("%s: %w", name, err)
+			return fmt.Errorf("%s: %w%s", name, err, a.missingHint(ix, fr.specs))
 		}
 		// already-installed explicit requests that need no change: just mark
 		// explicit (not in a dry run)
@@ -377,7 +384,7 @@ func cmdInstall(a *App) error {
 			}
 		}
 		if totalDL > 0 {
-			fmt.Printf("\nTotal download: %s\n", ui.Bold(fetch.HumanSize(totalDL)))
+			fmt.Printf("\nTotal download: %s%s\n", ui.Bold(fetch.HumanSize(totalDL)), diskNote(txsDelta(txs)))
 		}
 	}
 	if !ui.Quiet {
@@ -407,7 +414,7 @@ func cmdInstall(a *App) error {
 			continue
 		}
 		start := time.Now()
-		if err := t.st.Apply(a.Ctx, t.plan, opts); err != nil {
+		if err := a.applyPlan(t.st, t.plan, opts); err != nil {
 			return fmt.Errorf("%s: %w", t.st.Src.Name, err)
 		}
 		if !opts.DownloadOnly {
