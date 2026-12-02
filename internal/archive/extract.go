@@ -398,3 +398,88 @@ func ResolveAll(root, rel string) (string, error) {
 	}
 	return "", fmt.Errorf("too many symlinks resolving %s", rel)
 }
+
+// Place moves an entry already extracted under staging into x.Root,
+// applying the same rules as Add (root-confined resolution, usr-merge
+// symlinks kept, replacing what is there). Regular files are renamed, so
+// hard links made in the staging tree survive.
+func (x *Extractor) Place(staging string, e Entry) error {
+	rel := e.Path
+	if !x.rootOK {
+		if err := os.MkdirAll(x.Root, 0o755); err != nil {
+			return err
+		}
+		x.rootOK = true
+	}
+	src, err := Resolve(staging, rel)
+	if err != nil {
+		return err
+	}
+	fi, err := os.Lstat(src)
+	if err != nil {
+		if e.Kind == KDir { // implicit directory already moved with a parent
+			return x.mkdirAll(rel)
+		}
+		return err
+	}
+	if err := x.mkdirAll(parent(rel)); err != nil {
+		return fmt.Errorf("mkdir for %s: %w", rel, err)
+	}
+	d, err := x.dest(rel)
+	if err != nil {
+		return err
+	}
+	switch {
+	case fi.IsDir():
+		cur, err := os.Lstat(d)
+		if err == nil && cur.Mode()&os.ModeSymlink != 0 {
+			x.Entries = append(x.Entries, Entry{rel, KDir})
+			return nil
+		}
+		if err == nil && !cur.IsDir() {
+			os.Remove(d)
+		}
+		perm := fi.Mode().Perm() | (fi.Mode() & fs.ModeSticky) | 0o700
+		if err := os.Mkdir(d, perm); err != nil && !errors.Is(err, fs.ErrExist) {
+			return err
+		}
+		os.Chmod(d, perm)
+		x.Entries = append(x.Entries, Entry{rel, KDir})
+	case fi.Mode()&os.ModeSymlink != 0:
+		t, err := os.Readlink(src)
+		if err != nil {
+			return err
+		}
+		if cur, err := os.Lstat(d); err == nil {
+			if cur.IsDir() && cur.Mode()&os.ModeSymlink == 0 {
+				if err := os.Remove(d); err != nil {
+					x.Skipped = append(x.Skipped, rel)
+					return nil
+				}
+			} else {
+				os.Remove(d)
+			}
+		}
+		if err := os.Symlink(t, d); err != nil {
+			return err
+		}
+		x.Entries = append(x.Entries, Entry{rel, KLink})
+	default:
+		if cur, err := os.Lstat(d); err == nil {
+			if x.NoOverwrite {
+				x.Skipped = append(x.Skipped, rel)
+				return nil
+			}
+			if cur.IsDir() {
+				return fmt.Errorf("%s: is a directory", rel)
+			}
+		}
+		if err := os.Rename(src, d); err != nil {
+			if err := copyFile(src, d); err != nil {
+				return err
+			}
+		}
+		x.Entries = append(x.Entries, Entry{rel, KFile})
+	}
+	return nil
+}
