@@ -108,14 +108,35 @@ lpm shell <source> [--root]         interactive shell inside a store
 lpm provides <cmd|/path|glob>       which packages ship a command or file (installed or not)
 lpm files <pkg> | lpm owns <path>   file ownership
 lpm export / unexport <pkg>         manage shims and desktop entries
-lpm generations <source>            history of a store
+lpm generations (gens) <source>     snapshots of a store
 lpm rollback <source> [--to N]      return to an earlier generation
-lpm sources [list|add|rm|enable|disable|set]
+lpm source add|remove|enable|disable|priority|set|list
 lpm setup [--home DIR] [--export shim|symlink|alias] [--command-not-found]
 lpm autoremove | clean [--all] | destroy <source> | doctor [--fix] | completion <shell> | hook <shell>
+lpm self-update [--check] [--source] [--rollback]
 ```
 
-Global options: `-y` (yes), `-n` (dry run), `-q`, `-v`, `-s source[,source]`, `--no-color`.
+More commands, each documented in `docs/features/`:
+
+```
+insight     why  deps [--tree]  rdeps [--index]  graph  compare  leaves  orphans  du  stats  diff  man
+history     history  undo  verify  check  freeze  restore  gc  mark  reinstall
+config      config list|get|set|unset  source …  mirrors [--rank]  prefer  alias / unalias  plugins (lpm-<name>)
+workflows   download  install ./file.{deb,rpm,apk,…}  extract  try  x <cmd>  image  downgrade  upgrade --download-only
+integration --json  sbom  audit  licenses  hooks  autoupdate  __complete  doctor --fix  bundle
+```
+
+| Area | Doc |
+|---|---|
+| What is installed and why | [docs/features/insight.md](docs/features/insight.md) |
+| History, undo, lockfiles, maintenance | [docs/features/history.md](docs/features/history.md) |
+| Settings, sources, mirrors, aliases, plugins | [docs/features/config.md](docs/features/config.md) |
+| Local files, try, x, images, downgrades | [docs/features/workflows.md](docs/features/workflows.md) |
+| JSON output, SBOM, audit, hooks, completion, bundles | [docs/features/integration.md](docs/features/integration.md) |
+
+Global options (before or after the command): `-y` (yes, or `LPM_YES=1`), `-n` (dry run),
+`-q`, `-v`, `-s source[,source]`, `--json`, `--color=auto|always|never` (`--no-color`,
+`NO_COLOR`), `--offline` (or `LPM_OFFLINE=1`).
 
 ### Package specs and routing
 
