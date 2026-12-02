@@ -577,10 +577,7 @@ func packageCandidates(a *App, cur string) []string {
 		if err != nil {
 			continue
 		}
-		ix.EachName(func(name, _, _ string) bool {
-			if !strings.HasPrefix(name, q) {
-				return name < q // names are sorted: stop once past the prefix
-			}
+		ix.EachPrefix(q, func(name string) bool {
 			if !seen[name] {
 				seen[name] = true
 				out = append(out, prefix+strings.Clone(name))
