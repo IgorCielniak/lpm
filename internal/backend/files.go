@@ -1,6 +1,7 @@
 package backend
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"os"
@@ -48,9 +49,10 @@ func LoadFileLists(p config.Paths, src string) ([]string, bool) {
 // Commands maps a command name to the packages providing it.
 type Commands map[string][]string
 
-// CommandsPath is where a source's command index is cached.
+// CommandsPath is where a source's command index is cached: sorted lines
+// "command\tpkg pkg…", binary-searched in place by LookupCommand.
 func CommandsPath(p config.Paths, src string) string {
-	return filepath.Join(p.IndexDir(), src+".cmds")
+	return filepath.Join(p.IndexDir(), src+".cmdx")
 }
 
 var cmdDirs = []string{"usr/bin/", "bin/", "usr/sbin/", "sbin/", "usr/games/", "usr/local/bin/",
@@ -101,22 +103,93 @@ func IndexCommands(ix *pkg.Index) Commands {
 
 // SaveCommands writes the command index.
 func SaveCommands(p config.Paths, src string, c Commands) error {
+	cmds := make([]string, 0, len(c))
 	for k := range c {
-		sort.Strings(c[k])
+		if k != "" && !strings.ContainsAny(k, "\t\n") {
+			cmds = append(cmds, k)
+		}
 	}
-	return pkg.SaveGob(CommandsPath(p, src), c)
+	sort.Strings(cmds)
+	var b strings.Builder
+	for _, k := range cmds {
+		pk := append([]string(nil), c[k]...)
+		sort.Strings(pk)
+		b.WriteString(k)
+		b.WriteByte('\t')
+		b.WriteString(strings.Join(pk, " "))
+		b.WriteByte('\n')
+	}
+	path := CommandsPath(p, src)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, []byte(b.String()), 0o644); err != nil {
+		return err
+	}
+	os.Remove(filepath.Join(p.IndexDir(), src+".cmds")) // older gob format
+	return os.Rename(tmp, path)
 }
 
-// LoadCommands reads a command index (nil if missing).
+// HasCommands reports whether a command index exists for src.
+func HasCommands(p config.Paths, src string) bool {
+	_, err := os.Stat(CommandsPath(p, src))
+	return err == nil
+}
+
+// LookupCommand returns the packages of src shipping cmd; ok is false when
+// there is no command index.
+func LookupCommand(p config.Paths, src, cmd string) (pkgs []string, ok bool) {
+	data, err := os.ReadFile(CommandsPath(p, src))
+	if err != nil {
+		return nil, false
+	}
+	if rest, found := lookupLine(data, cmd); found {
+		return strings.Fields(string(rest)), true
+	}
+	return nil, true
+}
+
+// lookupLine binary-searches sorted "key\tvalue\n" lines for key.
+func lookupLine(data []byte, key string) ([]byte, bool) {
+	lo, hi := 0, len(data)
+	for lo < hi {
+		mid := (lo + hi) / 2
+		start := bytes.LastIndexByte(data[:mid], '\n') + 1
+		if start < lo {
+			start = lo
+		}
+		end := bytes.IndexByte(data[start:], '\n')
+		if end < 0 {
+			end = len(data)
+		} else {
+			end += start
+		}
+		line := data[start:end]
+		k, v, _ := bytes.Cut(line, []byte{'\t'})
+		switch c := strings.Compare(key, string(k)); {
+		case c == 0:
+			return v, true
+		case c < 0:
+			hi = start
+		default:
+			lo = end + 1
+		}
+	}
+	return nil, false
+}
+
+// LoadCommands reads a whole command index (nil if missing).
 func LoadCommands(p config.Paths, src string) Commands {
-	f, err := os.Open(CommandsPath(p, src))
+	data, err := os.ReadFile(CommandsPath(p, src))
 	if err != nil {
 		return nil
 	}
-	defer f.Close()
-	var c Commands
-	if err := gobDecode(f, &c); err != nil {
-		return nil
+	c := Commands{}
+	for _, line := range strings.Split(string(data), "\n") {
+		if k, v, ok := strings.Cut(line, "\t"); ok {
+			c[k] = strings.Fields(v)
+		}
 	}
 	return c
 }
