@@ -15,6 +15,8 @@ package pkg
 //	          open-addressing hash table (FNV-1a, linear probing; count 0 =
 //	          empty), then u32 count, record ids
 //	essential: u32 count, record ids
+//	search:   u32 offsets[names+1] into a blob of "name\0description\n" per
+//	          names-table entry, ASCII lower-cased, then the blob itself
 //
 // Records of one name are adjacent and newest first, so Lookup returns a
 // slice range.
@@ -38,7 +40,11 @@ import (
 	"github.com/IgorCielniak/lpm/internal/version"
 )
 
-var lixMagic = []byte("LPMIX\x03\n")
+// lixMagic is "LPMIX", the format version, "\n". Versions only ever append
+// sections, so a reader accepts every version from lixMinVersion on.
+var lixMagic = []byte("LPMIX\x04\n")
+
+const lixMinVersion = 3
 
 type lixWriter struct {
 	buf  []byte
@@ -281,6 +287,21 @@ func WriteLix(ix *Index, path string) error {
 	for _, r := range essential {
 		u(r)
 	}
+	// search blob
+	var blob []byte
+	soff := make([]uint32, 0, len(names)+1)
+	for _, n := range names {
+		soff = append(soff, uint32(len(blob)))
+		blob = appendLower(blob, w.strs[n.name])
+		blob = append(blob, 0)
+		blob = appendLower(blob, w.strs[n.desc])
+		blob = append(blob, '\n')
+	}
+	soff = append(soff, uint32(len(blob)))
+	for _, o := range soff {
+		u(o)
+	}
+	out.Write(blob)
 	if err := out.Flush(); err != nil {
 		f.Close()
 		return err
@@ -306,6 +327,9 @@ type lixView struct {
 	prov      []byte // hash table: nProv slots of 12 bytes
 	provList  []byte
 	essential []byte
+	version   byte
+	searchOff []byte // (nNames+1) u32 offsets into search
+	search    []byte // lower-cased "name\0desc\n" per names-table entry
 
 	mu    sync.Mutex
 	cache map[uint32]*Package
@@ -359,9 +383,11 @@ func parseLix(data []byte) (ix *Index, err error) {
 			ix, err = nil, errBadLix
 		}
 	}()
-	if !bytes.HasPrefix(data, lixMagic) {
+	if len(data) < len(lixMagic) || !bytes.HasPrefix(data, lixMagic[:5]) || data[6] != '\n' ||
+		data[5] < lixMinVersion || data[5] > lixMagic[5] {
 		return nil, errBadLix
 	}
+	ver := data[5]
 	p := len(lixMagic)
 	readStr := func() string {
 		n := int(binary.LittleEndian.Uint32(data[p:]))
@@ -406,9 +432,20 @@ func parseLix(data []byte) (ix *Index, err error) {
 	ne := int(binary.LittleEndian.Uint32(data[p:]))
 	p += 4
 	v.essential = data[p : p+ne*4]
+	p += ne * 4
+	if ver >= 4 {
+		v.searchOff = data[p : p+(v.nNames+1)*4]
+		p += (v.nNames + 1) * 4
+		v.search = data[p : p+int(u32(v.searchOff, v.nNames))]
+	}
+	v.version = ver
 	ix.view = v
 	return ix, nil
 }
+
+// OldFormat reports whether ix was read from an index file written in an
+// older (still readable) format version; rewriting it enables newer sections.
+func (ix *Index) OldFormat() bool { return ix.view != nil && ix.view.version < lixMagic[5] }
 
 type recReader struct {
 	v *lixView
@@ -614,4 +651,120 @@ func (ix *Index) Essentials() []*Package {
 		}
 	}
 	return out
+}
+
+func appendLower(b []byte, s string) []byte {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c >= 'A' && c <= 'Z' {
+			c += 32
+		} else if c == '\n' || c == 0 {
+			c = ' ' // keep entry separators unambiguous
+		}
+		b = append(b, c)
+	}
+	return b
+}
+
+// EachMatch calls fn for every package name whose name or newest
+// description contains q, ignoring ASCII case (q must be lower case), with
+// the newest version. A lazily loaded index answers with one scan of a
+// contiguous lower-cased blob. fn returns false to stop.
+func (ix *Index) EachMatch(q string, fn func(name, version, desc string) bool) {
+	v := ix.view
+	if v == nil || v.search == nil || strings.ContainsAny(q, "\x00\n") { // no blob, or separators in q: compare per entry
+		ix.EachName(func(name, ver, desc string) bool {
+			if containsLower(name, q) || containsLower(desc, q) {
+				return fn(name, ver, desc)
+			}
+			return true
+		})
+		return
+	}
+	if q == "" {
+		ix.EachName(fn)
+		return
+	}
+	blob := unsafe.String(unsafe.SliceData(v.search), len(v.search))
+	rare := rarestByte(q)
+	for pos := 0; pos < len(blob); {
+		k := indexAnchored(blob[pos:], q, rare)
+		if k < 0 {
+			return
+		}
+		hit := pos + k
+		// the entry containing the hit: last offset <= hit
+		i := sort.Search(v.nNames, func(i int) bool { return int(u32(v.searchOff, i+1)) > hit })
+		if i >= v.nNames {
+			return
+		}
+		if !fn(v.str(u32(v.names, i*5)), v.str(u32(v.names, i*5+3)), v.str(u32(v.names, i*5+4))) {
+			return
+		}
+		pos = int(u32(v.searchOff, i+1)) // continue with the next entry
+	}
+}
+
+func containsLower(s, q string) bool {
+	if len(q) > len(s) {
+		return false
+	}
+	for i := 0; i+len(q) <= len(s); i++ {
+		j := 0
+		for ; j < len(q); j++ {
+			c := s[i+j]
+			if c >= 'A' && c <= 'Z' {
+				c += 32
+			}
+			if c != q[j] {
+				break
+			}
+		}
+		if j == len(q) {
+			return true
+		}
+	}
+	return false
+}
+
+// byteRank orders bytes by how common they are in package names and
+// descriptions (higher = more common), roughly English letter frequency.
+var byteRank = func() (r [256]byte) {
+	for i := range r {
+		r[i] = 1 // punctuation, digits, non-ASCII: rare
+	}
+	common := " etaoinsrlcdhupmgfy-bwvk.x0123456789jqz" // most common first
+	for i := 0; i < len(common); i++ {
+		r[common[i]] = byte(255 - i)
+	}
+	return r
+}()
+
+// rarestByte returns the position of q's least common byte.
+func rarestByte(q string) int {
+	k := 0
+	for i := 1; i < len(q); i++ {
+		if byteRank[q[i]] < byteRank[q[k]] {
+			k = i
+		}
+	}
+	return k
+}
+
+// indexAnchored is strings.Index(s, q), searching for q[k] (a rare byte)
+// with the vectorized IndexByte and verifying around it.
+func indexAnchored(s, q string, k int) int {
+	c := q[k]
+	for i := k; i < len(s); {
+		j := strings.IndexByte(s[i:], c)
+		if j < 0 {
+			return -1
+		}
+		i += j
+		if start := i - k; start+len(q) <= len(s) && s[start:start+len(q)] == q {
+			return start
+		}
+		i++
+	}
+	return -1
 }
