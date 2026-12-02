@@ -167,6 +167,7 @@ func (a *App) installProgram(r *forge.Ref, info *forge.Repo, rel *forge.Release,
 		export.RemoveShims(a.Global, a.Cfg.Paths, "program", key)
 		os.RemoveAll(old.Dir)
 	}
+	a.noteProgram(key, a.Global.Programs[key], rel.Tag)
 	a.Global.Programs[key] = &db.Program{Key: key, Version: rel.Tag, Dir: dir, Commands: cmds, Asset: asset.Name, Installed: time.Now()}
 	res := export.ProgramShims(a.Global, a.Cfg.Paths, a.Cfg.Settings.ExportMode, key, cmds, a.Opts.Bool("force-export"))
 	a.reportExport(res, key)
@@ -341,6 +342,7 @@ func (a *App) removeProgram(key string) error {
 	if err := os.RemoveAll(pr.Dir); err != nil {
 		return err
 	}
+	a.noteProgram(key, pr, "")
 	delete(a.Global.Programs, key)
 	return a.saveGlobal()
 }

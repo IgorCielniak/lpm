@@ -164,6 +164,7 @@ func cmdRemove(a *App) error {
 		if err := r.Run("remove", natives...); err != nil {
 			return err
 		}
+		a.noteNative("remove", natives)
 		for _, n := range natives {
 			delete(a.Global.Native, n)
 		}
