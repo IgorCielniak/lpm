@@ -68,13 +68,30 @@ Status of the roadmap in ROADMAP.md. Updated as work lands.
 - Fixes: rpm cpio hard links (empty files), Fedora merged sbin layout, ldconfig lookup,
   /usr/local in store loader paths, locale generation for stores without compiled locales.
 
+## Since then (2026-12-02, fourth round: self-update and speed)
+- `lpm self-update`: newest GitHub release binary (SHA256SUMS-verified, test-run, atomic
+  swap, `--rollback`) or `--source` build of the newest commit; release and CI workflows.
+- Index format "lix": memory-mapped, records decoded on demand, binary-searched names,
+  hash-table provides. `info`/`install -n` went from ~1.3 s / 430 ms to ~20 ms; search
+  scans names and descriptions in place.
+- Store state split: state.json holds only package records (1.1 MB → 15 KB for a python3
+  store); file lists and scripts load lazily from details.gob; installed.tsv for lookups.
+- Installs: parallel staged extraction, system `xz` when present (3x faster than pure Go),
+  klauspost gzip, all maintainer scripts and triggers in one sandbox start. Fresh
+  python3 (76 packages, cached downloads): 6.2 s → 2.3 s.
+- `lpm update`: repositories fetched and parsed concurrently; rpm primary.xml and deb
+  Packages parsed in chunks on all CPUs (Fedora 4.9 s → 1.9 s).
+- Exported commands: no store state read, bwrap probe cached (28 → 16 ms).
+- Startup: regular expressions compile on first use.
+- Profiling: `LPM_TRACE=1` (phase timings), `LPM_CPUPROFILE=file` (pprof).
+
 ## Open (priority order)
 1. Real-hardware testing: Android/Termux phone and an arm64 board.
 2. Offline end-to-end CLI tests (fixture repos via httptest).
-3. Release pipeline: binaries, checksums, signature, install.sh.
+3. Release pipeline: signature and install.sh (binaries + checksums are done).
 4. Restore file ownership after a takeover is undone.
 5. Harden proot script runs when lpm is real root.
-6. Leaner full indexes; cross-store file dedupe.
+6. Cross-store file dedupe.
 7. Gentoo: /var/db/pkg emulation and pkg_postinst phases.
 8. Source builds: a per-project override file (extra deps, custom steps), AUR PKGBUILDs.
 Ideas are tracked in the "lpm — open work and ideas" doc.
