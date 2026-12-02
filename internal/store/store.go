@@ -452,7 +452,7 @@ func (s *Store) applyFiles(plan *Plan, files map[string]string, o ApplyOpts) err
 		var batch []scriptRun
 		for _, p := range plan.Install {
 			if old := s.State.Packages[p.Name]; old != nil {
-				batch = append(batch, s.scriptsFor(old.Scripts, "pre-remove", upgradeArgs(s.Src.Backend, "pre-remove", old.Pkg.Version, p.Version))...)
+				batch = append(batch, s.scriptsFor(old.Pkg.Name, old.Scripts, "pre-remove", upgradeArgs(s.Src.Backend, "pre-remove", old.Pkg.Version, p.Version))...)
 			}
 		}
 		s.runBatch(batch)
@@ -540,10 +540,10 @@ func (s *Store) applyFiles(plan *Plan, files map[string]string, o ApplyOpts) err
 	if !o.NoScripts {
 		for _, it := range post {
 			nv := it.inst.Pkg.Version
-			runs := s.scriptsFor(it.inst.Scripts, it.phase, upgradeArgs(s.Src.Backend, it.phase, it.oldVer, nv))
+			runs := s.scriptsFor(it.inst.Pkg.Name, it.inst.Scripts, it.phase, upgradeArgs(s.Src.Backend, it.phase, it.oldVer, nv))
 			if len(runs) == 0 && it.phase == "post-upgrade" {
 				// formats without a separate upgrade script are told via arguments
-				runs = s.scriptsFor(it.inst.Scripts, "post-install", upgradeArgs(s.Src.Backend, "post-install", it.oldVer, nv))
+				runs = s.scriptsFor(it.inst.Pkg.Name, it.inst.Scripts, "post-install", upgradeArgs(s.Src.Backend, "post-install", it.oldVer, nv))
 			}
 			batch = append(batch, runs...)
 		}
