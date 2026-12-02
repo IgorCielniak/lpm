@@ -392,7 +392,7 @@ func cmdRollback(a *App) error {
 		export.RemoveShims(a.Global, a.Cfg.Paths, s.Name, n)
 		export.RemoveDesktop(a.Global, s.Name, n)
 	}
-	if err := st.ApplyCached(plan, store.ApplyOpts{NoScripts: a.Opts.Bool("no-scripts")}); err != nil {
+	if err := st.ApplyCached(plan, store.ApplyOpts{NoScripts: a.Opts.Bool("no-scripts"), Op: "rollback"}); err != nil {
 		return err
 	}
 	for _, inst := range st.State.Packages {
