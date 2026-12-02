@@ -30,7 +30,7 @@ func src(t *testing.T, name string) *config.Source {
 }
 
 func TestLive(t *testing.T) {
-	names := []string{"alpine", "debian", "ubuntu", "termux", "arch", "fedora", "void"}
+	names := []string{"alpine", "debian", "ubuntu", "termux", "arch", "fedora", "void", "opensuse", "gentoo"}
 	if v := os.Getenv("LPM_LIVE"); v != "" {
 		names = []string{v}
 	}
@@ -50,9 +50,18 @@ func TestLive(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Logf("%s: %d packages", n, len(ix.Packages))
-			jq := ix.Newest("jq")
+			want := "jq"
+			if n == "gentoo" {
+				want = "tmux" // the binhost carries no jq
+			}
+			jq := ix.Newest(want)
 			if jq == nil {
-				t.Fatal("no jq")
+				if pr := ix.Providers(want); len(pr) > 0 { // gentoo: category/name
+					jq = pr[0]
+				}
+			}
+			if jq == nil {
+				t.Fatalf("no %s", want)
 			}
 			t.Logf("%+v", *jq)
 			dest := backend.CacheFile(p, s.Name, jq)
@@ -66,12 +75,12 @@ func TestLive(t *testing.T) {
 			}
 			found := false
 			for _, e := range ex.Entries {
-				if filepath.Base(e.Path) == "jq" && e.Kind == 'f' {
+				if filepath.Base(e.Path) == want && e.Kind == 'f' {
 					found = true
 				}
 			}
 			if !found {
-				t.Errorf("jq binary not extracted: %v", ex.Entries)
+				t.Errorf("%s binary not extracted: %v", want, ex.Entries)
 			}
 			t.Logf("%d entries, %d scripts", len(ex.Entries), len(ex.Scripts))
 		})
