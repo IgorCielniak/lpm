@@ -429,12 +429,7 @@ func cmdInfo(a *App) error {
 				continue
 			}
 			found = true
-			var inst *store.Installed
-			if store.Exists(a.Cfg.Paths, s.Name) {
-				if st, err := store.Open(a.Env, s); err == nil {
-					inst = st.State.Packages[p.Name]
-				}
-			}
+			inst := a.installedRow(s, p.Name)
 			if a.Opts.Bool("json") {
 				all = append(all, map[string]any{"package": p, "installed": inst != nil})
 				continue
@@ -512,10 +507,33 @@ func (a *App) migrateStores(srcs []*config.Source) {
 		if !store.Exists(a.Cfg.Paths, s.Name) {
 			continue
 		}
-		if st, err := store.Open(a.Env, s); err == nil && st.NeedsMigration() {
+		rows, ok := store.InstalledList(a.Cfg.Paths, s.Name)
+		oldTSV := !ok || (len(rows) > 0 && rows[0].Time.IsZero()) // before the install-time column
+		if st, err := store.Open(a.Env, s); err == nil && (oldTSV || st.NeedsMigration()) {
 			if err := st.Save(); err != nil {
 				a.Env.Logf("%s: migrating store state: %v", s.Name, err)
 			}
 		}
 	}
+}
+
+// installedRow returns what info shows about an installed package, from
+// installed.tsv when it has the install time, else from the store state.
+func (a *App) installedRow(s *config.Source, name string) *store.Installed {
+	if rows, ok := store.InstalledList(a.Cfg.Paths, s.Name); ok {
+		i := sort.Search(len(rows), func(i int) bool { return rows[i].Name >= name })
+		if i == len(rows) || rows[i].Name != name {
+			return nil
+		}
+		if r := rows[i]; !r.Time.IsZero() {
+			return &store.Installed{Pkg: &pkg.Package{Name: r.Name, Version: r.Version}, Explicit: r.Explicit, Time: r.Time}
+		}
+	}
+	if !store.Exists(a.Cfg.Paths, s.Name) {
+		return nil
+	}
+	if st, err := store.Open(a.Env, s); err == nil {
+		return st.State.Packages[name]
+	}
+	return nil
 }
