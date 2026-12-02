@@ -177,6 +177,10 @@ func Main(args []string) int {
 		}
 	}
 	fetch.Version = Version
+	for len(args) > 0 && args[0] == "--offline" { // global flag before the command
+		os.Setenv("LPM_OFFLINE", "1")
+		args = args[1:]
+	}
 	if len(args) == 0 {
 		usage()
 		return 0
@@ -197,8 +201,7 @@ func Main(args []string) int {
 	}
 	c := findCommand(name)
 	if c == nil {
-		ui.Error("unknown command %q (see `lpm help`)", name)
-		return 2
+		return runPlugin(name, args[1:]) // lpm-<name> on PATH
 	}
 	fl, err := parseFlags(args[1:], c.stop)
 	if err != nil {
@@ -255,7 +258,7 @@ func newApp(fl *Flags) (*App, error) {
 	ui.Quiet = fl.Bool("q", "quiet")
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	_ = cancel
-	env := &backend.Env{Fetch: fetch.New(), Paths: cfg.Paths, Parallel: cfg.Settings.Parallel, Log: os.Stderr,
+	env := &backend.Env{Fetch: newFetch(cfg, fl), Paths: cfg.Paths, Parallel: cfg.Settings.Parallel, Log: os.Stderr,
 		Verbose: fl.Bool("v", "verbose")}
 	runtime.ExtraProot = filepath.Join(cfg.Paths.Data, "tools", "proot")
 	runtime.ProbeCache = filepath.Join(cfg.Paths.Cache, "bwrap-probe")
@@ -425,7 +428,8 @@ Global options:
   -y, --yes        answer yes to prompts      -q, --quiet     less output
   -v, --verbose    more output                 -n, --dry-run   show what would happen
   -s, --source S   restrict to source(s)        --no-color      disable colours
-
-Run 'lpm help <command>' for details.
+  --offline        never touch the network (cached indexes and packages only)
 `)
+	printPlugins()
+	fmt.Print("\nRun 'lpm help <command>' for details.\n")
 }

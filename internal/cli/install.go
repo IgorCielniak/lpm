@@ -215,6 +215,7 @@ func cmdInstall(a *App) error {
 		if err != nil {
 			return err
 		}
+		a.applyPrefer(&sp, forceNative)
 		if sp.Source == "native" || forceNative {
 			if err := toNative(sp, "", "requested"); err != nil {
 				return err
@@ -280,6 +281,8 @@ func cmdInstall(a *App) error {
 		}
 		addForeign(s, sp)
 	}
+
+	a.refreshStale(order) // auto_update_age
 
 	// Plan foreign transactions.
 	var txs []txn
