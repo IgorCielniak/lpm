@@ -9,13 +9,17 @@ internal/fetch           HTTP: cache, conditional GET, retries, mirrors, paralle
 internal/verify          hashes, OpenPGP (clearsigned/detached), Alpine RSA, embedded keyrings
 internal/version         dpkg / rpm / alpm / apk / xbps version comparison, constraints
 internal/pkg             ecosystem-neutral Package / Index / Summary
-internal/backend         Backend interface + registry; apk deb pacman rpm xbps implementations
+internal/backend         Backend interface + registry; apk deb pacman rpm xbps gentoo implementations,
+                         optional PackageVerifier (signatures) and FileLister (file lists)
+internal/forge           GitHub/GitLab/Codeberg: repo info, languages, releases, asset choice, search
+internal/build           build-system/language detection, pkg-config scanning, toolchain mapping
+internal/hostindex       reads the host package manager's own metadata for merged search
 internal/archive         decompression (gz xz zst bz2), ar, cpio, root-confined tar extraction
 internal/solver          backtracking dependency resolver, reverse deps, reachability
 internal/store           per-source rootfs: install/upgrade/remove, scripts, triggers, conffiles,
                          generations, distro package-DB emulation, sysusers
 internal/runtime         bwrap / proot / direct launchers, ELF interpreter lookup, library paths
-internal/export          command shims, .desktop entries, icons
+internal/export          exports in shim / symlink / alias mode, .desktop entries, icons, shell hooks
 internal/native          host package manager detection and drivers (13 managers), escalation
 internal/route           native-vs-store routing rules, cross-distro package name mapping
 internal/db              JSON state files with atomic writes, flock-based global lock
@@ -67,6 +71,18 @@ directory lists, conffile hashes and maintainer scripts. `generations/N.json` sn
 after every transaction. `runtime/` holds the merged passwd/group bound at run time.
 A non-nil `pending` journal marks an interrupted transaction; the next transaction
 re-installs whatever was not recorded.
+
+## GitHub and source builds
+
+`cli/forge.go`: a forge spec resolves to a release (`forge.LatestRelease`). If
+`forge.PickAsset` finds an asset for this OS/arch/libc, it is downloaded (checksum when
+published), unpacked under `<home>/programs`, its ELF executables are checked against the
+host (machine type, interpreter present) and exported as *programs* (`db.Program`) that run
+directly on the host. Otherwise the source is fetched (tarball, or `git clone --recursive`
+in the store when submodules exist), `build.Detect` produces a plan, the toolchain and
+resolved libraries are installed into the build store, the plan's steps run in the store
+sandbox with `DESTDIR`, and `store.InstallTree` records the staged tree as a package
+(section `lpm-build`).
 
 ## Adding things
 

@@ -52,16 +52,29 @@ Status of the roadmap in ROADMAP.md. Updated as work lands.
   packages dropped upstream, partial-state saving, hardlink confinement, script timeouts, no host
   command shadowing, apk `~`, dry-run side effects, fd leak).
 
+## Since then (2026-12-01/02, third round)
+- `home` setting + `lpm setup --home /opt/lpm` (creates the directory with sudo if needed,
+  moves existing data); `bin_dir`.
+- Export modes: shim | symlink (multicall: lpm dispatches on argv[0]) | alias (aliases.sh/fish
+  sourced from shell rc); `lpm setup --export`.
+- GitHub/GitLab/Codeberg: `lpm install github:owner/repo` (prebuilt release asset → host
+  program), `lpm build` (source build in a store: cargo, go, meson, cmake, autotools, make,
+  python, node, zig; pkg-config/CMake/-sys dependency resolution), `lpm info github:…`,
+  `lpm search --github`, upgrades follow releases. Built and ran md4c, nnn, fzf, hexyl.
+- Gentoo binhost backend (GPKG, signed Manifest, SHA-512), opt-in.
+- Holds, `lpm outdated`, command-not-found hook, downgrade protection, portable URL
+  placeholders, self-locating shims, format-correct upgrade script arguments, host package
+  removal only via `native:`.
+- Fixes: rpm cpio hard links (empty files), Fedora merged sbin layout, ldconfig lookup,
+  /usr/local in store loader paths, locale generation for stores without compiled locales.
+
 ## Open (priority order)
 1. Real-hardware testing: Android/Termux phone and an arm64 board.
 2. Offline end-to-end CLI tests (fixture repos via httptest).
 3. Release pipeline: binaries, checksums, signature, install.sh.
-4. Format-correct upgrade arguments for maintainer scripts.
-5. Downgrade protection for unsigned Arch/Void databases.
-6. `lpm remove` should require `native:`/--native for host packages.
-7. Harden proot script runs when lpm is real root.
-8. Restore file ownership after a takeover is undone.
-9. Resolve arch-specific source URLs at run time (portable config).
-10. Self-locating shims; 11. leaner full indexes; 12. cross-store file dedupe.
-Ideas (command-not-found hook, lpm outdated, holds, lockfile, AUR, Flatpak/AppImage, TUI, qemu for
-x86 apps on ARM, more sources, …) are tracked in the "lpm — open work and ideas" doc.
+4. Restore file ownership after a takeover is undone.
+5. Harden proot script runs when lpm is real root.
+6. Leaner full indexes; cross-store file dedupe.
+7. Gentoo: /var/db/pkg emulation and pkg_postinst phases.
+8. Source builds: a per-project override file (extra deps, custom steps), AUR PKGBUILDs.
+Ideas are tracked in the "lpm — open work and ideas" doc.
