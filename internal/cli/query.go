@@ -48,6 +48,7 @@ func cmdUpdate(a *App) error {
 		}
 	}
 	err = a.syncSources(srcs)
+	a.migrateStores(srcs)
 	if a.Opts.Bool("native") {
 		if r, nerr := a.nativeRunner(); nerr == nil {
 			ui.Info("Refreshing %s", r.M.Name)
@@ -482,4 +483,19 @@ func printInfo(p *pkg.Package, inst *store.Installed, s *config.Source) {
 		row("Conflicts", strings.Join(conf, ", "))
 	}
 	fmt.Println()
+}
+
+// migrateStores rewrites stores still in the old single-file state format
+// (file lists inline in state.json) so later read-only commands stay fast.
+func (a *App) migrateStores(srcs []*config.Source) {
+	for _, s := range srcs {
+		if !store.Exists(a.Cfg.Paths, s.Name) {
+			continue
+		}
+		if st, err := store.Open(a.Env, s); err == nil && st.NeedsMigration() {
+			if err := st.Save(); err != nil {
+				a.Env.Logf("%s: migrating store state: %v", s.Name, err)
+			}
+		}
+	}
 }

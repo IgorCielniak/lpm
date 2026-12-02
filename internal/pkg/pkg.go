@@ -27,32 +27,32 @@ func (d Dep) String() string {
 
 // Package is one binary package from a repository.
 type Package struct {
-	Name          string
-	Version       string
-	Arch          string
-	Source        string // lpm source name
-	Repo          string // component / repo inside the source
-	Description   string
-	URL           string
-	License       string
-	Maintainer    string
-	Section       string
-	Groups        []string
-	Size          int64 // download size
-	InstalledSize int64
-	Filename      string // path relative to the repo base URL
-	BaseURL       string // repo base URL the Filename is relative to
-	Checksum      string // "sha256:<hex>" (or sha1/md5/sha512)
-	Depends       []Dep
-	Provides      []version.Constraint
-	Conflicts     []version.Constraint
-	Replaces      []version.Constraint
-	Files         []string // optional file list (for routing / owns)
-	Essential     bool
-	Priority      string
-	Origin        string // source package name
-	MultiArch     string // deb Multi-Arch field
-	Signature     string // detached package signature from the index (pacman %PGPSIG%, base64)
+	Name          string               `json:",omitempty"`
+	Version       string               `json:",omitempty"`
+	Arch          string               `json:",omitempty"`
+	Source        string               `json:",omitempty"` // lpm source name
+	Repo          string               `json:",omitempty"` // component / repo inside the source
+	Description   string               `json:",omitempty"`
+	URL           string               `json:",omitempty"`
+	License       string               `json:",omitempty"`
+	Maintainer    string               `json:",omitempty"`
+	Section       string               `json:",omitempty"`
+	Groups        []string             `json:",omitempty"`
+	Size          int64                `json:",omitempty"` // download size
+	InstalledSize int64                `json:",omitempty"`
+	Filename      string               `json:",omitempty"` // path relative to the repo base URL
+	BaseURL       string               `json:",omitempty"` // repo base URL the Filename is relative to
+	Checksum      string               `json:",omitempty"` // "sha256:<hex>" (or sha1/md5/sha512)
+	Depends       []Dep                `json:",omitempty"`
+	Provides      []version.Constraint `json:",omitempty"`
+	Conflicts     []version.Constraint `json:",omitempty"`
+	Replaces      []version.Constraint `json:",omitempty"`
+	Files         []string             `json:",omitempty"` // optional file list (for routing / owns)
+	Essential     bool                 `json:",omitempty"`
+	Priority      string               `json:",omitempty"`
+	Origin        string               `json:",omitempty"` // source package name
+	MultiArch     string               `json:",omitempty"` // deb Multi-Arch field
+	Signature     string               `json:",omitempty"` // detached package signature from the index (pacman %PGPSIG%, base64)
 }
 
 // ProvideKeys returns every name p provides besides its own: explicit
