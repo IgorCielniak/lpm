@@ -33,6 +33,9 @@ func init() {
 }
 
 func cmdUpdate(a *App) error {
+	if err := a.offline("update indexes"); err != nil {
+		return err
+	}
 	srcs, err := a.sourcesFor()
 	if err != nil {
 		return err
@@ -61,6 +64,9 @@ func cmdUpdate(a *App) error {
 }
 
 func (a *App) syncSources(srcs []*config.Source) error {
+	if err := a.offline("download package indexes"); err != nil {
+		return err
+	}
 	type res struct {
 		src       *config.Source
 		n         int
@@ -334,7 +340,7 @@ func cmdSearch(a *App) error {
 		hits = hits[:limit]
 	}
 	if a.Opts.Bool("json") {
-		var out []map[string]any
+		out := []map[string]any{}
 		for _, h := range hits {
 			out = append(out, map[string]any{"source": h.p.Source, "name": h.p.Name, "version": h.p.Version,
 				"description": h.p.Description, "installed": h.inst})
@@ -379,7 +385,7 @@ func cmdInfo(a *App) error {
 	if len(a.Opts.Pos) == 0 {
 		return errors.New("usage: lpm info <package>")
 	}
-	var all []any
+	all := []any{}
 	found := false
 	for _, arg := range a.Opts.Pos {
 		if r, ok := forge.Parse(arg); ok {
@@ -436,7 +442,7 @@ func cmdInfo(a *App) error {
 				}
 			}
 			if a.Opts.Bool("json") {
-				all = append(all, map[string]any{"package": p, "installed": inst != nil})
+				all = append(all, infoJSON(s, p, inst)) // stable field names (integrate.go)
 				continue
 			}
 			printInfo(p, inst, s)
