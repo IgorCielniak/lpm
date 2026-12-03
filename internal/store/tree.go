@@ -21,6 +21,16 @@ func (i *Installed) IsBuilt() bool { return i.Pkg.Section == BuildSection }
 // InstallTree moves a staged install tree (DESTDIR) into the store and
 // records it as package p, replacing an earlier build of the same name.
 func (s *Store) InstallTree(stage string, p *pkg.Package) (*Installed, error) {
+	var inst *Installed
+	err := s.transaction("build", &Plan{Install: []*pkg.Package{p}}, func() error {
+		var err error
+		inst, err = s.installTreeTx(stage, p)
+		return err
+	})
+	return inst, err
+}
+
+func (s *Store) installTreeTx(stage string, p *pkg.Package) (*Installed, error) {
 	if err := s.LoadDetails(); err != nil {
 		return nil, err
 	}

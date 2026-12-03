@@ -605,6 +605,28 @@ func (ix *Index) EachName(fn func(name, version, desc string) bool) {
 	}
 }
 
+// EachPrefix calls fn for every package name starting with prefix, in
+// sorted order, until fn returns false. The name may point into the mapped
+// index: clone it to keep it.
+func (ix *Index) EachPrefix(prefix string, fn func(name string) bool) {
+	if v := ix.view; v != nil {
+		i := sort.Search(v.nNames, func(i int) bool { return v.str(u32(v.names, i*5)) >= prefix })
+		for ; i < v.nNames; i++ {
+			n := v.str(u32(v.names, i*5))
+			if !strings.HasPrefix(n, prefix) || !fn(n) {
+				return
+			}
+		}
+		return
+	}
+	ix.EachName(func(n, _, _ string) bool {
+		if !strings.HasPrefix(n, prefix) {
+			return n < prefix
+		}
+		return fn(n)
+	})
+}
+
 // Len is the number of packages (all versions).
 func (ix *Index) Len() int {
 	if ix.view != nil {

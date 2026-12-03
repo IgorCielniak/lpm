@@ -148,3 +148,35 @@ func TestIndexAnchored(t *testing.T) {
 		}
 	}
 }
+
+func TestEachPrefix(t *testing.T) {
+	ix := &Index{}
+	for _, n := range []string{"rip", "ripgrep", "ripgrep-all", "rpm", "abc", "ri"} {
+		ix.Packages = append(ix.Packages, &Package{Name: n, Version: "1"})
+	}
+	path := filepath.Join(t.TempDir(), "x.lix")
+	if err := WriteLix(ix, path); err != nil {
+		t.Fatal(err)
+	}
+	lx, err := OpenLix(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []*Index{ix, lx} {
+		var got []string
+		c.EachPrefix("rip", func(n string) bool { got = append(got, n); return true })
+		if strings.Join(got, ",") != "rip,ripgrep,ripgrep-all" {
+			t.Fatalf("got %v", got)
+		}
+		got = nil
+		c.EachPrefix("rip", func(n string) bool { got = append(got, n); return len(got) < 2 })
+		if len(got) != 2 {
+			t.Fatalf("early stop: %v", got)
+		}
+		got = nil
+		c.EachPrefix("zz", func(n string) bool { got = append(got, n); return true })
+		if got != nil {
+			t.Fatalf("zz: %v", got)
+		}
+	}
+}

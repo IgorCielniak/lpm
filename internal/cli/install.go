@@ -27,12 +27,19 @@ func init() {
   lpm install htop arch:neovim native:nvidia-dkms
   lpm install github:BurntSushi/ripgrep     prebuilt release binary (else a source build)
   lpm install github:owner/repo --build      always build from source (see 'lpm help build')
+  lpm install aur:yay [--review]            build from the AUR inside an Arch store
+  lpm install flatpak:gimp                  Flatpak app (ID or name; host flatpak, or one lpm keeps)
+  lpm install appimage:obsidian             AppImage from AppImageHub (GitHub releases)
+  lpm install ./App.AppImage [--extract]    a local AppImage (--extract: unpack, no FUSE needed)
 
 Bare names are routed automatically:
   * system packages (kernels, drivers, firmware, services, …) go to the native package manager
   * with prefer_native = true, names the native manager knows go there too
   * otherwise the highest-priority source that has the package wins
-Use source:name to pick a source, native:name to force the host manager.`,
+Use source:name to pick a source, native:name to force the host manager.
+
+AUR, Flatpak and AppImage installs are documented in docs/features/aur-flatpak-appimage.md;
+--as NAME exports a Flatpak or AppImage under another command name.`,
 		run: cmdInstall})
 }
 
@@ -148,6 +155,15 @@ func cmdInstall(a *App) error {
 	if len(a.Opts.Pos) == 0 {
 		return errors.New("usage: lpm install <package...>")
 	}
+	if ext, rest := splitExt(a.Opts.Pos); len(ext) > 0 { // aur:, flatpak:, appimage:, ./x.AppImage
+		if err := a.installExt(ext); err != nil {
+			return err
+		}
+		if len(rest) == 0 {
+			return nil
+		}
+		a.Opts.Pos = rest
+	}
 	if forgeArgs, rest := splitForge(a.Opts.Pos); len(forgeArgs) > 0 {
 		if err := cmdForge(a, forgeArgs); err != nil {
 			return err
@@ -211,10 +227,18 @@ func cmdInstall(a *App) error {
 		}
 	}
 	for _, arg := range a.Opts.Pos {
+		if s, sp, ok, err := a.localSpec(arg); ok || err != nil { // ./file.deb etc.
+			if err != nil {
+				return err
+			}
+			addForeign(s, sp)
+			continue
+		}
 		sp, err := a.spec(arg)
 		if err != nil {
 			return err
 		}
+		a.applyPrefer(&sp, forceNative)
 		if sp.Source == "native" || forceNative {
 			if err := toNative(sp, "", "requested"); err != nil {
 				return err
@@ -262,7 +286,7 @@ func cmdInstall(a *App) error {
 			if hint := a.commandHint(sp.Name, srcs); hint != "" {
 				return fmt.Errorf("package %q not found; %s", sp.Name, hint)
 			}
-			return fmt.Errorf("package %q not found (try `lpm search %s` or `lpm provides %s`)", sp.Name, sp.Name, sp.Name)
+			return fmt.Errorf("package %q not found%s (try `lpm search %s` or `lpm provides %s`)", sp.Name, a.didYouMean(sp.Name, srcs), sp.Name, sp.Name)
 		}
 		if p.Name != sp.Name {
 			ui.Info("%s is provided by %s:%s", sp.Name, s.Name, p.Name)
@@ -280,6 +304,8 @@ func cmdInstall(a *App) error {
 		}
 		addForeign(s, sp)
 	}
+
+	a.refreshStale(order) // auto_update_age
 
 	// Plan foreign transactions.
 	var txs []txn
@@ -305,7 +331,7 @@ func cmdInstall(a *App) error {
 		st.AllowDowngrade = a.Opts.Bool("allow-downgrade")
 		plan, err := st.PlanInstall(ix, reqs, false)
 		if err != nil {
-			return fmt.Errorf("%s: %w", name, err)
+			return fmt.Errorf("%s: %w%s", name, err, a.missingHint(ix, fr.specs))
 		}
 		// already-installed explicit requests that need no change: just mark
 		// explicit (not in a dry run)
@@ -377,7 +403,7 @@ func cmdInstall(a *App) error {
 			}
 		}
 		if totalDL > 0 {
-			fmt.Printf("\nTotal download: %s\n", ui.Bold(fetch.HumanSize(totalDL)))
+			fmt.Printf("\nTotal download: %s%s\n", ui.Bold(fetch.HumanSize(totalDL)), diskNote(txsDelta(txs)))
 		}
 	}
 	if !ui.Quiet {
@@ -407,7 +433,7 @@ func cmdInstall(a *App) error {
 			continue
 		}
 		start := time.Now()
-		if err := t.st.Apply(a.Ctx, t.plan, opts); err != nil {
+		if err := a.applyPlan(t.st, t.plan, opts); err != nil {
 			return fmt.Errorf("%s: %w", t.st.Src.Name, err)
 		}
 		if !opts.DownloadOnly {
@@ -440,6 +466,7 @@ func cmdInstall(a *App) error {
 		if err := r.Run("install", names...); err != nil {
 			return err
 		}
+		a.noteNative("install", names)
 		for _, n := range natives {
 			a.Global.Native[n.name] = &db.NativeRecord{Name: n.name, Manager: r.M.Name, Requested: n.asked, Time: time.Now()}
 		}

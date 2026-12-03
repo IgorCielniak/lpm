@@ -588,3 +588,9 @@ func probeBwrap(p string) bool {
 	}
 	return ok
 }
+
+// BwrapPath returns the host's bubblewrap and whether it works here.
+func BwrapPath() (string, bool) {
+	detect()
+	return bwrapPath, bwrapOK
+}

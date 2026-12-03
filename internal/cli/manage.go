@@ -23,7 +23,7 @@ func init() {
 		run:  cmdRemove})
 	register(&command{name: "autoremove", lock: true, args: "[-s source]",
 		help: "Remove dependencies no explicitly installed package needs", run: cmdAutoremove})
-	register(&command{name: "upgrade", aliases: []string{"up", "u"}, lock: true, args: "[source...] [--no-native] [--native-only] [-n] [-y]",
+	register(&command{name: "upgrade", aliases: []string{"up", "u"}, lock: true, args: "[source...] [--no-native] [--native-only] [--download-only] [-n] [-y]",
 		help: "Upgrade packages in every store and (with --native or by default) the host system\n\nRun `lpm update` first to fetch new indexes; --refresh does both.",
 		run:  cmdUpgrade})
 }
@@ -70,6 +70,22 @@ func cmdRemove(a *App) error {
 	stores := map[string]*store.Store{}
 	var natives []string
 	for _, arg := range a.Opts.Pos {
+		if kind, name, ok := extSpec(arg); ok {
+			if kind == "aur" {
+				rec := a.Global.AUR[name]
+				if rec == nil {
+					return fmt.Errorf("%s was not built from the AUR by lpm", name)
+				}
+				arg = rec.Store + ":" + name // an AUR package lives in its Arch store
+			} else if key := a.extProgramKey(kind, name); key != "" {
+				if err := a.removeProgram(key); err != nil {
+					return err
+				}
+				continue
+			} else {
+				return fmt.Errorf("%s is not installed", arg)
+			}
+		}
 		if r, ok := forge.Parse(arg); ok && a.Global.Programs[r.Key()] != nil {
 			if err := a.removeProgram(r.Key()); err != nil {
 				return err
@@ -125,6 +141,9 @@ func cmdRemove(a *App) error {
 			for _, n := range t.plan.Remove {
 				fmt.Printf("  %s\t%s %s\n", ui.Red("remove"), n, ui.Dim(t.st.State.Packages[n].Pkg.Version))
 			}
+			if d := sizeDelta(t.st, t.plan); d != 0 {
+				fmt.Printf("  disk: %s\n", ui.Bold(signedSize(d)))
+			}
 		}
 		if len(natives) > 0 {
 			fmt.Printf("%s\n", ui.Bold("native"))
@@ -164,6 +183,7 @@ func cmdRemove(a *App) error {
 		if err := r.Run("remove", natives...); err != nil {
 			return err
 		}
+		a.noteNative("remove", natives)
 		for _, n := range natives {
 			delete(a.Global.Native, n)
 		}
@@ -268,6 +288,7 @@ func cmdAutoremove(a *App) error {
 }
 
 func cmdUpgrade(a *App) error {
+	a.refreshStaleStores() // auto_update_age
 	if a.Opts.Bool("refresh", "r") {
 		srcs, _ := a.sourcesFor()
 		var with []*config.Source
@@ -315,13 +336,17 @@ func cmdUpgrade(a *App) error {
 				fmt.Printf("  %-30s %s → %s\n", p.Name, ui.Dim(from), ui.Green(p.Version))
 				dl += p.Size
 			}
-			fmt.Printf("  download: %s\n", fetch.HumanSize(dl))
+			fmt.Printf("  download: %s%s\n", fetch.HumanSize(dl), diskNote(sizeDelta(st, plan)))
 			if a.Opts.Bool("dry-run", "n") || !ui.Confirm("Upgrade "+st.Src.Name+"?") {
 				continue
 			}
 			if err := st.Apply(a.Ctx, plan, store.ApplyOpts{NoScripts: a.Opts.Bool("no-scripts"),
-				Parallel: a.Cfg.Settings.Parallel, Progress: !ui.Quiet}); err != nil {
+				Parallel: a.Cfg.Settings.Parallel, Progress: !ui.Quiet, DownloadOnly: a.Opts.Bool("download-only")}); err != nil {
 				return fmt.Errorf("%s: %w", st.Src.Name, err)
+			}
+			if a.Opts.Bool("download-only") {
+				ui.Info("%s: downloaded %d packages; `lpm upgrade` installs them from the cache", st.Src.Name, len(plan.Install))
+				continue
 			}
 			// refresh exports (new commands may appear)
 			for _, inst := range st.State.Packages {
@@ -332,8 +357,14 @@ func cmdUpgrade(a *App) error {
 			a.saveGlobal()
 		}
 	}
+	if a.Opts.Bool("download-only") { // programs and the host system are not prefetched
+		return nil
+	}
 	if !a.Opts.Bool("native-only") && len(a.Opts.Pos) == 0 && a.Opts.Value("s", "source") == "" && len(a.Global.Programs) > 0 {
 		a.upgradePrograms()
+	}
+	if !a.Opts.Bool("native-only") && len(a.Opts.Pos) == 0 && a.Opts.Value("s", "source") == "" && len(a.Global.AUR) > 0 && !a.Opts.Bool("no-aur") {
+		a.upgradeAUR(a.Opts.Bool("dry-run", "n"))
 	}
 	if !a.Opts.Bool("no-native") && len(a.Opts.Pos) == 0 && a.Opts.Value("s", "source") == "" {
 		r, err := a.nativeRunner()
