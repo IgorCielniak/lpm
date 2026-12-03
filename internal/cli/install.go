@@ -12,6 +12,7 @@ import (
 	"github.com/IgorCielniak/lpm/internal/db"
 	"github.com/IgorCielniak/lpm/internal/export"
 	"github.com/IgorCielniak/lpm/internal/fetch"
+	"github.com/IgorCielniak/lpm/internal/lang"
 	"github.com/IgorCielniak/lpm/internal/pkg"
 	"github.com/IgorCielniak/lpm/internal/route"
 	"github.com/IgorCielniak/lpm/internal/store"
@@ -31,6 +32,9 @@ func init() {
   lpm install flatpak:gimp                  Flatpak app (ID or name; host flatpak, or one lpm keeps)
   lpm install appimage:obsidian             AppImage from AppImageHub (GitHub releases)
   lpm install ./App.AppImage [--extract]    a local AppImage (--extract: unpack, no FUSE needed)
+  lpm install pip:httpie npm:prettier cargo:ripgrep [--in SOURCE]
+                                            from PyPI, npm or crates.io, with pip/npm/cargo
+                                            inside a store (name@version pins a version)
 
 Bare names are routed automatically:
   * system packages (kernels, drivers, firmware, services, …) go to the native package manager
@@ -154,6 +158,20 @@ func (a *App) mapNative(name, fromFamily string) (string, []string) {
 func cmdInstall(a *App) error {
 	if len(a.Opts.Pos) == 0 {
 		return errors.New("usage: lpm install <package...>")
+	}
+	for _, s := range a.Opts.Pos {
+		if _, _, _, ok := lang.Parse(s); !ok && isLangSpec(s) {
+			return fmt.Errorf("%q is not a valid package name", s)
+		}
+	}
+	if langArgs, rest := splitLang(a.Opts.Pos); len(langArgs) > 0 { // pip:, npm:, cargo:
+		if err := a.installLangSpecs(langArgs); err != nil {
+			return err
+		}
+		if len(rest) == 0 {
+			return nil
+		}
+		a.Opts.Pos = rest
 	}
 	if ext, rest := splitExt(a.Opts.Pos); len(ext) > 0 { // aur:, flatpak:, appimage:, ./x.AppImage
 		if err := a.installExt(ext); err != nil {

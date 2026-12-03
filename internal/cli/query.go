@@ -15,6 +15,7 @@ import (
 	"github.com/IgorCielniak/lpm/internal/fetch"
 	"github.com/IgorCielniak/lpm/internal/forge"
 	"github.com/IgorCielniak/lpm/internal/hostindex"
+	"github.com/IgorCielniak/lpm/internal/lang"
 	"github.com/IgorCielniak/lpm/internal/pkg"
 	"github.com/IgorCielniak/lpm/internal/store"
 	"github.com/IgorCielniak/lpm/internal/trace"
@@ -395,6 +396,13 @@ func cmdInfo(a *App) error {
 	all := []any{}
 	found := false
 	for _, arg := range a.Opts.Pos {
+		if kind, name, _, ok := lang.Parse(arg); ok {
+			if err := a.infoLang(kind, name); err != nil {
+				return err
+			}
+			found = true
+			continue
+		}
 		if kind, name, ok := extSpec(arg); ok && kind != "appimage-file" {
 			if err := a.infoExt(kind, name); err != nil {
 				return err

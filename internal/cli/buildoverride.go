@@ -10,6 +10,7 @@ import (
 
 	"github.com/IgorCielniak/lpm/internal/build"
 	"github.com/IgorCielniak/lpm/internal/forge"
+	"github.com/IgorCielniak/lpm/internal/lang"
 	"github.com/IgorCielniak/lpm/internal/ui"
 )
 
@@ -47,16 +48,20 @@ func cmdBuildOverride(a *App) error {
 	if len(a.Opts.Pos) != 1 {
 		return errors.New("usage: lpm build <github:owner/repo | ./dir | …> --override")
 	}
-	r, ok := forge.Parse(a.Opts.Pos[0])
-	if !ok {
-		return fmt.Errorf("%q is not a repository or directory (try github:owner/repo)", a.Opts.Pos[0])
+	var key string
+	if kind, name, _, ok := lang.Parse(a.Opts.Pos[0]); ok {
+		key = lang.Key(kind, name) // pip:, npm:, cargo: packages take deps, tools, env, pre, steps, post
+	} else if r, ok := forge.Parse(a.Opts.Pos[0]); ok {
+		key = r.Key()
+	} else {
+		return fmt.Errorf("%q is not a repository, directory or pip:/npm:/cargo: package", a.Opts.Pos[0])
 	}
-	path := build.UserOverridePath(a.Cfg.Paths.Config, r.Key())
+	path := build.UserOverridePath(a.Cfg.Paths.Config, key)
 	if _, err := os.Stat(path); os.IsNotExist(err) {
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			return err
 		}
-		body := fmt.Sprintf(overrideTemplate, r.Key(), strings.Join(build.Systems, " "))
+		body := fmt.Sprintf(overrideTemplate, key, strings.Join(build.Systems, " "))
 		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
 			return err
 		}
