@@ -38,8 +38,9 @@ set again. Packages installed but not in the lockfile are left alone.`,
 	valueFlags["output"] = true
 }
 
-// lockFormat is the lockfile format version.
-const lockFormat = 1
+// lockFormat is the lockfile format version. 2 also lists dependencies
+// (Dep), so a restore reproduces the whole set; format 1 files are read too.
+const lockFormat = 2
 
 type lockFile struct {
 	Format   int               `json:"format"`
@@ -64,6 +65,7 @@ type lockPkg struct {
 	Version string `json:"version"`
 	Built   bool   `json:"built,omitempty"` // built from source: Name is the repository key
 	AUR     bool   `json:"aur,omitempty"`   // built from the AUR
+	Dep     bool   `json:"dep,omitempty"`   // installed as a dependency
 }
 
 type lockProgram struct {
@@ -76,9 +78,8 @@ func freezeStore(st *store.Store, aurPkgs map[string]*db.AURRecord) lockStore {
 	ls := lockStore{Source: st.Src.Name, Backend: st.Src.Backend, Flavor: st.Src.Flavor, Suite: st.Src.Suite, Packages: []lockPkg{}}
 	for _, n := range st.Names() {
 		i := st.State.Packages[n]
-		if i.Explicit {
-			ls.Packages = append(ls.Packages, lockPkg{Name: n, Version: i.Pkg.Version, Built: i.IsBuilt(), AUR: aurPkgs[n] != nil && aurPkgs[n].Store == st.Src.Name})
-		}
+		ls.Packages = append(ls.Packages, lockPkg{Name: n, Version: i.Pkg.Version, Built: i.IsBuilt(),
+			AUR: aurPkgs[n] != nil && aurPkgs[n].Store == st.Src.Name, Dep: !i.Explicit})
 	}
 	return ls
 }
@@ -184,6 +185,7 @@ func cmdRestore(a *App) error {
 	var specs, problems, extPrograms []string
 	type build struct{ src, key, ref string }
 	var builds []build
+	deps := map[string][]string{} // source → dependencies this restore installs
 	for _, ls := range lf.Stores {
 		src := a.Cfg.Source(ls.Source)
 		if src == nil {
@@ -220,6 +222,24 @@ func cmdRestore(a *App) error {
 			}
 		}
 		for _, p := range ls.Packages {
+			if p.Dep {
+				// pinned like the rest, then marked as a dependency again;
+				// AUR and source-built dependencies come with their parent
+				if installed[p.Name] == p.Version || p.AUR || p.Built {
+					continue
+				}
+				spec, warn, ok := lockSpec(src.Name, p, ix, installed)
+				if warn != "" {
+					ui.Warn("%s", warn) // the solver picks a provider instead
+				}
+				if ok {
+					specs = append(specs, spec)
+					if installed[p.Name] == "" {
+						deps[src.Name] = append(deps[src.Name], p.Name)
+					}
+				}
+				continue
+			}
 			if explicit[p.Name] && installed[p.Name] == p.Version {
 				continue // already as locked
 			}
@@ -269,6 +289,23 @@ func cmdRestore(a *App) error {
 		a.Opts.Bools["allow-downgrade"] = true // the lockfile asks for these versions
 		if err := cmdInstall(a); err != nil {
 			return err
+		}
+		if !dry {
+			for name, ns := range deps {
+				st, err := store.Open(a.Env, a.Cfg.Source(name))
+				if err != nil {
+					return err
+				}
+				var have []string
+				for _, n := range ns {
+					if st.State.Packages[n] != nil {
+						have = append(have, n)
+					}
+				}
+				if _, err := st.SetExplicit(have, false); err != nil {
+					return err
+				}
+			}
 		}
 	}
 	if len(programs) > 0 || len(builds) > 0 {
