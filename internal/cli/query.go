@@ -92,8 +92,9 @@ func (a *App) syncSources(srcs []*config.Source) error {
 			}
 			env := *a.Env // per-source copy: change tracking is per sync
 			env.Force = a.Opts.Bool("force", "f")
-			if lx, err := pkg.OpenLix(backend.IndexPath(a.Cfg.Paths, s.Name)); err != nil || lx.OldFormat() {
-				env.Force = true // missing, unreadable or in an older format
+			if lx, err := pkg.OpenLix(backend.IndexPath(a.Cfg.Paths, s.Name)); err != nil || lx.OldFormat() ||
+				backend.IndexOutdated(a.Cfg.Paths, s.Name, b) {
+				env.Force = true // missing, unreadable, in an older format or parsed by an older parser
 			}
 			end := trace.Span("fetch+parse " + s.Name)
 			ix, err := b.Sync(a.Ctx, &env, s)
@@ -109,6 +110,9 @@ func (a *App) syncSources(srcs []*config.Source) error {
 			} else if err == nil {
 				end := trace.Span("write index " + s.Name)
 				err = backend.SaveIndex(a.Cfg.Paths, ix)
+				if err == nil {
+					err = backend.SaveIndexRevision(a.Cfg.Paths, s.Name, b)
+				}
 				n = len(ix.Packages)
 				end()
 			}

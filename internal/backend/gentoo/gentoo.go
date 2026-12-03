@@ -34,6 +34,9 @@ type Backend struct{}
 
 func (Backend) Name() string { return "gentoo" }
 
+// ParserRevision 2: blockers with USE dependencies are not conflicts.
+func (Backend) ParserRevision() int { return 2 }
+
 func (Backend) BaseSet(*config.Source) []string {
 	// with the tools ebuild phases take for granted (Gentoo's @system has them)
 	return []string{"sys-apps/baselayout", "sys-libs/glibc", "app-shells/bash", "sys-apps/coreutils", "app-misc/ca-certificates",
@@ -226,7 +229,12 @@ func ParseDeps(s string) (deps []pkg.Dep, conflicts []version.Constraint) {
 				continue
 			}
 			if blk {
-				conflicts = append(conflicts, c)
+				// a blocker with a USE dependency (!sys-libs/glibc[vanilla]) only
+				// applies to builds with certain flags; the binhost's builds are
+				// made to fit together, so it is not a conflict here
+				if !strings.Contains(t, "[") {
+					conflicts = append(conflicts, c)
+				}
 			} else {
 				deps = append(deps, pkg.Dep{c})
 			}

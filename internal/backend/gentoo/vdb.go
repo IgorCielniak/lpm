@@ -13,6 +13,12 @@ package gentoo
 // (environment.bz2, which holds the ebuild's and its eclasses' functions)
 // after a prelude defining the helpers portage itself provides (einfo,
 // use, has_version, ver_test, …), then calls the phase function.
+//
+// pkg_preinst runs late: in the post-install script, right before
+// pkg_postinst and in the same shell (eclasses such as xdg pass variables
+// from one to the other), with ${D}/${ED} a hard-link image of the
+// package's files made from CONTENTS; a die there only warns. pkg_config
+// becomes a "config" script that lpm reconfigure runs.
 
 import (
 	"bytes"
@@ -136,14 +142,17 @@ func ebuildScripts(md map[string][]byte) []backend.Script {
 		return nil
 	}
 	defined := " " + mdValue(md, "DEFINED_PHASES") + " "
+	has := func(ph string) bool { return strings.Contains(defined, " "+ph+" ") }
 	var env []byte
 	var out []backend.Script
 	for _, ph := range []struct{ phase, fn, lpm, versionVar string }{
 		{"postinst", "pkg_postinst", "post-install", "REPLACING_VERSIONS"},
 		{"prerm", "pkg_prerm", "pre-remove", "REPLACED_BY_VERSION"},
 		{"postrm", "pkg_postrm", "post-remove", "REPLACED_BY_VERSION"},
+		{"config", "pkg_config", "config", ""},
 	} {
-		if !strings.Contains(defined, " "+ph.phase+" ") {
+		preinst := ph.phase == "postinst" && has("preinst")
+		if !has(ph.phase) && !preinst {
 			continue
 		}
 		if env == nil {
@@ -156,12 +165,20 @@ func ebuildScripts(md map[string][]byte) []backend.Script {
 		}
 		var s strings.Builder
 		s.WriteString("#!/bin/bash\n# written by lpm: runs the ebuild's " + ph.fn + " the way portage would\n")
-		fmt.Fprintf(&s, "EBUILD_PHASE=%s\nEBUILD_PHASE_FUNC=%s\n%s=\"${1-}\"\n", ph.phase, ph.fn, ph.versionVar)
+		fmt.Fprintf(&s, "EBUILD_PHASE=%s\nEBUILD_PHASE_FUNC=%s\n", ph.phase, ph.fn)
+		if ph.versionVar != "" {
+			fmt.Fprintf(&s, "%s=\"${1-}\"\n", ph.versionVar)
+		}
 		s.WriteString(ebuildPrelude)
 		s.WriteString("\n# ---- the build environment\n")
 		s.Write(env)
 		s.WriteString("\n# ---- run the phase\n" + ebuildEpilogue)
-		fmt.Fprintf(&s, "if declare -F %s >/dev/null; then %s; fi\n", ph.fn, ph.fn)
+		if preinst {
+			s.WriteString(preinstRun)
+		}
+		if has(ph.phase) {
+			fmt.Fprintf(&s, "if declare -F %s >/dev/null; then %s; fi\n", ph.fn, ph.fn)
+		}
 		out = append(out, backend.Script{Phase: ph.lpm, Body: s.String()})
 	}
 	return out
@@ -263,6 +280,32 @@ ver_test() {
 		*) die "ver_test: bad operator $op" ;;
 	esac
 }
+`
+
+// preinstRun runs pkg_preinst against an image of the installed files.
+const preinstRun = `if declare -F pkg_preinst >/dev/null; then
+	__lpm_img=$(mktemp -d /tmp/lpm-image.XXXXXX) || __lpm_img=/tmp/lpm-image.$$
+	mkdir -p "$__lpm_img"
+	while IFS= read -r __l; do
+		__t=${__l%% *}; __r=${__l#* }
+		case $__t in
+		dir) mkdir -p "$__lpm_img$__r" ;;
+		obj) __p=${__r% * *}; mkdir -p "$__lpm_img${__p%/*}"
+			ln "$__p" "$__lpm_img$__p" 2>/dev/null || cp -p "$__p" "$__lpm_img$__p" ;;
+		sym) __p=${__r%% -> *}; __d=${__r#* -> }; mkdir -p "$__lpm_img${__p%/*}"
+			ln -s "${__d% *}" "$__lpm_img$__p" ;;
+		esac
+	done < "$__lpm_vdb/$CATEGORY/$PF/CONTENTS"
+	D=$__lpm_img/ ED=$__lpm_img/
+	EBUILD_PHASE=preinst EBUILD_PHASE_FUNC=pkg_preinst
+	__lpm_die=$(declare -f die)
+	die() { ewarn "${CATEGORY}/${PF}: pkg_preinst: $* (ignored)"; return 1; }
+	pkg_preinst
+	eval "$__lpm_die"
+	rm -rf "$__lpm_img"
+	unset D ED __lpm_img __lpm_die __l __t __r __p __d
+	EBUILD_PHASE=postinst EBUILD_PHASE_FUNC=pkg_postinst
+fi
 `
 
 // ebuildEpilogue restores what the environment must not override.

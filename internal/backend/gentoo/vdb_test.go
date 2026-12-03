@@ -57,6 +57,16 @@ declare -x LC_CTYPE="xx_XX.utf8"
 declare -x LANG="xx_XX.utf8"
 declare -x ABI="amd64"
 declare -x LIBDIR_amd64="lib64"
+declare -x CATEGORY="app-misc"
+declare -x PF="tool-1.2.3-r1"
+pkg_preinst () {
+    [[ -f ${ED}${TROOT}/usr/bin/tool && -L ${ED}${TROOT}/usr/bin/t ]] && PRE_SAW=image;
+    false || die "a check failed";
+    PRE_AFTER_DIE=yes
+}
+pkg_config () {
+    echo "config $EBUILD_PHASE_FUNC" >> "$OUT"
+}
 pkg_postinst () {
     echo "postinst REPLACING=${REPLACING_VERSIONS}" > "$OUT";
     use foo && echo "use foo" >> "$OUT";
@@ -73,6 +83,7 @@ pkg_postinst () {
     ver_test 2.0 -lt 1.9 || echo "vt not lt" >> "$OUT";
     echo "root=$ROOT eroot=$EROOT" >> "$OUT";
     echo "libdir $(get_libdir) lc=${LC_CTYPE-unset}" >> "$OUT";
+    echo "preinst ${PRE_SAW-} ${PRE_AFTER_DIE-} D=${D-unset} phase=$EBUILD_PHASE_FUNC" >> "$OUT";
     elog "logged"
 }
 pkg_prerm () {
@@ -97,7 +108,7 @@ func buildGPKG(t *testing.T, dir string) string {
 		"metadata/PF":              "tool-1.2.3-r1\n",
 		"metadata/SLOT":            "0\n",
 		"metadata/USE":             "foo bar\n",
-		"metadata/DEFINED_PHASES":  "compile install postinst prerm\n",
+		"metadata/DEFINED_PHASES":  "compile install preinst postinst prerm config\n",
 		"metadata/environment.bz2": string(envBz),
 	}, nil)
 	image := tarOf(t, map[string]string{
@@ -149,19 +160,25 @@ func TestVDBAndPhases(t *testing.T) {
 	if !owned["var/db/pkg/app-misc/tool-1.2.3-r1/CONTENTS"] || !owned["usr/bin/tool"] {
 		t.Errorf("entries: %v", ex.Entries)
 	}
-	if len(ex.Scripts) != 2 || ex.Scripts[0].Phase != "post-install" || ex.Scripts[1].Phase != "pre-remove" {
+	if len(ex.Scripts) != 3 || ex.Scripts[0].Phase != "post-install" || ex.Scripts[1].Phase != "pre-remove" || ex.Scripts[2].Phase != "config" {
 		t.Fatalf("scripts: %+v", ex.Scripts)
 	}
 
 	// run pkg_postinst as lpm would on an upgrade from 1.2.0
 	fakeVDB := filepath.Join(dir, "vdb")
 	os.MkdirAll(filepath.Join(fakeVDB, "app-shells/bash-5.2_p37"), 0o755)
+	// the package's CONTENTS, with paths into the test root (the image for
+	// pkg_preinst is made from it)
+	os.MkdirAll(filepath.Join(fakeVDB, "app-misc/tool-1.2.3-r1"), 0o755)
+	os.WriteFile(filepath.Join(fakeVDB, "app-misc/tool-1.2.3-r1/CONTENTS"), []byte(
+		"dir "+root+"/usr\ndir "+root+"/usr/bin\nobj "+root+"/usr/bin/tool 0123 1\nsym "+root+"/usr/bin/t -> tool 1\n"), 0o644)
 	out := filepath.Join(dir, "out")
 	script := filepath.Join(dir, "postinst")
 	os.WriteFile(script, []byte(ex.Scripts[0].Body), 0o755)
 	cmd := exec.Command("bash", script, "1.2.0")
-	cmd.Env = []string{"PATH=/usr/bin:/bin", "OUT=" + out, "__lpm_vdb=" + fakeVDB}
-	if b, err := cmd.CombinedOutput(); err != nil || !strings.Contains(string(b), "* logged") || strings.Contains(string(b), "setlocale") {
+	cmd.Env = []string{"PATH=/usr/bin:/bin", "OUT=" + out, "__lpm_vdb=" + fakeVDB, "TROOT=" + root}
+	if b, err := cmd.CombinedOutput(); err != nil || !strings.Contains(string(b), "* logged") || strings.Contains(string(b), "setlocale") ||
+		!strings.Contains(string(b), "a check failed (ignored)") {
 		t.Fatalf("pkg_postinst: %v\n%s", err, b)
 	}
 	got, _ := os.ReadFile(out)
@@ -180,6 +197,7 @@ vt gt
 vt not lt
 root=/ eroot=/
 libdir lib64 lc=unset
+preinst image yes D=unset phase=pkg_postinst
 `
 	if string(got) != want {
 		t.Errorf("pkg_postinst wrote:\n%s\nwant:\n%s", got, want)
@@ -193,5 +211,14 @@ libdir lib64 lc=unset
 	got, _ = os.ReadFile(out)
 	if !strings.HasSuffix(string(got), "prerm 1.3.0\n") {
 		t.Errorf("pkg_prerm wrote:\n%s", got)
+	}
+	os.WriteFile(script, []byte(ex.Scripts[2].Body), 0o755)
+	cmd = exec.Command("bash", script)
+	cmd.Env = []string{"PATH=/usr/bin:/bin", "OUT=" + out}
+	if b, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("pkg_config: %v\n%s", err, b)
+	}
+	if got, _ = os.ReadFile(out); !strings.HasSuffix(string(got), "config pkg_config\n") {
+		t.Errorf("pkg_config wrote:\n%s", got)
 	}
 }

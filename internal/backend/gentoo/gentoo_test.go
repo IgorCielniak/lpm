@@ -40,7 +40,7 @@ func TestParseAtomAndDeps(t *testing.T) {
 	if c.Name != "dev-libs/openssl" {
 		t.Fatalf("usedep atom: %+v", c)
 	}
-	deps, conf := ParseDeps("dev-libs/libevent:0/2.1-7= || ( app-misc/foo >=app-misc/bar-2 ) !app-misc/old ssl? ( dev-libs/openssl ) >=sys-libs/glibc-2.43")
+	deps, conf := ParseDeps("dev-libs/libevent:0/2.1-7= || ( app-misc/foo >=app-misc/bar-2 ) !app-misc/old !sys-libs/glibc[vanilla(+)] ssl? ( dev-libs/openssl ) >=sys-libs/glibc-2.43")
 	var got []string
 	for _, d := range deps {
 		var alts []string
