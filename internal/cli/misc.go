@@ -43,7 +43,13 @@ func init() {
 		help: "Delete a store with everything installed in it", run: cmdDestroy})
 	register(&command{name: "doctor", aliases: []string{"status"}, lock: true, args: "[--fix] [--proot]", help: "Check the environment and show what getod detected\n\n--fix fetches proot when no isolating runtime exists, rewrites shims, adds the bin directory to\nPATH in your shell startup files, removes exports of removed packages and stale temporary files,\nand downloads missing indexes; --proot forces fetching proot.", run: cmdDoctor})
 	register(&command{name: "version", help: "Print the version", run: func(a *App) error {
-		fmt.Printf("getod %s (%s)\n", Version, arch.Host())
+		// a binary still named lpm… (from before the rename) says so: the
+		// v0.2.0 self-update only accepts a new binary printing "lpm …"
+		name := "getod"
+		if strings.HasPrefix(filepath.Base(os.Args[0]), "lpm") {
+			name = "lpm"
+		}
+		fmt.Printf("%s %s (%s)\n", name, Version, arch.Host())
 		return nil
 	}})
 	register(&command{name: "completion", args: "<bash|zsh|fish>", help: "Print a shell completion script", run: cmdCompletion})
