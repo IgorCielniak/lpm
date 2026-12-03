@@ -12,6 +12,13 @@ import (
 // .lpm-build.toml and the user's override file, in a store whose only
 // package is a static busybox.
 func TestBuildOverride(t *testing.T) {
+	sandbox := exec.Command("bwrap", "--ro-bind", "/", "/", "true").Run() == nil
+	if _, err := exec.LookPath("proot"); err == nil {
+		sandbox = true
+	}
+	if !sandbox {
+		t.Skip("builds need a working bubblewrap or proot")
+	}
 	bb, err := exec.LookPath("busybox")
 	if err != nil {
 		t.Skip("needs a static busybox for the build store")
