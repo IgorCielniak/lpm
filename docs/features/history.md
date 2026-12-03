@@ -70,13 +70,14 @@ The lockfile is JSON:
 
 ```json
 {
-  "format": 1,
+  "format": 2,
   "lpm": "0.1.0",
   "arch": "x86_64",
   "created": "2026-12-02T21:30:41Z",
   "stores": [
     {"source": "alpine", "backend": "apk", "flavor": "alpine", "suite": "latest-stable",
      "packages": [{"name": "jq", "version": "1.8.2-r0"},
+                  {"name": "oniguruma", "version": "6.9.10-r0", "dep": true},
                   {"name": "github:owner/tool", "version": "v1.2", "built": true}]}
   ],
   "programs": [{"key": "github:BurntSushi/ripgrep", "version": "14.1.1"}],
@@ -84,8 +85,11 @@ The lockfile is JSON:
 }
 ```
 
-Only explicitly installed packages are listed; dependencies are resolved again on
-restore. With `-s`, programs and the holds of other stores are left out.
+Every installed package is listed; dependencies carry `"dep": true`, so a restore
+reproduces the whole set at the frozen versions, and they stay dependencies (removed
+by `lpm autoremove` once nothing needs them). Format 1 files (lpm ≤ 0.4, explicit
+packages only) are still read; their dependencies are resolved again. With `-s`,
+programs and the holds of other stores are left out.
 
 `restore` installs every listed package at its locked version (`source:name=version`,
 downgrades allowed) through the normal install path, so you see one plan and
@@ -115,8 +119,7 @@ lpm mark <pkg...> --explicit|--dep
 lpm reinstall <pkg...> [--no-scripts] [-n] [-y]
 ```
 
-`mark --explicit` makes a dependency a package you asked for (autoremove keeps it,
-`freeze` lists it); `mark --dep` turns it into a dependency that `lpm autoremove`
+`mark --explicit` makes a dependency a package you asked for (autoremove keeps it); `mark --dep` turns it into a dependency that `lpm autoremove`
 deletes once nothing needs it.
 
 `reinstall` extracts the named packages again at their installed version, from the

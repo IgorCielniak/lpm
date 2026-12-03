@@ -26,7 +26,7 @@ Grouped into five slices that touch mostly separate files. Status: all 50 implem
 13. `lpm undo` — revert the last transaction (roll its store back one generation).
 14. `lpm verify [source:pkg]` — check installed files are present and of the right type.
 15. `lpm check [source]` — dependency consistency: missing dependencies, broken providers.
-16. `lpm freeze [-o lpm.lock]` — lockfile of explicit packages, versions and programs.
+16. `lpm freeze [-o lpm.lock]` — lockfile of installed packages (dependencies marked), versions and programs.
 17. `lpm restore <lockfile>` — install exactly that set (exact versions where still available).
 18. `lpm gc [--keep N]` — prune old generations and cached packages nothing refers to.
 19. `lpm mark <pkg> --explicit|--dep` — change why a package is installed.

@@ -341,7 +341,7 @@ func cmdUpgrade(a *App) error {
 				continue
 			}
 			if err := st.Apply(a.Ctx, plan, store.ApplyOpts{NoScripts: a.Opts.Bool("no-scripts"),
-				Parallel: a.Cfg.Settings.Parallel, Progress: !ui.Quiet, DownloadOnly: a.Opts.Bool("download-only")}); err != nil {
+				Parallel: a.Cfg.Settings.Parallel, Progress: !ui.Quiet, DownloadOnly: a.Opts.Bool("download-only"), Op: "upgrade"}); err != nil {
 				return fmt.Errorf("%s: %w", st.Src.Name, err)
 			}
 			if a.Opts.Bool("download-only") {
