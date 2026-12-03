@@ -96,7 +96,10 @@ lpm search <query> [--exact]        search every enabled source and the host pac
 lpm search --github <query>         search GitHub repositories
 lpm info <pkg>                      details from every source that has it
 lpm install <pkg...>                install (routing explained below)
-lpm install github:owner/repo       prebuilt release binary, else a source build
+lpm install github:owner/repo       prebuilt release binary (or AppImage), else a source build
+lpm install aur:<pkg> [--review]    build from the AUR inside an Arch store
+lpm install flatpak:<app>           Flatpak app (host flatpak, or one lpm keeps in a store)
+lpm install appimage:<app>|./x.AppImage   AppImage from AppImageHub or a local file
 lpm build <github:…|./dir>          build from source in a store (language + build system detected)
 lpm remove <pkg...> [--cascade]     remove, together with dependencies nobody needs
 lpm upgrade [--refresh] [--builds]  upgrade stores, programs, (source builds), then the host
@@ -133,6 +136,7 @@ integration --json  sbom  audit  licenses  hooks  autoupdate  __complete  doctor
 | Settings, sources, mirrors, aliases, plugins | [docs/features/config.md](docs/features/config.md) |
 | Local files, try, x, images, downgrades | [docs/features/workflows.md](docs/features/workflows.md) |
 | JSON output, SBOM, audit, hooks, completion, bundles | [docs/features/integration.md](docs/features/integration.md) |
+| AUR, Flatpak, AppImage | [docs/features/aur-flatpak-appimage.md](docs/features/aur-flatpak-appimage.md) |
 
 Global options (before or after the command): `-y` (yes, or `LPM_YES=1`), `-n` (dry run),
 `-q`, `-v`, `-s source[,source]`, `--json`, `--color=auto|always|never` (`--no-color`,
