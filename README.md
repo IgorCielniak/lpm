@@ -247,7 +247,9 @@ deb = ["libx11-dev"]
 CFLAGS = "-O2 -fcommon"
 ```
 
-`lpm help build` lists every key; a failed build prints the path of the file to create.
+`lpm build github:owner/repo --override` creates your file from a commented template and
+opens it in `$EDITOR`; `lpm help build` lists every key, and a failed build prints the path
+of the file to create.
 
 ## Install location and how commands appear
 

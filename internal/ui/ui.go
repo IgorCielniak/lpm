@@ -19,6 +19,9 @@ var Quiet bool
 // Yes answers prompts automatically.
 var Yes bool
 
+// Interactive reports whether stdin and stdout are terminals.
+func Interactive() bool { return isTTY(os.Stdin) && isTTY(os.Stdout) }
+
 func isTTY(f *os.File) bool {
 	fi, err := f.Stat()
 	return err == nil && fi.Mode()&os.ModeCharDevice != 0
