@@ -560,6 +560,17 @@ func (s *Store) applyFilesTx(plan *Plan, files map[string]string, o ApplyOpts) e
 			batch = append(batch, runs...)
 		}
 	}
+	if s.Src.Backend == "pacman" {
+		changes := make([]hookChange, 0, len(post))
+		for _, it := range post {
+			op := "Install"
+			if it.oldVer != "" {
+				op = "Upgrade"
+			}
+			changes = append(changes, hookChange{it.inst.Pkg.Name, op, it.inst.Files})
+		}
+		batch = append(batch, s.alpmHookRuns(changes)...)
+	}
 	batch = append(batch, s.triggerRuns(false)...)
 	s.runBatch(batch)
 	s.ensureLocalesBatch()
@@ -769,11 +780,16 @@ func (s *Store) removeTx(plan *Plan, o ApplyOpts) error {
 	if err := s.Save(); err != nil {
 		return err
 	}
+	var changes []hookChange
 	for _, n := range plan.Remove {
+		if inst := s.State.Packages[n]; inst != nil && s.Src.Backend == "pacman" {
+			changes = append(changes, hookChange{n, "Remove", inst.Files})
+		}
 		if err := s.removeOne(n, o); err != nil {
 			return err
 		}
 	}
+	s.runBatch(s.alpmHookRuns(changes))
 	s.writeNativeDB(nil)
 	s.State.Pending = nil
 	s.State.Generation++
