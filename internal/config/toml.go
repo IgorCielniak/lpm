@@ -7,8 +7,8 @@ import (
 )
 
 // A tiny TOML subset parser: comments, [table], [[array.of.tables]],
-// key = "str" | 'str' | int | bool | [list of scalars]. Enough for lpm.toml
-// without pulling in a dependency.
+// key = "str" | 'str' | """multi-line""" | '''multi-line''' | int | bool |
+// [list of scalars]. Enough for lpm.toml without pulling in a dependency.
 
 type tomlDoc struct {
 	Tables map[string]map[string]any   // [name]
@@ -48,6 +48,43 @@ func parseTOML(src string) (*tomlDoc, error) {
 			}
 			key := strings.Trim(strings.TrimSpace(line[:eq]), `"`)
 			val := strings.TrimSpace(line[eq+1:])
+			if q := val[:min(3, len(val))]; q == `"""` || q == "'''" {
+				// the raw text after = (comments are part of the string)
+				raw := lines[i][strings.IndexByte(lines[i], '=')+1:]
+				raw = strings.TrimLeft(raw, " \t")[3:]
+				body, rest, ok := strings.Cut(raw, q)
+				start := i
+				if !ok {
+					// a newline right after the opening quotes is dropped
+					if body = raw; strings.TrimSpace(body) == "" {
+						body = ""
+					} else {
+						body += "\n"
+					}
+					for !ok {
+						if i++; i >= len(lines) {
+							return nil, fmt.Errorf("line %d: unterminated %s string", start+1, q)
+						}
+						var part string
+						part, rest, ok = strings.Cut(lines[i], q)
+						body += part
+						if !ok {
+							body += "\n"
+						}
+					}
+				}
+				if r := strings.TrimSpace(stripComment(rest)); r != "" {
+					return nil, fmt.Errorf("line %d: unexpected %q after string", i+1, r)
+				}
+				if q == `"""` {
+					var err error
+					if body, err = unescapeBasic(body); err != nil {
+						return nil, fmt.Errorf("line %d: %v", start+1, err)
+					}
+				}
+				cur[key] = body
+				continue
+			}
 			// multi-line arrays
 			for strings.HasPrefix(val, "[") && !balanced(val) && i+1 < len(lines) {
 				i++
@@ -150,6 +187,45 @@ func parseValue(v string) (any, error) {
 		return nil, fmt.Errorf("unsupported value %q", v)
 	}
 	return n, nil
+}
+
+// unescapeBasic processes the escapes of a """ string.
+func unescapeBasic(s string) (string, error) {
+	var b strings.Builder
+	b.WriteByte('"')
+	for i := 0; i < len(s); i++ {
+		switch c := s[i]; c {
+		case '\\':
+			if i+1 < len(s) {
+				b.WriteByte(c)
+				i++
+				b.WriteByte(s[i])
+			}
+		case '"':
+			b.WriteString(`\"`)
+		case '\n':
+			b.WriteString(`\n`)
+		case '\r':
+		default:
+			b.WriteByte(c)
+		}
+	}
+	b.WriteByte('"')
+	out, err := strconv.Unquote(b.String())
+	if err != nil {
+		return "", fmt.Errorf("bad escape in string")
+	}
+	return out, nil
+}
+
+// ParseTOML parses the TOML subset lpm reads (see parseTOML) into its
+// tables; top-level keys are in the "" table.
+func ParseTOML(src string) (map[string]map[string]any, error) {
+	d, err := parseTOML(src)
+	if err != nil {
+		return nil, err
+	}
+	return d.Tables, nil
 }
 
 func splitTop(s string) []string {

@@ -228,6 +228,27 @@ is installed under `/usr/local` in the store, tracked like a package (remove, ro
 `lpm files`), and its commands are exported. Tested with CMake (md4c), Make + ncurses (nnn),
 Go (fzf) and Rust (hexyl).
 
+When detection gets a project wrong, an override file fixes it for good: the project's own
+`.lpm-build.toml`, or yours (which wins) at `~/.config/lpm/builds/github/owner/repo.toml`.
+It can force the build system, build in a subdirectory, add packages (also per distribution),
+tools, pkg-config modules and environment variables, and replace the build steps or add
+steps before and after them:
+
+```toml
+system = "cmake"
+deps = ["perl"]
+post = 'install -Dm644 doc/tool.1 "$DESTDIR$PREFIX/share/man/man1/tool.1"'
+
+[distro-deps]
+rpm = ["libX11-devel"]
+deb = ["libx11-dev"]
+
+[env]
+CFLAGS = "-O2 -fcommon"
+```
+
+`lpm help build` lists every key; a failed build prints the path of the file to create.
+
 ## Install location and how commands appear
 
 ```sh
@@ -309,7 +330,7 @@ from the download cache.
   the install goes on). Only pkg_postinst, pkg_prerm and pkg_postrm run (pkg_preinst
   and pkg_config do not).
 - Source builds need bubblewrap or proot, and a build-store toolchain that can build the
-  project; unusual build systems need `--with` or a manual `lpm shell <store>`.
+  project; unusual build systems need an override file with their steps.
 - Upgrades refuse to move a package to an older version (a stale or tampered mirror) unless
   `--allow-downgrade` is given.
 - Stores duplicate base libraries (a Debian store with python3 is ~130 MB); `lpm dedupe`

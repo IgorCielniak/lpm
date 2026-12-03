@@ -6,13 +6,15 @@ package build
 import (
 	"bufio"
 	"fmt"
-	"github.com/IgorCielniak/lpm/internal/lazyre"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
+
+	"github.com/IgorCielniak/lpm/internal/lazyre"
 )
 
 // Plan describes how to build a project.
@@ -36,31 +38,51 @@ func read(dir, name string) string {
 }
 
 // Detect inspects a source tree.
-func Detect(dir string) (*Plan, error) {
+func Detect(dir string) (*Plan, error) { return DetectAs(dir, "") }
+
+// Systems are the build systems Detect knows, in the order it tries them.
+var Systems = []string{"cargo", "go", "meson", "cmake", "autotools", "make", "python", "node", "zig"}
+
+// DetectAs is Detect with the build system forced to system ("" detects).
+func DetectAs(dir, system string) (*Plan, error) {
+	if system != "" && !slices.Contains(Systems, system) {
+		return nil, fmt.Errorf("unknown build system %q (one of %s)", system, strings.Join(Systems, ", "))
+	}
+	has := func(sys string, files ...string) bool {
+		if system != "" {
+			return sys == system
+		}
+		for _, f := range files {
+			if exists(dir, f) {
+				return true
+			}
+		}
+		return false
+	}
 	p := &Plan{}
 	switch {
-	case exists(dir, "Cargo.toml"):
+	case has("cargo", "Cargo.toml"):
 		p.System, p.Language = "cargo", "Rust"
 		p.Tools = []string{"cc", "cargo", "pkgconf"}
 		p.Steps = cargoSteps(dir)
 		p.PkgConfig = cargoSysDeps(dir)
-	case exists(dir, "go.mod"):
+	case has("go", "go.mod"):
 		p.System, p.Language = "go", "Go"
 		p.Tools = []string{"cc", "go", "git"}
 		p.Steps = goSteps(dir)
-	case exists(dir, "meson.build"):
+	case has("meson", "meson.build"):
 		p.System = "meson"
 		p.Tools = []string{"cc", "meson", "ninja", "pkgconf"}
 		p.Steps = `meson setup _lpmbuild --prefix="$PREFIX" --buildtype=release --wrap-mode=default
 meson compile -C _lpmbuild
 meson install -C _lpmbuild --destdir "$DESTDIR"`
-	case exists(dir, "CMakeLists.txt"):
+	case has("cmake", "CMakeLists.txt"):
 		p.System = "cmake"
 		p.Tools = []string{"cc", "cmake", "ninja", "pkgconf"}
 		p.Steps = `cmake -S . -B _lpmbuild -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$PREFIX" -DBUILD_TESTING=OFF
 cmake --build _lpmbuild
 DESTDIR="$DESTDIR" cmake --install _lpmbuild`
-	case exists(dir, "configure") || exists(dir, "configure.ac") || exists(dir, "configure.in") || exists(dir, "autogen.sh"):
+	case has("autotools", "configure", "configure.ac", "configure.in", "autogen.sh"):
 		p.System = "autotools"
 		p.Tools = []string{"cc", "autotools", "pkgconf", "make"}
 		p.Steps = `if [ ! -x ./configure ]; then
@@ -69,7 +91,7 @@ fi
 ./configure --prefix="$PREFIX"
 make -j"$JOBS"
 make DESTDIR="$DESTDIR" install`
-	case exists(dir, "Makefile") || exists(dir, "makefile") || exists(dir, "GNUmakefile"):
+	case has("make", "Makefile", "makefile", "GNUmakefile"):
 		p.System = "make"
 		p.Tools = []string{"cc", "make", "pkgconf"}
 		p.Steps = `make -j"$JOBS" PREFIX="$PREFIX"
@@ -80,19 +102,19 @@ else
   mkdir -p "$DESTDIR$PREFIX/bin"
   find . -maxdepth 2 -type f -perm -u+x ! -name '*.sh' ! -name configure -exec sh -c 'head -c4 "$1" | grep -q ELF' _ {} \; -exec cp {} "$DESTDIR$PREFIX/bin/" \;
 fi`
-	case exists(dir, "pyproject.toml") || exists(dir, "setup.py") || exists(dir, "setup.cfg"):
+	case has("python", "pyproject.toml", "setup.py", "setup.cfg"):
 		p.System, p.Language = "python", "Python"
 		p.Tools = []string{"cc", "python"}
 		p.Steps = `python3 -m pip install --no-cache-dir --root "$DESTDIR" --prefix "$PREFIX" --break-system-packages . 2>/dev/null ||
 python3 -m pip install --no-cache-dir --root "$DESTDIR" --prefix "$PREFIX" .`
-	case exists(dir, "package.json"):
+	case has("node", "package.json"):
 		p.System, p.Language = "node", "JavaScript"
 		p.Tools = []string{"node"}
 		p.Steps = `npm install --no-audit --no-fund
 npm run build --if-present
 tgz=$(npm pack --silent | tail -n1)
 npm install -g --no-audit --no-fund --prefix "$DESTDIR$PREFIX" "./$tgz"`
-	case exists(dir, "build.zig"):
+	case has("zig", "build.zig"):
 		p.System, p.Language = "zig", "Zig"
 		p.Tools = []string{"zig"}
 		p.Steps = `zig build -Doptimize=ReleaseSafe --prefix "$DESTDIR$PREFIX"`

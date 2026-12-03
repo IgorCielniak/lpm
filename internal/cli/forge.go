@@ -43,6 +43,33 @@ Make, Python, Node, Zig). The toolchain and the libraries named in the build fil
 store first; --with adds packages the detection missed. The result is installed
 into the store under /usr/local and its commands are exported.
 
+An override file changes what detection decided: the project's own
+.lpm-build.toml, and yours, which wins field by field, at
+~/.config/lpm/builds/<host>/<owner>/<repo>.toml (github/owner/repo.toml;
+git/<host>/<path>.toml for git+URL; dir/<name>.toml for directories):
+
+  system = "cmake"           # force a build system
+  subdir = "src"             # build in this directory of the tree
+  deps = ["foo"]             # extra packages of the build store
+  tools = ["perl"]           # extra tools (cc, cmake, meson, autotools, git, …)
+  pkgconfig = ["x11"]        # extra pkg-config modules
+  pre = "./bootstrap.sh"     # before the build steps
+  steps = """
+  make -j"$JOBS" PREFIX="$PREFIX"
+  make install DESTDIR="$DESTDIR" PREFIX="$PREFIX"
+  """                        # replaces the detected steps
+  post = "install -Dm644 doc/x.1 \"$DESTDIR$PREFIX/share/man/man1/x.1\""
+
+  [distro-deps]              # by backend (deb, rpm, apk, …) or flavor
+  deb = ["libfoo-dev"]
+  alpine = ["foo-dev"]
+
+  [env]
+  CFLAGS = "-O2"
+
+Steps run with set -e in the source directory; they install into
+$DESTDIR$PREFIX (PREFIX=/usr/local) and can use $JOBS.
+
 'lpm install github:owner/repo' prefers a prebuilt release binary and falls back
 to a build; 'lpm build' always builds.`,
 		run: func(a *App) error { a.Opts.Bools["build"] = true; return cmdForge(a, a.Opts.Pos) }})
@@ -464,9 +491,14 @@ func (a *App) buildFromSource(r *forge.Ref, info *forge.Repo, rel *forge.Release
 			return fmt.Errorf("git clone failed (exit %d): %v", code, err)
 		}
 	}
-	plan, err = build.Detect(srcDir)
+	userOverride := build.UserOverridePath(a.Cfg.Paths.Config, r.Key())
+	ov, err := build.LoadOverride(filepath.Join(srcDir, build.TreeOverrideFile), userOverride)
 	if err != nil {
 		return err
+	}
+	plan, err = ov.Plan(srcDir)
+	if err != nil {
+		return fmt.Errorf("%w\n(an override file can name the build system or the steps: %s)", err, userOverride)
 	}
 	if info != nil && info.MainLanguage() != "" {
 		plan.Language = info.MainLanguage()
@@ -474,6 +506,7 @@ func (a *App) buildFromSource(r *forge.Ref, info *forge.Repo, rel *forge.Release
 	// 3. dependencies
 	tools := build.ToolPackages(src.Backend, plan.Tools)
 	libs, unresolved := a.resolvePkgConfig(src, ix, plan.PkgConfig)
+	libs = append(libs, ov.DepsFor(src.Backend, src.Flavor)...)
 	for _, w := range strings.Split(a.Opts.Value("with"), ",") {
 		if w = strings.TrimSpace(w); w != "" {
 			libs = append(libs, w)
@@ -486,6 +519,9 @@ func (a *App) buildFromSource(r *forge.Ref, info *forge.Repo, rel *forge.Release
 		}
 		fmt.Printf("  language      %s\n", plan.Language)
 		fmt.Printf("  build system  %s\n", plan.System)
+		for _, f := range ov.Files {
+			fmt.Printf("  override      %s\n", f)
+		}
 		fmt.Printf("  toolchain     %s\n", strings.Join(tools, " "))
 		if len(plan.PkgConfig) > 0 {
 			fmt.Printf("  pkg-config    %s\n", strings.Join(plan.PkgConfig, " "))
@@ -514,11 +550,13 @@ func (a *App) buildFromSource(r *forge.Ref, info *forge.Repo, rel *forge.Release
 		fmt.Sprintf("MAKEFLAGS=-j%d", goruntime.NumCPU()), "HOME=/root", "CARGO_HOME=/root/.cargo",
 		"GOPATH=/root/go", "GOCACHE=/root/.cache/go-build", "GOTOOLCHAIN=local", "npm_config_cache=/root/.npm",
 		"PIP_DISABLE_PIP_VERSION_CHECK=1", "PYTHONDONTWRITEBYTECODE=1", "CMAKE_BUILD_PARALLEL_LEVEL=" + fmt.Sprint(goruntime.NumCPU())}
+	env = append(env, ov.Environ()...)
 	ui.Info("building %s with %s", r.Key(), plan.System)
 	start := time.Now()
-	code, err := a.runInStore(st, filepath.Join(work, "src"), "set -e\n"+plan.Steps, env)
+	code, err := a.runInStore(st, filepath.Join(work, "src", ov.Subdir), "set -e\n"+plan.Steps, env)
 	if err != nil || code != 0 {
-		return fmt.Errorf("build failed (exit %d); the tree is kept at %s for inspection", code, filepath.Join(hostWork, "src"))
+		return fmt.Errorf("build failed (exit %d); the tree is kept at %s for inspection\n(extra packages or steps go in %s, see `lpm help build`)",
+			code, filepath.Join(hostWork, "src"), userOverride)
 	}
 	hostStage := filepath.Join(hostWork, "stage")
 	if empty(hostStage) {
@@ -764,13 +802,19 @@ func (a *App) forgeInfo(r *forge.Ref) error {
 	}
 	row("Repository", r.Key())
 	if r.Host == "dir" {
-		plan, err := build.Detect(r.URL)
+		ov, err := build.LoadOverride(filepath.Join(r.URL, build.TreeOverrideFile),
+			build.UserOverridePath(a.Cfg.Paths.Config, r.Key()))
+		if err != nil {
+			return err
+		}
+		plan, err := ov.Plan(r.URL)
 		if err != nil {
 			return err
 		}
 		row("Language", plan.Language)
 		row("Build system", plan.System)
 		row("pkg-config", strings.Join(plan.PkgConfig, " "))
+		row("Override", strings.Join(ov.Files, " "))
 		return nil
 	}
 	if r.Host == "git" {
