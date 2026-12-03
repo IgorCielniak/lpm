@@ -10,11 +10,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/IgorCielniak/lpm/internal/archive"
-	"github.com/IgorCielniak/lpm/internal/backend"
-	"github.com/IgorCielniak/lpm/internal/pkg"
-	"github.com/IgorCielniak/lpm/internal/runtime"
-	"github.com/IgorCielniak/lpm/internal/trace"
+	"github.com/IgorCielniak/getod/internal/archive"
+	"github.com/IgorCielniak/getod/internal/backend"
+	"github.com/IgorCielniak/getod/internal/pkg"
+	"github.com/IgorCielniak/getod/internal/runtime"
+	"github.com/IgorCielniak/getod/internal/trace"
 )
 
 type stagedPkg struct {
@@ -102,7 +102,7 @@ func (s *Store) scriptsFor(pkgName string, scripts []backend.Script, phase strin
 	return out
 }
 
-// triggerRuns returns lpm's housekeeping commands that exist in the store.
+// triggerRuns returns getod's housekeeping commands that exist in the store.
 // early = only what scripts need before they run (the linker cache).
 func (s *Store) triggerRuns(early bool) []scriptRun {
 	if s.Src.Flavor == "termux" && !s.Termux {
@@ -151,7 +151,7 @@ func (s *Store) runBatch(runs []scriptRun) {
 		s.Env.Logf("%s: no /bin/sh in the store; skipping %d scripts", s.Src.Name, len(runs))
 		return
 	}
-	rel := fmt.Sprintf("var/lib/lpm/scripts/batch-%d", time.Now().UnixNano())
+	rel := fmt.Sprintf("var/lib/getod/scripts/batch-%d", time.Now().UnixNano())
 	dir := filepath.Join(s.Root, rel)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return
@@ -159,7 +159,7 @@ func (s *Store) runBatch(runs []scriptRun) {
 	defer os.RemoveAll(dir)
 	var d strings.Builder
 	d.WriteString("#!/bin/sh\ncd /\nD=/" + rel + "\n")
-	if trace.Enabled() { // per-program timings for LPM_TRACE
+	if trace.Enabled() { // per-program timings for GETOD_TRACE
 		d.WriteString("run() { n=$1; shift; read t0 _ </proc/uptime; \"$@\" >\"$D/$n.log\" 2>&1 </dev/null; echo $? >\"$D/$n.rc\"; read t1 _ </proc/uptime; echo \"$t0 $t1\" >\"$D/$n.time\"; }\n")
 	} else {
 		d.WriteString("run() { n=$1; shift; \"$@\" >\"$D/$n.log\" 2>&1 </dev/null; echo $? >\"$D/$n.rc\"; }\n")
@@ -227,5 +227,5 @@ func (s *Store) ensureLocalesBatch() {
 		runs = append(runs, scriptRun{label: "trigger localedef", argv: argv})
 	})
 	s.runBatch(runs)
-	os.Remove(filepath.Join(s.Root, "var/tmp/lpm-charmap-UTF-8"))
+	os.Remove(filepath.Join(s.Root, "var/tmp/getod-charmap-UTF-8"))
 }

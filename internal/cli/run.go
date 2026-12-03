@@ -7,16 +7,16 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/IgorCielniak/lpm/internal/config"
-	"github.com/IgorCielniak/lpm/internal/export"
-	"github.com/IgorCielniak/lpm/internal/runtime"
-	"github.com/IgorCielniak/lpm/internal/store"
-	"github.com/IgorCielniak/lpm/internal/ui"
+	"github.com/IgorCielniak/getod/internal/config"
+	"github.com/IgorCielniak/getod/internal/export"
+	"github.com/IgorCielniak/getod/internal/runtime"
+	"github.com/IgorCielniak/getod/internal/store"
+	"github.com/IgorCielniak/getod/internal/ui"
 )
 
 func init() {
 	register(&command{name: "run", stop: true, args: "<source:command | command> [args...]",
-		help: "Run a command from a store\n\nWithout a source prefix the command is looked up in every store.\nOptions must come before the command: lpm run --runtime proot arch:htop",
+		help: "Run a command from a store\n\nWithout a source prefix the command is looked up in every store.\nOptions must come before the command: getod run --runtime proot arch:htop",
 		run:  cmdRun})
 	register(&command{name: "shell", aliases: []string{"enter", "sh"}, args: "<source> [--root]",
 		help: "Open an interactive shell inside a store (--root: fake root, for debugging)", run: cmdShell})
@@ -67,7 +67,7 @@ func (a *App) execIn(s *config.Source, argv []string, asRoot bool) error {
 
 func cmdRun(a *App) error {
 	if len(a.Opts.Pos) == 0 {
-		return errors.New("usage: lpm run <source:command> [args...]")
+		return errors.New("usage: getod run <source:command> [args...]")
 	}
 	target := a.Opts.Pos[0]
 	args := a.Opts.Trailing
@@ -109,7 +109,7 @@ func cmdRun(a *App) error {
 
 func cmdExec(a *App) error {
 	if len(a.Opts.Pos) == 0 || len(a.Opts.Trailing) == 0 {
-		return errors.New("usage: lpm __exec <source> <command> [args...]")
+		return errors.New("usage: getod __exec <source> <command> [args...]")
 	}
 	s := a.Cfg.Source(a.Opts.Pos[0])
 	if s == nil {
@@ -120,7 +120,7 @@ func cmdExec(a *App) error {
 
 func cmdShell(a *App) error {
 	if len(a.Opts.Pos) == 0 {
-		return errors.New("usage: lpm shell <source>")
+		return errors.New("usage: getod shell <source>")
 	}
 	s := a.Cfg.Source(a.Opts.Pos[0])
 	if s == nil {
@@ -137,14 +137,14 @@ func cmdShell(a *App) error {
 			break
 		}
 	}
-	os.Setenv("PS1", fmt.Sprintf("[lpm:%s] \\w \\$ ", s.Name))
+	os.Setenv("PS1", fmt.Sprintf("[getod:%s] \\w \\$ ", s.Name))
 	ui.Info("Entering %s store (exit to leave)", s.Name)
 	return a.execIn(s, []string{shell}, a.Opts.Bool("root"))
 }
 
 func cmdExport(a *App) error {
 	if len(a.Opts.Pos) == 0 {
-		return errors.New("usage: lpm export <package...>")
+		return errors.New("usage: getod export <package...>")
 	}
 	for _, arg := range a.Opts.Pos {
 		sp, err := a.spec(arg)
@@ -165,7 +165,7 @@ func cmdExport(a *App) error {
 
 func cmdUnexport(a *App) error {
 	if len(a.Opts.Pos) == 0 {
-		return errors.New("usage: lpm unexport <package...>")
+		return errors.New("usage: getod unexport <package...>")
 	}
 	for _, arg := range a.Opts.Pos {
 		sp, err := a.spec(arg)

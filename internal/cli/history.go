@@ -11,12 +11,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/IgorCielniak/lpm/internal/backend"
-	"github.com/IgorCielniak/lpm/internal/config"
-	"github.com/IgorCielniak/lpm/internal/db"
-	"github.com/IgorCielniak/lpm/internal/export"
-	"github.com/IgorCielniak/lpm/internal/store"
-	"github.com/IgorCielniak/lpm/internal/ui"
+	"github.com/IgorCielniak/getod/internal/backend"
+	"github.com/IgorCielniak/getod/internal/config"
+	"github.com/IgorCielniak/getod/internal/db"
+	"github.com/IgorCielniak/getod/internal/export"
+	"github.com/IgorCielniak/getod/internal/store"
+	"github.com/IgorCielniak/getod/internal/ui"
 )
 
 func init() {
@@ -25,15 +25,15 @@ func init() {
 
 Every store transaction (install, upgrade, remove, rollback, undo, repair,
 reinstall, build) and every host program or native install/removal is
-appended to history.jsonl in the lpm data directory. Changes read
-+new, -removed, name old→new, ~reinstalled. 'lpm history ID' shows one
+appended to history.jsonl in the getod data directory. Changes read
++new, -removed, name old→new, ~reinstalled. 'getod history ID' shows one
 entry in full; --limit 0 shows everything.`,
 		run: cmdHistory})
 	register(&command{name: "undo", lock: true, args: "[-s source] [-n] [-y] [--no-scripts]",
 		help: `Revert the most recent store transaction
 
 The store is returned to the generation before that transaction, with the
-packages taken from the download cache (as 'lpm rollback' does). Repeated
+packages taken from the download cache (as 'getod rollback' does). Repeated
 undos walk further back; transactions already undone and undos themselves
 are skipped. Host programs and native packages are not reverted.`,
 		run: cmdUndo})
@@ -57,7 +57,7 @@ type histEntry struct {
 	Undoes int      `json:"undoes,omitempty"` // ID of the transaction an undo reverted
 }
 
-// undoing is the history ID the running `lpm undo` reverts.
+// undoing is the history ID the running `getod undo` reverts.
 var undoing int
 
 func cmdLine() []string {
@@ -203,7 +203,7 @@ func cmdHistory(a *App) error {
 	if len(a.Opts.Pos) == 1 {
 		id, err := strconv.Atoi(strings.TrimPrefix(a.Opts.Pos[0], "#"))
 		if err != nil {
-			return fmt.Errorf("usage: lpm history [ID]")
+			return fmt.Errorf("usage: getod history [ID]")
 		}
 		for _, e := range all {
 			if e.ID == id {
@@ -272,7 +272,7 @@ func showHistoryEntry(a *App, e histEntry) error {
 		fmt.Printf("  generation  %d\n", e.Generation)
 	}
 	if len(e.Cmd) > 0 {
-		fmt.Printf("  command     lpm %s\n", strings.Join(e.Cmd, " "))
+		fmt.Printf("  command     getod %s\n", strings.Join(e.Cmd, " "))
 	}
 	if e.Undoes > 0 {
 		fmt.Printf("  undoes      #%d\n", e.Undoes)
@@ -361,7 +361,7 @@ func cmdUndo(a *App) error {
 		return a.Cfg.Source(n) != nil && store.Exists(a.Cfg.Paths, n)
 	})
 	if e == nil {
-		return errors.New("nothing to undo (see `lpm history`)")
+		return errors.New("nothing to undo (see `getod history`)")
 	}
 	st, err := store.Open(a.Env, a.Cfg.Source(e.Store))
 	if err != nil {
@@ -370,15 +370,15 @@ func cmdUndo(a *App) error {
 	target := e.Generation - 1
 	desc := fmt.Sprintf("#%d (%s %s, %s)", e.ID, e.Store, e.Op, e.Start.Local().Format("2006-01-02 15:04"))
 	if last := lastGeneration(all, e.Store); last != st.State.Generation {
-		return fmt.Errorf("cannot undo %s: %s is at generation %d but its history ends at generation %d (changed by an older lpm?); use `lpm rollback %s --to N`",
+		return fmt.Errorf("cannot undo %s: %s is at generation %d but its history ends at generation %d (changed by an older getod?); use `getod rollback %s --to N`",
 			desc, e.Store, st.State.Generation, last, e.Store)
 	}
 	if target < 1 {
-		return fmt.Errorf("cannot undo %s: it created the %s store; remove the whole store with `lpm destroy %s`", desc, e.Store, e.Store)
+		return fmt.Errorf("cannot undo %s: it created the %s store; remove the whole store with `getod destroy %s`", desc, e.Store, e.Store)
 	}
 	plan, err := st.PlanRollback(target)
 	if err != nil {
-		return fmt.Errorf("cannot undo %s: generation %d of %s is gone (pruned by `lpm gc`?)", desc, target, e.Store)
+		return fmt.Errorf("cannot undo %s: generation %d of %s is gone (pruned by `getod gc`?)", desc, target, e.Store)
 	}
 	var missing []string
 	for _, p := range plan.Install {

@@ -1,4 +1,4 @@
-// Package db persists lpm state as JSON with atomic writes and a global lock.
+// Package db persists getod state as JSON with atomic writes and a global lock.
 package db
 
 import (
@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-// NativeRecord is a package lpm installed through the host package manager.
+// NativeRecord is a package getod installed through the host package manager.
 type NativeRecord struct {
 	Name      string    `json:"name"`
 	Manager   string    `json:"manager"`
@@ -30,7 +30,7 @@ type Shim struct {
 	Mode    string `json:"mode,omitempty"` // shim | symlink | alias ("" = shim)
 }
 
-// Program is software lpm installed outside the stores: a prebuilt release
+// Program is software getod installed outside the stores: a prebuilt release
 // binary that runs directly on the host.
 type Program struct {
 	Key       string            `json:"key"`     // github:owner/repo
@@ -43,7 +43,7 @@ type Program struct {
 	Origin    string            `json:"origin,omitempty"` // appimage: github:owner/repo it updates from; flatpak: remote
 }
 
-// AURRecord remembers a package lpm built from the AUR into a store, so
+// AURRecord remembers a package getod built from the AUR into a store, so
 // upgrades can check the AUR for it.
 type AURRecord struct {
 	Store   string    `json:"store"`
@@ -179,7 +179,7 @@ func Acquire(path string, timeout time.Duration) (*Lock, error) {
 		}
 		if time.Now().After(deadline) {
 			f.Close()
-			return nil, fmt.Errorf("another lpm process holds %s", path)
+			return nil, fmt.Errorf("another getod process holds %s", path)
 		}
 		time.Sleep(200 * time.Millisecond)
 	}

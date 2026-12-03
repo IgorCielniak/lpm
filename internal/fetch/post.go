@@ -15,7 +15,7 @@ func (c *Client) PostJSON(ctx context.Context, url string, body []byte) ([]byte,
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("User-Agent", "lpm/"+Version)
+	req.Header.Set("User-Agent", "getod/"+Version)
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := c.HTTP.Do(req)
 	if err != nil {

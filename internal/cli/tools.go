@@ -6,11 +6,11 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/IgorCielniak/lpm/internal/config"
-	"github.com/IgorCielniak/lpm/internal/runtime"
-	"github.com/IgorCielniak/lpm/internal/store"
-	"github.com/IgorCielniak/lpm/internal/ui"
-	"github.com/IgorCielniak/lpm/internal/version"
+	"github.com/IgorCielniak/getod/internal/config"
+	"github.com/IgorCielniak/getod/internal/runtime"
+	"github.com/IgorCielniak/getod/internal/store"
+	"github.com/IgorCielniak/getod/internal/ui"
+	"github.com/IgorCielniak/getod/internal/version"
 )
 
 // ensureProot installs proot from Alpine into a private tools store and
@@ -35,7 +35,7 @@ func (a *App) ensureProot() error {
 		}
 	}
 	tools := *alpine
-	tools.Name = "lpm-tools"
+	tools.Name = "getod-tools"
 	st, err := store.Open(a.Env, &tools)
 	if err != nil {
 		return err
@@ -58,7 +58,7 @@ func (a *App) ensureProot() error {
 	}
 	ld := filepath.Join(st.Root, strings.TrimPrefix(interp, "/"))
 	libs := strings.Join(runtime.LibDirs(st.Root), ":")
-	script := fmt.Sprintf("#!/bin/sh\n# proot from Alpine, installed by lpm\nexport PROOT_TMP_DIR=\"${TMPDIR:-/tmp}\"\nexec %s --library-path %s %s \"$@\"\n",
+	script := fmt.Sprintf("#!/bin/sh\n# proot from Alpine, installed by getod\nexport PROOT_TMP_DIR=\"${TMPDIR:-/tmp}\"\nexec %s --library-path %s %s \"$@\"\n",
 		shq(ld), shq(libs), shq(bin))
 	if err := os.MkdirAll(filepath.Dir(wrapper), 0o755); err != nil {
 		return err

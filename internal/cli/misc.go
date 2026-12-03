@@ -10,20 +10,20 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/IgorCielniak/lpm/internal/arch"
-	"github.com/IgorCielniak/lpm/internal/backend"
-	"github.com/IgorCielniak/lpm/internal/config"
-	"github.com/IgorCielniak/lpm/internal/export"
-	"github.com/IgorCielniak/lpm/internal/fetch"
-	"github.com/IgorCielniak/lpm/internal/native"
-	"github.com/IgorCielniak/lpm/internal/runtime"
-	"github.com/IgorCielniak/lpm/internal/store"
-	"github.com/IgorCielniak/lpm/internal/ui"
+	"github.com/IgorCielniak/getod/internal/arch"
+	"github.com/IgorCielniak/getod/internal/backend"
+	"github.com/IgorCielniak/getod/internal/config"
+	"github.com/IgorCielniak/getod/internal/export"
+	"github.com/IgorCielniak/getod/internal/fetch"
+	"github.com/IgorCielniak/getod/internal/native"
+	"github.com/IgorCielniak/getod/internal/runtime"
+	"github.com/IgorCielniak/getod/internal/store"
+	"github.com/IgorCielniak/getod/internal/ui"
 )
 
 func init() {
 	register(&command{name: "list", aliases: []string{"ls", "l"}, args: "[-s source] [--explicit] [--native] [--json]",
-		help: "List installed packages (stores, plus packages lpm installed natively)", run: cmdList})
+		help: "List installed packages (stores, plus packages getod installed natively)", run: cmdList})
 	register(&command{name: "files", args: "<package>", help: "List files installed by a package", run: cmdFiles})
 	register(&command{name: "owns", aliases: []string{"which"}, args: "<path|command>",
 		help: "Find which store package owns a file or provides a command", run: cmdOwns})
@@ -41,9 +41,9 @@ func init() {
 		help: "Delete cached package files (--all also drops indexes and metadata)", run: cmdClean})
 	register(&command{name: "destroy", lock: true, args: "<source>",
 		help: "Delete a store with everything installed in it", run: cmdDestroy})
-	register(&command{name: "doctor", aliases: []string{"status"}, lock: true, args: "[--fix] [--proot]", help: "Check the environment and show what lpm detected\n\n--fix fetches proot when no isolating runtime exists, rewrites shims, adds the bin directory to\nPATH in your shell startup files, removes exports of removed packages and stale temporary files,\nand downloads missing indexes; --proot forces fetching proot.", run: cmdDoctor})
+	register(&command{name: "doctor", aliases: []string{"status"}, lock: true, args: "[--fix] [--proot]", help: "Check the environment and show what getod detected\n\n--fix fetches proot when no isolating runtime exists, rewrites shims, adds the bin directory to\nPATH in your shell startup files, removes exports of removed packages and stale temporary files,\nand downloads missing indexes; --proot forces fetching proot.", run: cmdDoctor})
 	register(&command{name: "version", help: "Print the version", run: func(a *App) error {
-		fmt.Printf("lpm %s (%s)\n", Version, arch.Host())
+		fmt.Printf("getod %s (%s)\n", Version, arch.Host())
 		return nil
 	}})
 	register(&command{name: "completion", args: "<bash|zsh|fish>", help: "Print a shell completion script", run: cmdCompletion})
@@ -120,7 +120,7 @@ func cmdList(a *App) error {
 
 func cmdFiles(a *App) error {
 	if len(a.Opts.Pos) != 1 {
-		return errors.New("usage: lpm files <package>")
+		return errors.New("usage: getod files <package>")
 	}
 	sp, err := a.spec(a.Opts.Pos[0])
 	if err != nil {
@@ -149,7 +149,7 @@ func cmdFiles(a *App) error {
 
 func cmdOwns(a *App) error {
 	if len(a.Opts.Pos) != 1 {
-		return errors.New("usage: lpm owns <path|command>")
+		return errors.New("usage: getod owns <path|command>")
 	}
 	q := a.Opts.Pos[0]
 	if sh := a.Global.Shims[q]; sh != nil {
@@ -197,7 +197,7 @@ func cmdSources(a *App) error {
 	}
 	need := func() (*config.Source, error) {
 		if len(args) == 0 {
-			return nil, fmt.Errorf("usage: lpm sources %s <name>", sub)
+			return nil, fmt.Errorf("usage: getod sources %s <name>", sub)
 		}
 		s := a.Cfg.Source(args[0])
 		if s == nil {
@@ -240,7 +240,7 @@ func cmdSources(a *App) error {
 			return err
 		}
 		if store.Exists(a.Cfg.Paths, s.Name) {
-			return fmt.Errorf("source %s still has a store; run `lpm destroy %s` first", s.Name, s.Name)
+			return fmt.Errorf("source %s still has a store; run `getod destroy %s` first", s.Name, s.Name)
 		}
 		var out []*config.Source
 		for _, x := range a.Cfg.Sources {
@@ -253,7 +253,7 @@ func cmdSources(a *App) error {
 		return a.Cfg.Save()
 	case "add":
 		if len(args) == 0 {
-			return errors.New("usage: lpm sources add <name> --backend B --url U [...]")
+			return errors.New("usage: getod sources add <name> --backend B --url U [...]")
 		}
 		if a.Cfg.Source(args[0]) != nil {
 			return fmt.Errorf("source %s already exists", args[0])
@@ -289,7 +289,7 @@ func cmdSources(a *App) error {
 		if err := a.Cfg.Save(); err != nil {
 			return err
 		}
-		ui.Info("added %s; run `lpm update %s`", s.Name, s.Name)
+		ui.Info("added %s; run `getod update %s`", s.Name, s.Name)
 		return nil
 	case "set":
 		s, err := need()
@@ -335,7 +335,7 @@ func cmdSources(a *App) error {
 
 func cmdGenerations(a *App) error {
 	if len(a.Opts.Pos) != 1 {
-		return errors.New("usage: lpm generations <source>")
+		return errors.New("usage: getod generations <source>")
 	}
 	s := a.Cfg.Source(a.Opts.Pos[0])
 	if s == nil || !store.Exists(a.Cfg.Paths, a.Opts.Pos[0]) {
@@ -368,7 +368,7 @@ func cmdGenerations(a *App) error {
 
 func cmdRollback(a *App) error {
 	if len(a.Opts.Pos) != 1 {
-		return errors.New("usage: lpm rollback <source> [--to N]")
+		return errors.New("usage: getod rollback <source> [--to N]")
 	}
 	s := a.Cfg.Source(a.Opts.Pos[0])
 	if s == nil || !store.Exists(a.Cfg.Paths, a.Opts.Pos[0]) {
@@ -427,13 +427,13 @@ func cmdClean(a *App) error {
 		}
 	}
 	ui.Info("freed %s", fetch.HumanSize(freed))
-	ui.Info("note: `lpm rollback` needs cached packages; old generations can no longer be restored")
+	ui.Info("note: `getod rollback` needs cached packages; old generations can no longer be restored")
 	return nil
 }
 
 func cmdDestroy(a *App) error {
 	if len(a.Opts.Pos) != 1 {
-		return errors.New("usage: lpm destroy <source>")
+		return errors.New("usage: getod destroy <source>")
 	}
 	s := a.Cfg.Source(a.Opts.Pos[0])
 	if s == nil || !store.Exists(a.Cfg.Paths, a.Opts.Pos[0]) {
@@ -463,7 +463,7 @@ func cmdDoctor(a *App) error {
 		return ui.Yellow("!")
 	}
 	osr := native.ReadOSRelease("")
-	fmt.Printf("%s lpm %s on %s (%s)\n", ok(true), Version, orStr(osr.PrettyName, "unknown OS"), arch.Host())
+	fmt.Printf("%s getod %s on %s (%s)\n", ok(true), Version, orStr(osr.PrettyName, "unknown OS"), arch.Host())
 	if a.Cfg.Paths.Termux {
 		fmt.Printf("%s Termux detected (prefix %s)\n", ok(true), a.Cfg.Paths.TermuxPrefix)
 	}
@@ -500,7 +500,7 @@ func cmdDoctor(a *App) error {
 				fmt.Printf("%s proot installed to %s\n", ok(true), filepath.Join(a.Cfg.Paths.Data, "tools", "proot"))
 			}
 		} else {
-			fmt.Println("    install bubblewrap or proot, or run `lpm doctor --fix` to fetch proot automatically")
+			fmt.Println("    install bubblewrap or proot, or run `getod doctor --fix` to fetch proot automatically")
 		}
 	}
 	fmt.Printf("%s shim directory %s %s\n", ok(inPath(a.Cfg.Paths.Bin)), a.Cfg.Paths.Bin,
@@ -533,9 +533,9 @@ func orStr(s, d string) string {
 
 func cmdCompletion(a *App) error {
 	if len(a.Opts.Pos) != 1 {
-		return errors.New("usage: lpm completion <bash|zsh|fish>")
+		return errors.New("usage: getod completion <bash|zsh|fish>")
 	}
-	s, err := completionScript(a.Opts.Pos[0]) // dynamic: calls `lpm __complete`
+	s, err := completionScript(a.Opts.Pos[0]) // dynamic: calls `getod __complete`
 	if err != nil {
 		return err
 	}
@@ -545,7 +545,7 @@ func cmdCompletion(a *App) error {
 
 func cmdRepair(a *App) error {
 	if len(a.Opts.Pos) != 1 {
-		return errors.New("usage: lpm repair <source>")
+		return errors.New("usage: getod repair <source>")
 	}
 	s := a.Cfg.Source(a.Opts.Pos[0])
 	if s == nil || !store.Exists(a.Cfg.Paths, a.Opts.Pos[0]) {

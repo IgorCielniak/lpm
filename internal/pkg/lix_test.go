@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/IgorCielniak/lpm/internal/version"
+	"github.com/IgorCielniak/getod/internal/version"
 )
 
 func TestLixRoundTrip(t *testing.T) {

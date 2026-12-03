@@ -1,6 +1,6 @@
 package pkg
 
-// lix is lpm's on-disk index format. It is memory-mapped and read lazily:
+// lix is getod's on-disk index format. It is memory-mapped and read lazily:
 // opening costs one mmap, a lookup is a binary search plus decoding just the
 // records it touches, and search scans names and descriptions in place.
 //
@@ -37,7 +37,7 @@ import (
 	"time"
 	"unsafe"
 
-	"github.com/IgorCielniak/lpm/internal/version"
+	"github.com/IgorCielniak/getod/internal/version"
 )
 
 // lixMagic is "LPMIX", the format version, "\n". Versions only ever append
@@ -347,7 +347,7 @@ func (v *lixView) str(i uint32) string {
 	return unsafe.String(&v.strData[a], int(e-a))
 }
 
-var errBadLix = errors.New("corrupt index (run lpm update --force)")
+var errBadLix = errors.New("corrupt index (run getod update --force)")
 
 // OpenLix maps an index file.
 func OpenLix(path string) (*Index, error) {

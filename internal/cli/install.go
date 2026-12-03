@@ -8,15 +8,15 @@ import (
 	"strings"
 	"time"
 
-	"github.com/IgorCielniak/lpm/internal/config"
-	"github.com/IgorCielniak/lpm/internal/db"
-	"github.com/IgorCielniak/lpm/internal/export"
-	"github.com/IgorCielniak/lpm/internal/fetch"
-	"github.com/IgorCielniak/lpm/internal/pkg"
-	"github.com/IgorCielniak/lpm/internal/route"
-	"github.com/IgorCielniak/lpm/internal/store"
-	"github.com/IgorCielniak/lpm/internal/ui"
-	"github.com/IgorCielniak/lpm/internal/version"
+	"github.com/IgorCielniak/getod/internal/config"
+	"github.com/IgorCielniak/getod/internal/db"
+	"github.com/IgorCielniak/getod/internal/export"
+	"github.com/IgorCielniak/getod/internal/fetch"
+	"github.com/IgorCielniak/getod/internal/pkg"
+	"github.com/IgorCielniak/getod/internal/route"
+	"github.com/IgorCielniak/getod/internal/store"
+	"github.com/IgorCielniak/getod/internal/ui"
+	"github.com/IgorCielniak/getod/internal/version"
 )
 
 func init() {
@@ -24,13 +24,13 @@ func init() {
 		args: "<package...> [--native|--foreign] [-s source] [--no-scripts] [--no-export] [--download-only] [-n] [-y]",
 		help: `Install packages, release binaries or source builds
 
-  lpm install htop arch:neovim native:nvidia-dkms
-  lpm install github:BurntSushi/ripgrep     prebuilt release binary (else a source build)
-  lpm install github:owner/repo --build      always build from source (see 'lpm help build')
-  lpm install aur:yay [--review]            build from the AUR inside an Arch store
-  lpm install flatpak:gimp                  Flatpak app (ID or name; host flatpak, or one lpm keeps)
-  lpm install appimage:obsidian             AppImage from AppImageHub (GitHub releases)
-  lpm install ./App.AppImage [--extract]    a local AppImage (--extract: unpack, no FUSE needed)
+  getod install htop arch:neovim native:nvidia-dkms
+  getod install github:BurntSushi/ripgrep     prebuilt release binary (else a source build)
+  getod install github:owner/repo --build      always build from source (see 'getod help build')
+  getod install aur:yay [--review]            build from the AUR inside an Arch store
+  getod install flatpak:gimp                  Flatpak app (ID or name; host flatpak, or one getod keeps)
+  getod install appimage:obsidian             AppImage from AppImageHub (GitHub releases)
+  getod install ./App.AppImage [--extract]    a local AppImage (--extract: unpack, no FUSE needed)
 
 Bare names are routed automatically:
   * system packages (kernels, drivers, firmware, services, …) go to the native package manager
@@ -153,7 +153,7 @@ func (a *App) mapNative(name, fromFamily string) (string, []string) {
 
 func cmdInstall(a *App) error {
 	if len(a.Opts.Pos) == 0 {
-		return errors.New("usage: lpm install <package...>")
+		return errors.New("usage: getod install <package...>")
 	}
 	if ext, rest := splitExt(a.Opts.Pos); len(ext) > 0 { // aur:, flatpak:, appimage:, ./x.AppImage
 		if err := a.installExt(ext); err != nil {
@@ -279,14 +279,14 @@ func cmdInstall(a *App) error {
 		if s == nil {
 			if !forceForeign && haveNative {
 				if n, _ := a.mapNative(sp.Name, ""); n != "" {
-					natives = append(natives, nativeReq{name: n, asked: sp.Name, reason: "not found in any lpm source"})
+					natives = append(natives, nativeReq{name: n, asked: sp.Name, reason: "not found in any getod source"})
 					continue
 				}
 			}
 			if hint := a.commandHint(sp.Name, srcs); hint != "" {
 				return fmt.Errorf("package %q not found; %s", sp.Name, hint)
 			}
-			return fmt.Errorf("package %q not found%s (try `lpm search %s` or `lpm provides %s`)", sp.Name, a.didYouMean(sp.Name, srcs), sp.Name, sp.Name)
+			return fmt.Errorf("package %q not found%s (try `getod search %s` or `getod provides %s`)", sp.Name, a.didYouMean(sp.Name, srcs), sp.Name, sp.Name)
 		}
 		if p.Name != sp.Name {
 			ui.Info("%s is provided by %s:%s", sp.Name, s.Name, p.Name)
@@ -321,7 +321,7 @@ func cmdInstall(a *App) error {
 			return err
 		}
 		if st.State.Pending != nil {
-			ui.Warn("%s: a previous transaction was interrupted; if things misbehave run `lpm repair %s`", name, name)
+			ui.Warn("%s: a previous transaction was interrupted; if things misbehave run `getod repair %s`", name, name)
 		}
 		var reqs []version.Constraint
 		for _, sp := range fr.specs {
@@ -531,7 +531,7 @@ func (a *App) exportPackage(st *store.Store, inst *store.Installed, force bool) 
 			if len(shown) > 5 {
 				shown = append(shown[:5:5], fmt.Sprintf("… %d more", len(names)-5))
 			}
-			ui.Warn("not exported (name already taken on this system): %s — use `lpm run %s:<cmd>`, or --force-export to shadow (-v for details)",
+			ui.Warn("not exported (name already taken on this system): %s — use `getod run %s:<cmd>`, or --force-export to shadow (-v for details)",
 				strings.Join(shown, ", "), st.Src.Name)
 		}
 	}

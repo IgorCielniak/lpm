@@ -4,7 +4,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/IgorCielniak/lpm/internal/config"
+	"github.com/IgorCielniak/getod/internal/config"
 )
 
 func TestCommandIndexLookup(t *testing.T) {

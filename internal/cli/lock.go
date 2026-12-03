@@ -9,22 +9,22 @@ import (
 	"strings"
 	"time"
 
-	"github.com/IgorCielniak/lpm/internal/arch"
-	"github.com/IgorCielniak/lpm/internal/db"
-	"github.com/IgorCielniak/lpm/internal/forge"
-	"github.com/IgorCielniak/lpm/internal/pkg"
-	"github.com/IgorCielniak/lpm/internal/store"
-	"github.com/IgorCielniak/lpm/internal/ui"
+	"github.com/IgorCielniak/getod/internal/arch"
+	"github.com/IgorCielniak/getod/internal/db"
+	"github.com/IgorCielniak/getod/internal/forge"
+	"github.com/IgorCielniak/getod/internal/pkg"
+	"github.com/IgorCielniak/getod/internal/store"
+	"github.com/IgorCielniak/getod/internal/ui"
 )
 
 func init() {
-	register(&command{name: "freeze", args: "[-o lpm.lock] [-s source]",
+	register(&command{name: "freeze", args: "[-o getod.lock] [-s source]",
 		help: `Write a lockfile of explicitly installed packages and programs
 
 The lockfile (JSON) lists, per store, the source with its backend, flavor and
 suite and the explicitly installed packages with exact versions, plus host
 programs with their release tags and holds. It goes to stdout without -o.
-Recreate the set elsewhere with 'lpm restore'.`,
+Recreate the set elsewhere with 'getod restore'.`,
 		run: cmdFreeze})
 	register(&command{name: "restore", lock: true, args: "<lockfile> [-n] [-y]",
 		help: `Install everything listed in a lockfile
@@ -43,7 +43,7 @@ const lockFormat = 1
 
 type lockFile struct {
 	Format   int               `json:"format"`
-	Lpm      string            `json:"lpm"`
+	Getod    string            `json:"getod"`
 	Arch     string            `json:"arch"`
 	Created  time.Time         `json:"created"`
 	Stores   []lockStore       `json:"stores"`
@@ -88,7 +88,7 @@ func cmdFreeze(a *App) error {
 	if err != nil {
 		return err
 	}
-	lf := lockFile{Format: lockFormat, Lpm: Version, Arch: string(arch.Host()), Created: time.Now().UTC().Truncate(time.Second), Stores: []lockStore{}}
+	lf := lockFile{Format: lockFormat, Getod: Version, Arch: string(arch.Host()), Created: time.Now().UTC().Truncate(time.Second), Stores: []lockStore{}}
 	sort.Slice(stores, func(i, j int) bool { return stores[i].Src.Name < stores[j].Src.Name })
 	sel := a.Opts.Value("s", "source")
 	for _, st := range stores {
@@ -144,7 +144,7 @@ func readLockFile(path string) (*lockFile, error) {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 	if lf.Format == 0 || lf.Format > lockFormat {
-		return nil, fmt.Errorf("%s: unsupported lockfile format %d (this lpm reads format %d)", path, lf.Format, lockFormat)
+		return nil, fmt.Errorf("%s: unsupported lockfile format %d (this getod reads format %d)", path, lf.Format, lockFormat)
 	}
 	return &lf, nil
 }
@@ -171,7 +171,7 @@ func lockSpec(src string, p lockPkg, ix *pkg.Index, installed map[string]string)
 
 func cmdRestore(a *App) error {
 	if len(a.Opts.Pos) != 1 {
-		return errors.New("usage: lpm restore <lockfile>")
+		return errors.New("usage: getod restore <lockfile>")
 	}
 	file := a.Opts.Pos[0]
 	lf, err := readLockFile(file)
@@ -187,7 +187,7 @@ func cmdRestore(a *App) error {
 	for _, ls := range lf.Stores {
 		src := a.Cfg.Source(ls.Source)
 		if src == nil {
-			problems = append(problems, fmt.Sprintf("source %s (%s) is not configured; add it with `lpm sources add %s --backend %s --url …`", ls.Source, ls.Backend, ls.Source, ls.Backend))
+			problems = append(problems, fmt.Sprintf("source %s (%s) is not configured; add it with `getod sources add %s --backend %s --url …`", ls.Source, ls.Backend, ls.Source, ls.Backend))
 			continue
 		}
 		if src.Backend != ls.Backend {

@@ -12,16 +12,16 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/IgorCielniak/lpm/internal/export"
-	"github.com/IgorCielniak/lpm/internal/runtime"
-	"github.com/IgorCielniak/lpm/internal/store"
-	"github.com/IgorCielniak/lpm/internal/ui"
-	"github.com/IgorCielniak/lpm/internal/version"
+	"github.com/IgorCielniak/getod/internal/export"
+	"github.com/IgorCielniak/getod/internal/runtime"
+	"github.com/IgorCielniak/getod/internal/store"
+	"github.com/IgorCielniak/getod/internal/ui"
+	"github.com/IgorCielniak/getod/internal/version"
 )
 
 func init() {
 	register(&command{name: "bundle", lock: true, args: "<source:package> [-o FILE.tar.gz] [--cmd COMMAND] [--from-store]",
-		help: "Pack a package into a portable bundle\n\nThe tarball holds a root filesystem with the package and its dependencies, a copy of lpm and\na launcher: unpack it anywhere and run ./run.sh [args] (LPM_BUNDLE_CMD picks another command).\nThe root is built in a temporary store; --from-store packs the existing store instead.",
+		help: "Pack a package into a portable bundle\n\nThe tarball holds a root filesystem with the package and its dependencies, a copy of getod and\na launcher: unpack it anywhere and run ./run.sh [args] (GETOD_BUNDLE_CMD picks another command).\nThe root is built in a temporary store; --from-store packs the existing store instead.",
 		run:  cmdBundle})
 	register(&command{name: "__exec-root", stop: true, args: "[--runtime R] <root> <command> [args...]",
 		help: "internal: run a command inside an arbitrary root filesystem (used by bundles)", run: cmdExecRoot})
@@ -30,7 +30,7 @@ func init() {
 
 func cmdExecRoot(a *App) error {
 	if len(a.Opts.Pos) == 0 || len(a.Opts.Trailing) == 0 {
-		return errors.New("usage: lpm __exec-root <root> <command> [args...]")
+		return errors.New("usage: getod __exec-root <root> <command> [args...]")
 	}
 	root, err := filepath.Abs(a.Opts.Pos[0])
 	if err != nil {
@@ -63,7 +63,7 @@ func cmdExecRoot(a *App) error {
 
 func cmdBundle(a *App) error {
 	if len(a.Opts.Pos) != 1 {
-		return errors.New("usage: lpm bundle <source:package> [-o FILE.tar.gz]")
+		return errors.New("usage: getod bundle <source:package> [-o FILE.tar.gz]")
 	}
 	sp, err := a.spec(a.Opts.Pos[0])
 	if err != nil {
@@ -160,17 +160,17 @@ func cmdBundle(a *App) error {
 
 func bundleLauncher(source, pkgName, ver, cmd string) string {
 	return fmt.Sprintf(`#!/bin/sh
-# portable bundle of %s:%s %s, made by lpm %s
+# portable bundle of %s:%s %s, made by getod %s
 here=$(cd "$(dirname "$0")" && pwd -P)
-# keep lpm's own state inside the bundle (or in a temporary directory)
-LPM_ROOT="$here/.lpm"
-[ -w "$here" ] || LPM_ROOT="${TMPDIR:-/tmp}/lpm-bundle-$(id -u)"
-export LPM_ROOT
-exec "$here/lpm" __exec-root "$here/root" "${LPM_BUNDLE_CMD:-%s}" "$@"
+# keep getod's own state inside the bundle (or in a temporary directory)
+GETOD_ROOT="$here/.getod"
+[ -w "$here" ] || GETOD_ROOT="${TMPDIR:-/tmp}/getod-bundle-$(id -u)"
+export GETOD_ROOT
+exec "$here/getod" __exec-root "$here/root" "${GETOD_BUNDLE_CMD:-%s}" "$@"
 `, source, pkgName, ver, Version, cmd)
 }
 
-// writeBundle writes top/{lpm,run.sh,root/...} to a gzip-compressed tarball
+// writeBundle writes top/{getod,run.sh,root/...} to a gzip-compressed tarball
 // and returns the number of entries.
 func writeBundle(out, top, root, launcher string) (int, error) {
 	f, err := os.Create(out)
@@ -199,7 +199,7 @@ func writeBundle(out, top, root, launcher string) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	if err := add("lpm", 0o755, self); err != nil {
+	if err := add("getod", 0o755, self); err != nil {
 		return 0, err
 	}
 	links := map[[2]uint64]string{} // hard links: (dev, inode) -> first name

@@ -9,12 +9,20 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/IgorCielniak/lpm/internal/archive"
-	"github.com/IgorCielniak/lpm/internal/config"
-	"github.com/IgorCielniak/lpm/internal/db"
+	"github.com/IgorCielniak/getod/internal/archive"
+	"github.com/IgorCielniak/getod/internal/config"
+	"github.com/IgorCielniak/getod/internal/db"
 )
 
-const shimMarker = "# lpm-shim"
+const shimMarker = "# getod-shim"
+
+// Markers written before the project was renamed from lpm: still recognised
+// so existing shims and shell startup lines are not duplicated or orphaned.
+const (
+	legacyShimMarker = "# lpm-shim"
+	legacyRCMarker   = "# added by lpm (aliases for exported commands)"
+	legacyHookMarker = "# added by lpm (command-not-found hook)"
+)
 
 var binDirs = []string{"usr/bin/", "bin/", "usr/sbin/", "sbin/", "usr/games/", "usr/local/bin/"}
 
@@ -37,11 +45,11 @@ func Commands(files []string) []string {
 	return out
 }
 
-// Exe returns the absolute path of the running lpm binary.
+// Exe returns the absolute path of the running getod binary.
 func Exe() string {
 	p, err := os.Executable()
 	if err != nil {
-		return "lpm"
+		return "getod"
 	}
 	if r, err := filepath.EvalSymlinks(p); err == nil {
 		return r
@@ -52,16 +60,17 @@ func Exe() string {
 func shq(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 
 // ShimScript returns the shim text for a store command.
-func ShimScript(lpm, source, pkgName, cmd string) string {
+func ShimScript(getod, source, pkgName, cmd string) string {
 	s := &db.Shim{Source: source, Package: pkgName, Target: cmd}
-	return fmt.Sprintf("#!/bin/sh\n%s source=%s package=%s\nexec %s \"$@\"\n", shimMarker, source, pkgName, command(lpm, s))
+	return fmt.Sprintf("#!/bin/sh\n%s source=%s package=%s\nexec %s \"$@\"\n", shimMarker, source, pkgName, command(getod, s))
 }
 
-// IsShim reports whether path is an lpm-generated shim script or a symlink
-// to the lpm binary.
+// IsShim reports whether path is a getod-generated shim script or a symlink
+// to the getod binary.
 func IsShim(path string) bool {
 	if t, err := os.Readlink(path); err == nil {
-		return t == Exe() || filepath.Base(t) == "lpm" || strings.HasPrefix(filepath.Base(t), "lpm-")
+		b := filepath.Base(t)
+		return t == Exe() || b == "getod" || strings.HasPrefix(b, "getod-") || b == "lpm" || strings.HasPrefix(b, "lpm-")
 	}
 	b := make([]byte, 128)
 	f, err := os.Open(path)
@@ -70,11 +79,11 @@ func IsShim(path string) bool {
 	}
 	defer f.Close()
 	n, _ := f.Read(b)
-	return strings.Contains(string(b[:n]), shimMarker)
+	return strings.Contains(string(b[:n]), shimMarker) || strings.Contains(string(b[:n]), legacyShimMarker)
 }
 
-// owned reports whether path is an lpm export we may replace: a shim, a
-// symlink to lpm, or the program link recorded for name.
+// owned reports whether path is a getod export we may replace: a shim, a
+// symlink to getod, or the program link recorded for name.
 func owned(g *db.Global, name, path string) bool {
 	if IsShim(path) {
 		return true
@@ -103,7 +112,7 @@ func Mode(m string) string {
 }
 
 // Shims exports store commands. A name exported by something else is kept
-// unless force; files lpm did not create are never touched; host commands
+// unless force; files getod did not create are never touched; host commands
 // are not shadowed unless force.
 func Shims(g *db.Global, p config.Paths, mode, source, pkgName string, cmds []string, force bool) Result {
 	targets := map[string]string{}
@@ -135,7 +144,7 @@ func export(g *db.Global, p config.Paths, mode, source, pkgName string, targets 
 			continue
 		}
 		if _, err := os.Lstat(path); err == nil && !owned(g, c, path) {
-			res.Skipped[c] = path + " exists and was not created by lpm"
+			res.Skipped[c] = path + " exists and was not created by getod"
 			continue
 		}
 		if !force {
@@ -164,18 +173,18 @@ func export(g *db.Global, p config.Paths, mode, source, pkgName string, targets 
 }
 
 // command returns the shell command an export runs.
-func command(lpm string, s *db.Shim) string {
+func command(getod string, s *db.Shim) string {
 	if s.Path != "" {
 		return shq(s.Path)
 	}
-	return shq(lpm) + " __exec " + shq(s.Source) + " " + shq(s.Target)
+	return shq(getod) + " __exec " + shq(s.Source) + " " + shq(s.Target)
 }
 
 func writeArtifact(p config.Paths, s *db.Shim) error {
 	path := filepath.Join(p.Bin, s.Name)
 	switch Mode(s.Mode) {
 	case "symlink":
-		target := Exe() // multicall: lpm looks at the name it was run as
+		target := Exe() // multicall: getod looks at the name it was run as
 		if s.Path != "" {
 			target = s.Path
 		}
@@ -192,8 +201,8 @@ func writeArtifact(p config.Paths, s *db.Shim) error {
 	if s.Path != "" {
 		script = fmt.Sprintf("#!/bin/sh\n%s source=%s package=%s\nexec %s \"$@\"\n", shimMarker, s.Source, s.Package, shq(s.Path))
 	} else {
-		// fall back to lpm on PATH if the binary moved since the shim was written
-		script = fmt.Sprintf("#!/bin/sh\n%s source=%s package=%s\nl=%s\n[ -x \"$l\" ] || l=$(command -v lpm) || { echo \"lpm: cannot find the lpm binary (run lpm doctor --fix)\" >&2; exit 127; }\nexec \"$l\" __exec %s %s \"$@\"\n",
+		// fall back to getod on PATH if the binary moved since the shim was written
+		script = fmt.Sprintf("#!/bin/sh\n%s source=%s package=%s\nl=%s\n[ -x \"$l\" ] || l=$(command -v getod) || { echo \"getod: cannot find the getod binary (run getod doctor --fix)\" >&2; exit 127; }\nexec \"$l\" __exec %s %s \"$@\"\n",
 			shimMarker, s.Source, s.Package, shq(Exe()), shq(s.Source), shq(s.Target))
 	}
 	if err := os.WriteFile(path+".tmp", []byte(script), 0o755); err != nil {
@@ -254,7 +263,7 @@ func SetMode(g *db.Global, p config.Paths, mode string) int {
 	return n
 }
 
-// RewriteShims regenerates every export (e.g. after lpm moved).
+// RewriteShims regenerates every export (e.g. after getod moved).
 func RewriteShims(g *db.Global, p config.Paths) int {
 	n := 0
 	for name, s := range g.Shims {
@@ -272,7 +281,7 @@ func RewriteShims(g *db.Global, p config.Paths) int {
 
 // ---------------------------------------------------------------- aliases
 
-const rcMarker = "# added by lpm (aliases for exported commands)"
+const rcMarker = "# added by getod (aliases for exported commands)"
 
 // AliasFiles returns the POSIX and fish alias files.
 func AliasFiles(p config.Paths) (sh, fish string) {
@@ -282,7 +291,7 @@ func AliasFiles(p config.Paths) (sh, fish string) {
 // WriteAliases regenerates the alias files from the alias-mode exports.
 func WriteAliases(g *db.Global, p config.Paths) error {
 	shPath, fishPath := AliasFiles(p)
-	lpm := Exe()
+	getod := Exe()
 	var names []string
 	for n, s := range g.Shims {
 		if Mode(s.Mode) == "alias" {
@@ -291,10 +300,10 @@ func WriteAliases(g *db.Global, p config.Paths) error {
 	}
 	sort.Strings(names)
 	var sh, fish strings.Builder
-	sh.WriteString("# generated by lpm — do not edit; regenerated on every export\n")
-	fish.WriteString("# generated by lpm — do not edit; regenerated on every export\n")
+	sh.WriteString("# generated by getod — do not edit; regenerated on every export\n")
+	fish.WriteString("# generated by getod — do not edit; regenerated on every export\n")
 	for _, n := range names {
-		cmd := command(lpm, g.Shims[n])
+		cmd := command(getod, g.Shims[n])
 		fmt.Fprintf(&sh, "alias %s=%s\n", n, shq(cmd))
 		fmt.Fprintf(&fish, "alias %s %s\n", n, shq(cmd))
 	}
@@ -320,7 +329,7 @@ func EnsureShellRC(p config.Paths) ([]string, error) {
 		if err != nil {
 			continue
 		}
-		if strings.Contains(string(b), rcMarker) {
+		if strings.Contains(string(b), rcMarker) || strings.Contains(string(b), legacyRCMarker) {
 			continue
 		}
 		sep := ""
@@ -339,7 +348,7 @@ func EnsureShellRC(p config.Paths) ([]string, error) {
 		changed = append(changed, f)
 	}
 	if fi, err := os.Stat(filepath.Join(home, ".config/fish")); err == nil && fi.IsDir() {
-		conf := filepath.Join(home, ".config/fish/conf.d/lpm-aliases.fish")
+		conf := filepath.Join(home, ".config/fish/conf.d/getod-aliases.fish")
 		if _, err := os.Stat(conf); err != nil {
 			os.MkdirAll(filepath.Dir(conf), 0o755)
 			src := fmt.Sprintf("%s\ntest -f %s; and source %s\n", rcMarker, shq(fishPath), shq(fishPath))
@@ -356,7 +365,7 @@ func EnsureShellRC(p config.Paths) ([]string, error) {
 // Desktop exports .desktop files and icons of a package.
 func Desktop(g *db.Global, p config.Paths, root, source, pkgName string, files []string) []string {
 	var out []string
-	lpm := Exe()
+	getod := Exe()
 	key := source + ":" + pkgName
 	for _, f := range files {
 		switch {
@@ -369,9 +378,9 @@ func Desktop(g *db.Global, p config.Paths, root, source, pkgName string, files [
 			if err != nil {
 				continue
 			}
-			text := rewriteDesktop(string(b), lpm, source)
+			text := rewriteDesktop(string(b), getod, source)
 			os.MkdirAll(p.Apps, 0o755)
-			dst := filepath.Join(p.Apps, "lpm-"+source+"-"+filepath.Base(f))
+			dst := filepath.Join(p.Apps, "getod-"+source+"-"+filepath.Base(f))
 			if os.WriteFile(dst, []byte(text), 0o644) == nil {
 				g.Desktop[dst] = key
 				out = append(out, dst)
@@ -407,12 +416,12 @@ func Desktop(g *db.Global, p config.Paths, root, source, pkgName string, files [
 	return out
 }
 
-func rewriteDesktop(s, lpm, source string) string {
+func rewriteDesktop(s, getod, source string) string {
 	var out []string
 	for _, line := range strings.Split(s, "\n") {
 		switch {
 		case strings.HasPrefix(line, "Exec="):
-			exe := lpm
+			exe := getod
 			if strings.ContainsAny(exe, " \t\"'\\$`") { // desktop-entry quoting rules
 				exe = `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`, "`", "\\`", "$", `\$`).Replace(exe) + `"`
 			}
@@ -456,7 +465,7 @@ func ProgramDesktop(g *db.Global, p config.Paths, key, id string, content []byte
 	if err := os.MkdirAll(p.Apps, 0o755); err != nil {
 		return "", err
 	}
-	dst := filepath.Join(p.Apps, "lpm-"+id+".desktop")
+	dst := filepath.Join(p.Apps, "getod-"+id+".desktop")
 	if err := os.WriteFile(dst, []byte(strings.Join(out, "\n")), 0o644); err != nil {
 		return "", err
 	}
@@ -522,7 +531,7 @@ func RemoveDesktop(g *db.Global, source, pkgName string) {
 }
 
 // hostCommand returns the host's own executable named cmd on PATH (ignoring
-// lpm's shim directory), or "".
+// getod's shim directory), or "".
 func hostCommand(cmd, binDir string) string {
 	for _, d := range filepath.SplitList(os.Getenv("PATH")) {
 		if d == "" || filepath.Clean(d) == filepath.Clean(binDir) {
@@ -536,11 +545,11 @@ func hostCommand(cmd, binDir string) string {
 	return ""
 }
 
-const hookMarker = "# added by lpm (command-not-found hook)"
+const hookMarker = "# added by getod (command-not-found hook)"
 
 // EnsureHookRC adds the command-not-found hook to existing bash/zsh startup
 // files and fish's conf.d; returns the files it changed.
-func EnsureHookRC(p config.Paths, lpm string) ([]string, error) {
+func EnsureHookRC(p config.Paths, getod string) ([]string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return nil, err
@@ -549,14 +558,14 @@ func EnsureHookRC(p config.Paths, lpm string) ([]string, error) {
 	for rc, shell := range map[string]string{".bashrc": "bash", ".zshrc": "zsh"} {
 		f := filepath.Join(home, rc)
 		b, err := os.ReadFile(f)
-		if err != nil || strings.Contains(string(b), hookMarker) {
+		if err != nil || strings.Contains(string(b), hookMarker) || strings.Contains(string(b), legacyHookMarker) {
 			continue
 		}
 		sep := ""
 		if len(b) > 0 && b[len(b)-1] != '\n' {
 			sep = "\n"
 		}
-		line := fmt.Sprintf("%s[ -x %s ] && eval \"$(%s hook %s)\"  %s\n", sep, shq(lpm), shq(lpm), shell, hookMarker)
+		line := fmt.Sprintf("%s[ -x %s ] && eval \"$(%s hook %s)\"  %s\n", sep, shq(getod), shq(getod), shell, hookMarker)
 		fh, err := os.OpenFile(f, os.O_APPEND|os.O_WRONLY, 0)
 		if err != nil {
 			return changed, err
@@ -569,10 +578,10 @@ func EnsureHookRC(p config.Paths, lpm string) ([]string, error) {
 		changed = append(changed, f)
 	}
 	if fi, err := os.Stat(filepath.Join(home, ".config/fish")); err == nil && fi.IsDir() {
-		conf := filepath.Join(home, ".config/fish/conf.d/lpm-hook.fish")
+		conf := filepath.Join(home, ".config/fish/conf.d/getod-hook.fish")
 		if _, err := os.Stat(conf); err != nil {
 			os.MkdirAll(filepath.Dir(conf), 0o755)
-			src := fmt.Sprintf("%s\ntest -x %s; and %s hook fish | source\n", hookMarker, shq(lpm), shq(lpm))
+			src := fmt.Sprintf("%s\ntest -x %s; and %s hook fish | source\n", hookMarker, shq(getod), shq(getod))
 			if os.WriteFile(conf, []byte(src), 0o644) == nil {
 				changed = append(changed, conf)
 			}

@@ -4,8 +4,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/IgorCielniak/lpm/internal/pkg"
-	"github.com/IgorCielniak/lpm/internal/version"
+	"github.com/IgorCielniak/getod/internal/pkg"
+	"github.com/IgorCielniak/getod/internal/version"
 )
 
 // mk builds a package: "name ver; dep1, dep2; prov1; conf1".

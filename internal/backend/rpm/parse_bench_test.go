@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/IgorCielniak/lpm/internal/archive"
-	"github.com/IgorCielniak/lpm/internal/pkg"
+	"github.com/IgorCielniak/getod/internal/archive"
+	"github.com/IgorCielniak/getod/internal/pkg"
 )
 
 func parseFile(t *testing.T, path string, fn func(r interface{ Read([]byte) (int, error) }) ([]*pkg.Package, error)) ([]*pkg.Package, time.Duration) {
@@ -27,11 +27,11 @@ func parseFile(t *testing.T, path string, fn func(r interface{ Read([]byte) (int
 }
 
 // TestFastParserMatches compares the fast scanner with encoding/xml on real
-// metadata (set LPM_PRIMARY to a primary.xml.* file).
+// metadata (set GETOD_PRIMARY to a primary.xml.* file).
 func TestFastParserMatches(t *testing.T) {
-	p := os.Getenv("LPM_PRIMARY")
+	p := os.Getenv("GETOD_PRIMARY")
 	if p == "" {
-		t.Skip("set LPM_PRIMARY")
+		t.Skip("set GETOD_PRIMARY")
 	}
 	arches := map[string]bool{"x86_64": true, "noarch": true, "aarch64": true}
 	slow, ds := parseFile(t, p, func(r interface{ Read([]byte) (int, error) }) ([]*pkg.Package, error) {
@@ -70,7 +70,7 @@ func TestScannerEdgeCases(t *testing.T) {
 }
 
 // TestParallelParserMatches checks chunked parsing against the sequential
-// scanner: synthetic input always, real metadata with LPM_PRIMARY.
+// scanner: synthetic input always, real metadata with GETOD_PRIMARY.
 func TestParallelParserMatches(t *testing.T) {
 	arches := map[string]bool{"x86_64": true, "noarch": true}
 	var b strings.Builder
@@ -95,7 +95,7 @@ func TestParallelParserMatches(t *testing.T) {
 			t.Fatalf("chunk %d: %d packages differ from sequential %d", chunk, len(got), len(want))
 		}
 	}
-	if p := os.Getenv("LPM_PRIMARY"); p != "" {
+	if p := os.Getenv("GETOD_PRIMARY"); p != "" {
 		seq, ds := parseFile(t, p, func(r interface{ Read([]byte) (int, error) }) ([]*pkg.Package, error) {
 			return parsePrimaryFast(r, arches)
 		})

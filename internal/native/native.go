@@ -10,7 +10,7 @@ import (
 	"strings"
 )
 
-// OSRelease holds the fields of /etc/os-release lpm cares about.
+// OSRelease holds the fields of /etc/os-release getod cares about.
 type OSRelease struct {
 	ID, IDLike, Name, VersionID, PrettyName, Variant string
 }
@@ -54,7 +54,7 @@ func ReadOSRelease(root string) OSRelease {
 // Manager describes how to drive one package manager.
 type Manager struct {
 	Name      string // apt, dnf, yum, zypper, pacman, apk, xbps, emerge, eopkg, pkg, nix, rpm-ostree, swupd
-	Family    string // deb, rpm, pacman, apk, xbps, other — matches lpm backends
+	Family    string // deb, rpm, pacman, apk, xbps, other — matches getod backends
 	Bin       string // main binary
 	NeedsRoot bool
 	Immutable bool   // changes need a reboot / declarative config
@@ -179,12 +179,12 @@ func lookPath(bin string) bool { _, err := exec.LookPath(bin); return err == nil
 
 // Detect finds the native package manager. termux forces Termux's pkg.
 func Detect(termux bool) *Detection {
-	if v := os.Getenv("LPM_NATIVE"); v != "" {
+	if v := os.Getenv("GETOD_NATIVE"); v != "" {
 		if v == "none" {
-			return &Detection{Reason: "disabled by LPM_NATIVE=none"}
+			return &Detection{Reason: "disabled by GETOD_NATIVE=none"}
 		}
 		if m := managers[v]; m != nil {
-			return &Detection{Manager: m, Reason: "LPM_NATIVE"}
+			return &Detection{Manager: m, Reason: "GETOD_NATIVE"}
 		}
 	}
 	if termux {

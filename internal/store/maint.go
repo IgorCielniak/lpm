@@ -7,8 +7,8 @@ import (
 	"sort"
 	"strconv"
 
-	"github.com/IgorCielniak/lpm/internal/backend"
-	"github.com/IgorCielniak/lpm/internal/pkg"
+	"github.com/IgorCielniak/getod/internal/backend"
+	"github.com/IgorCielniak/getod/internal/pkg"
 )
 
 // GenerationPath is the snapshot file of generation n.
@@ -70,7 +70,7 @@ func (s *Store) PlanReinstall(names []string) (*Plan, error) {
 			return nil, fmt.Errorf("%s is not installed in %s", n, s.Src.Name)
 		}
 		if i.IsBuilt() {
-			return nil, fmt.Errorf("%s was built from source; rebuild it with `lpm build %s`", n, n)
+			return nil, fmt.Errorf("%s was built from source; rebuild it with `getod build %s`", n, n)
 		}
 		pkgs = append(pkgs, i.Pkg)
 		plan.Explicit[n] = i.Explicit

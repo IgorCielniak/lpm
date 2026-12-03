@@ -3,7 +3,7 @@ package xbps
 import (
 	"testing"
 
-	"github.com/IgorCielniak/lpm/internal/version"
+	"github.com/IgorCielniak/getod/internal/version"
 )
 
 const plist = `<?xml version="1.0" encoding="UTF-8"?>

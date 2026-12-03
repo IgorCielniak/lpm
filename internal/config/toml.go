@@ -7,7 +7,7 @@ import (
 )
 
 // A tiny TOML subset parser: comments, [table], [[array.of.tables]],
-// key = "str" | 'str' | int | bool | [list of scalars]. Enough for lpm.toml
+// key = "str" | 'str' | int | bool | [list of scalars]. Enough for getod.toml
 // without pulling in a dependency.
 
 type tomlDoc struct {

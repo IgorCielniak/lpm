@@ -1,4 +1,4 @@
-# lpm progress
+# getod progress
 
 Status of the roadmap in ROADMAP.md. Updated as work lands.
 
@@ -32,10 +32,10 @@ Status of the roadmap in ROADMAP.md. Updated as work lands.
   custom XML scanner, 10x faster, verified identical to encoding/xml on all Fedora packages.
 - Sync skips parsing when metadata is unchanged; summary indexes make search ~0.3 s.
 - openSUSE Tumbleweed built in (opt-in); custom sources (Debian sid, Leap) tested.
-- `lpm repair`; dpkg-style conffile handling (.lpmnew/.lpmsave, restore on reinstall).
+- `getod repair`; dpkg-style conffile handling (.getodnew/.getodsave, restore on reinstall).
 - Cross builds: linux amd64/arm64/armv7/386/riscv64 + android/arm64. The arm64 build was run under
   qemu-aarch64: synced all aarch64 sources (incl. Termux, Arch Linux ARM) and ran aarch64 jq.
-- Termux behaviour checked with LPM_FAKE_TERMUX (paths, pkg detection, proot defaults, routing).
+- Termux behaviour checked with GETOD_FAKE_TERMUX (paths, pkg detection, proot defaults, routing).
 - Tests: parsers (all backends), archive confinement, store lifecycle (install/upgrade/conffiles/
   ownership/remove/rollback), export; `go test -race` clean; live tests pass for all 7 backends.
 - Real-world: git, gcc (debian), neovim, nodejs (arch), htop, pip (fedora), ripgrep (void),
@@ -45,31 +45,31 @@ Status of the roadmap in ROADMAP.md. Updated as work lands.
 ## Since then (2026-12-01, second round)
 - Package signatures: pacman %PGPSIG% (Arch, Arch Linux ARM), rpm header signatures incl. OpenPGP v3
   (Fedora, openSUSE) chained to the payload digest, xbps .sig2 (Void, fingerprint-checked key).
-- `lpm provides`: command index for every source; path/glob search over Contents, .files and
-  filelists (`lpm update --files`); "provided by" hints when a package name is unknown.
-- `lpm search` merges the host package manager's packages (read from its own metadata).
+- `getod provides`: command index for every source; path/glob search over Contents, .files and
+  filelists (`getod update --files`); "provided by" hints when a package name is unknown.
+- `getod search` merges the host package manager's packages (read from its own metadata).
 - Code review: 11 fixes (whole-store resolution, script sandbox under root, stalled downloads,
   packages dropped upstream, partial-state saving, hardlink confinement, script timeouts, no host
   command shadowing, apk `~`, dry-run side effects, fd leak).
 
 ## Since then (2026-12-01/02, third round)
-- `home` setting + `lpm setup --home /opt/lpm` (creates the directory with sudo if needed,
+- `home` setting + `getod setup --home /opt/getod` (creates the directory with sudo if needed,
   moves existing data); `bin_dir`.
-- Export modes: shim | symlink (multicall: lpm dispatches on argv[0]) | alias (aliases.sh/fish
-  sourced from shell rc); `lpm setup --export`.
-- GitHub/GitLab/Codeberg: `lpm install github:owner/repo` (prebuilt release asset → host
-  program), `lpm build` (source build in a store: cargo, go, meson, cmake, autotools, make,
-  python, node, zig; pkg-config/CMake/-sys dependency resolution), `lpm info github:…`,
-  `lpm search --github`, upgrades follow releases. Built and ran md4c, nnn, fzf, hexyl.
+- Export modes: shim | symlink (multicall: getod dispatches on argv[0]) | alias (aliases.sh/fish
+  sourced from shell rc); `getod setup --export`.
+- GitHub/GitLab/Codeberg: `getod install github:owner/repo` (prebuilt release asset → host
+  program), `getod build` (source build in a store: cargo, go, meson, cmake, autotools, make,
+  python, node, zig; pkg-config/CMake/-sys dependency resolution), `getod info github:…`,
+  `getod search --github`, upgrades follow releases. Built and ran md4c, nnn, fzf, hexyl.
 - Gentoo binhost backend (GPKG, signed Manifest, SHA-512), opt-in.
-- Holds, `lpm outdated`, command-not-found hook, downgrade protection, portable URL
+- Holds, `getod outdated`, command-not-found hook, downgrade protection, portable URL
   placeholders, self-locating shims, format-correct upgrade script arguments, host package
   removal only via `native:`.
 - Fixes: rpm cpio hard links (empty files), Fedora merged sbin layout, ldconfig lookup,
   /usr/local in store loader paths, locale generation for stores without compiled locales.
 
 ## Since then (2026-12-02, fourth round: self-update and speed)
-- `lpm self-update`: newest GitHub release binary (SHA256SUMS-verified, test-run, atomic
+- `getod self-update`: newest GitHub release binary (SHA256SUMS-verified, test-run, atomic
   swap, `--rollback`) or `--source` build of the newest commit; release and CI workflows.
 - Index format "lix": memory-mapped, records decoded on demand, binary-searched names,
   hash-table provides. `info`/`install -n` went from ~1.3 s / 430 ms to ~20 ms; search
@@ -79,11 +79,11 @@ Status of the roadmap in ROADMAP.md. Updated as work lands.
 - Installs: parallel staged extraction, system `xz` when present (3x faster than pure Go),
   klauspost gzip, all maintainer scripts and triggers in one sandbox start. Fresh
   python3 (76 packages, cached downloads): 6.2 s → 2.3 s.
-- `lpm update`: repositories fetched and parsed concurrently; rpm primary.xml and deb
+- `getod update`: repositories fetched and parsed concurrently; rpm primary.xml and deb
   Packages parsed in chunks on all CPUs (Fedora 4.9 s → 1.9 s).
 - Exported commands: no store state read, bwrap probe cached (28 → 16 ms).
 - Startup: regular expressions compile on first use.
-- Profiling: `LPM_TRACE=1` (phase timings), `LPM_CPUPROFILE=file` (pprof).
+- Profiling: `GETOD_TRACE=1` (phase timings), `GETOD_CPUPROFILE=file` (pprof).
 
 - `list` and `info` read installed.tsv (with install times) instead of opening stores
   (28M → 8M and 26M → 6M instructions); placement caches resolved parent directories
@@ -97,7 +97,7 @@ source add/remove/…, mirrors, prefer, auto_update_age, offline mode, proxy/tim
 aliases, plugins), workflows (download, local package files, extract, try, x, OCI images,
 did-you-mean, downgrade, download-only upgrades, disk deltas) and integration (--json,
 SBOM, OSV audit, licenses, transaction hooks, autoupdate timer, dynamic completion,
-doctor --fix, --color/LPM_YES, portable bundles). Not yet exercised: host-program and
+doctor --fix, --color/GETOD_YES, portable bundles). Not yet exercised: host-program and
 native paths of history/restore (need GitHub / a host package manager), `docker load` of
 images, zsh/fish completion scripts, `bundle --from-store`, Gentoo local packages.
 
@@ -106,8 +106,8 @@ images, zsh/fish completion scripts, `bundle --from-store`, Gentoo local package
 2. Offline end-to-end CLI tests (fixture repos via httptest).
 3. Release pipeline: signature and install.sh (binaries + checksums are done).
 4. Restore file ownership after a takeover is undone.
-5. Harden proot script runs when lpm is real root.
+5. Harden proot script runs when getod is real root.
 6. Cross-store file dedupe.
 7. Gentoo: /var/db/pkg emulation and pkg_postinst phases.
 8. Source builds: a per-project override file (extra deps, custom steps), AUR PKGBUILDs.
-Ideas are tracked in the "lpm — open work and ideas" doc.
+Ideas are tracked in the "getod — open work and ideas" doc.

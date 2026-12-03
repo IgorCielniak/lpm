@@ -13,17 +13,17 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/IgorCielniak/lpm/internal/backend"
-	"github.com/IgorCielniak/lpm/internal/config"
-	"github.com/IgorCielniak/lpm/internal/db"
-	"github.com/IgorCielniak/lpm/internal/export"
-	"github.com/IgorCielniak/lpm/internal/fetch"
-	"github.com/IgorCielniak/lpm/internal/pkg"
-	"github.com/IgorCielniak/lpm/internal/runtime"
-	"github.com/IgorCielniak/lpm/internal/solver"
-	"github.com/IgorCielniak/lpm/internal/store"
-	"github.com/IgorCielniak/lpm/internal/ui"
-	"github.com/IgorCielniak/lpm/internal/version"
+	"github.com/IgorCielniak/getod/internal/backend"
+	"github.com/IgorCielniak/getod/internal/config"
+	"github.com/IgorCielniak/getod/internal/db"
+	"github.com/IgorCielniak/getod/internal/export"
+	"github.com/IgorCielniak/getod/internal/fetch"
+	"github.com/IgorCielniak/getod/internal/pkg"
+	"github.com/IgorCielniak/getod/internal/runtime"
+	"github.com/IgorCielniak/getod/internal/solver"
+	"github.com/IgorCielniak/getod/internal/store"
+	"github.com/IgorCielniak/getod/internal/ui"
+	"github.com/IgorCielniak/getod/internal/version"
 )
 
 func init() {
@@ -39,8 +39,8 @@ the current directory). --deps adds every dependency the package needs.`,
 	register(&command{name: "extract", lock: true, args: "<package|file...> <dir> [--deps] [--force]",
 		help: `Unpack packages into a plain directory (no store, no scripts)
 
-  lpm extract busybox ./bb            alpine:busybox's files in ./bb
-  lpm extract ./foo.deb ./foo         a package file from disk
+  getod extract busybox ./bb            alpine:busybox's files in ./bb
+  getod extract ./foo.deb ./foo         a package file from disk
 The directory must be empty unless --force is given.`,
 		run: cmdExtract})
 	register(&command{name: "try", args: "<package...> [-s source] [-- command args...]",
@@ -52,7 +52,7 @@ several). The store is removed when the command exits, also on Ctrl-C.`,
 	register(&command{name: "x", stop: true, switches: []string{"keep"}, args: "[-y] [--keep] [-s source] <command> [args...]",
 		help: `Run a command from whichever package provides it, without installing it
 
-lpm looks the command up in the command index of every source (highest
+getod looks the command up in the command index of every source (highest
 priority first), installs the package into a throwaway store, runs the
 command and deletes the store. --keep installs the package for good.
 Options must come before the command.`,
@@ -362,7 +362,7 @@ func (a *App) localSource(file, backendName string) (*config.Source, error) {
 	if len(any) > 0 {
 		return nil, fmt.Errorf("%s: the %s sources (%s) cannot run on this host", file, backendName, strings.Join(any, ", "))
 	}
-	return nil, fmt.Errorf("%s is a %s package, but no synced source uses that format (see `lpm sources`; -s picks one)", file, backendName)
+	return nil, fmt.Errorf("%s is a %s package, but no synced source uses that format (see `getod sources`; -s picks one)", file, backendName)
 }
 
 // readLocal detects the format of a package file, picks its source and
@@ -619,7 +619,7 @@ func (a *App) fetchGroup(g *pkgGroup) (map[string]string, error) {
 
 func cmdDownload(a *App) error {
 	if len(a.Opts.Pos) == 0 {
-		return errors.New("usage: lpm download <package...> [-d dir] [--deps]")
+		return errors.New("usage: getod download <package...> [-d dir] [--deps]")
 	}
 	dir := a.Opts.Value("d", "dir")
 	if dir == "" {
@@ -664,7 +664,7 @@ func plural(n int) string {
 
 func cmdExtract(a *App) error {
 	if len(a.Opts.Pos) < 2 {
-		return errors.New("usage: lpm extract <package|file...> <dir> [--deps] [--force]")
+		return errors.New("usage: getod extract <package|file...> <dir> [--deps] [--force]")
 	}
 	dir := a.Opts.Pos[len(a.Opts.Pos)-1]
 	if ents, err := os.ReadDir(dir); err == nil && len(ents) > 0 && !a.Opts.Bool("force", "f") {
@@ -719,7 +719,7 @@ func cmdExtract(a *App) error {
 
 // ---------------------------------------------------------------- try / x
 
-// locked runs fn holding lpm's global lock (unless the command already does).
+// locked runs fn holding getod's global lock (unless the command already does).
 func (a *App) locked(fn func() error) error {
 	if a.lock != nil {
 		return fn()
@@ -747,7 +747,7 @@ func removeTree(dir string) error {
 // tryDir is where throwaway stores live: <cache>/try/<source>-<pid>-<rand>.
 func (a *App) tryDir() string { return filepath.Join(a.Cfg.Paths.Cache, "try") }
 
-// cleanStaleTries removes throwaway stores whose lpm process is gone (killed
+// cleanStaleTries removes throwaway stores whose getod process is gone (killed
 // with SIGKILL, machine crashed).
 func cleanStaleTries(base string) {
 	ents, err := os.ReadDir(base)
@@ -828,8 +828,8 @@ func storeShell(root string) string {
 // the package's main command, or a shell) and deletes the store again.
 func (a *App) tryRun(src *config.Source, specs []Spec, argv []string) error {
 	// the store must go away whatever happens: Ctrl-C and SIGTERM already
-	// cancel a.Ctx instead of killing lpm; a closed terminal must not kill
-	// lpm before the command's exit either
+	// cancel a.Ctx instead of killing getod; a closed terminal must not kill
+	// getod before the command's exit either
 	hup := make(chan os.Signal, 1)
 	signal.Notify(hup, syscall.SIGHUP)
 	defer signal.Stop(hup)
@@ -886,7 +886,7 @@ func (a *App) tryRun(src *config.Source, specs []Spec, argv []string) error {
 				ui.Info("commands: %s", strings.Join(cmds, " "))
 			}
 			argv = []string{storeShell(st.Root)}
-			os.Setenv("PS1", fmt.Sprintf("[lpm try:%s] \\w \\$ ", src.Name))
+			os.Setenv("PS1", fmt.Sprintf("[getod try:%s] \\w \\$ ", src.Name))
 		}
 	}
 	kind, err := a.runtimeFor(src)
@@ -911,7 +911,7 @@ func (a *App) tryRun(src *config.Source, specs []Spec, argv []string) error {
 
 func cmdTry(a *App) error {
 	if len(a.Opts.Pos) == 0 {
-		return errors.New("usage: lpm try <package...> [-- command args...]")
+		return errors.New("usage: getod try <package...> [-- command args...]")
 	}
 	srcs, err := a.syncedSources()
 	if err != nil {
@@ -963,12 +963,12 @@ func (a *App) commandPackage(cmd string) (*config.Source, string, error) {
 		}
 		return s, best, nil
 	}
-	return nil, "", fmt.Errorf("no package in any source provides the command %q (try `lpm update --files` for complete file lists)", cmd)
+	return nil, "", fmt.Errorf("no package in any source provides the command %q (try `getod update --files` for complete file lists)", cmd)
 }
 
 func cmdX(a *App) error {
 	if len(a.Opts.Pos) == 0 {
-		return errors.New("usage: lpm x <command> [args...]")
+		return errors.New("usage: getod x <command> [args...]")
 	}
 	cmd := a.Opts.Pos[0]
 	args := a.Opts.Trailing
@@ -1066,7 +1066,7 @@ func olderVersions(st *store.Store, ix *pkg.Index, cacheDir, name, cur string) [
 
 func cmdDowngrade(a *App) error {
 	if len(a.Opts.Pos) != 1 {
-		return errors.New("usage: lpm downgrade <package> [--to version]")
+		return errors.New("usage: getod downgrade <package> [--to version]")
 	}
 	sp, err := a.spec(a.Opts.Pos[0])
 	if err != nil {
@@ -1086,7 +1086,7 @@ func cmdDowngrade(a *App) error {
 	}
 	a.applyHolds(st)
 	if v, held := st.Holds[sp.Name]; held {
-		return fmt.Errorf("%s:%s is held at %s; `lpm unhold %s:%s` first", st.Src.Name, sp.Name, v, st.Src.Name, sp.Name)
+		return fmt.Errorf("%s:%s is held at %s; `getod unhold %s:%s` first", st.Src.Name, sp.Name, v, st.Src.Name, sp.Name)
 	}
 	cands := olderVersions(st, ix, filepath.Join(a.Cfg.Paths.PkgCacheDir(), st.Src.Name), sp.Name, inst.Pkg.Version)
 	if len(cands) == 0 {
@@ -1162,6 +1162,6 @@ func cmdDowngrade(a *App) error {
 			return err
 		}
 	}
-	ui.Info("%s:%s is now %s; `lpm hold %s:%s` keeps upgrades from replacing it", st.Src.Name, sp.Name, c.p.Version, st.Src.Name, sp.Name)
+	ui.Info("%s:%s is now %s; `getod hold %s:%s` keeps upgrades from replacing it", st.Src.Name, sp.Name, c.p.Version, st.Src.Name, sp.Name)
 	return nil
 }

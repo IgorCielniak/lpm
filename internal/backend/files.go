@@ -9,8 +9,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/IgorCielniak/lpm/internal/config"
-	"github.com/IgorCielniak/lpm/internal/pkg"
+	"github.com/IgorCielniak/getod/internal/config"
+	"github.com/IgorCielniak/getod/internal/pkg"
 )
 
 // FileLister is implemented by backends whose repositories publish file
