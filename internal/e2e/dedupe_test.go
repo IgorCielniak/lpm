@@ -3,6 +3,7 @@ package e2e
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 )
@@ -38,6 +39,23 @@ func TestDedupe(t *testing.T) {
 	}
 	out := e.run("dedupe")
 	mustContain(t, out, "shared 1 file")
+	if strings.Contains(out, "1 reflinked") {
+		// copy-on-write clones: separate files that keep their permissions
+		t.Log("filesystem with reflinks")
+		if ino(bin("fix")) == ino(bin("fix2")) {
+			t.Error("reflinked files share an inode")
+		}
+		for _, src := range []string{"fix", "fix2"} {
+			if fi, _ := os.Stat(bin(src)); fi.Mode().Perm() != 0o755 {
+				t.Errorf("%s: mode %v after a reflink", src, fi.Mode().Perm())
+			}
+		}
+	} else {
+		mustContain(t, out, "1 hard-linked")
+		if ino(bin("fix")) != ino(bin("fix2")) {
+			t.Error("hard-linked files have different inodes")
+		}
+	}
 	run := func(src string) string {
 		out, err := e.exec(lpmBin, "run", src+":hello")
 		if err != nil {
