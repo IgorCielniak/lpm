@@ -199,7 +199,27 @@ func baseEnv(s Spec) []string {
 		}
 	}
 	env = append(env, "PATH="+storePath, "LPM_STORE=1")
-	return append(env, s.Env...)
+	return mergeEnv(env, s.Env)
+}
+
+// mergeEnv appends extra to env; a key set in extra replaces the inherited
+// value (getenv returns the first match, so duplicates would not override).
+func mergeEnv(env, extra []string) []string {
+	if len(extra) == 0 {
+		return env
+	}
+	set := map[string]bool{}
+	for _, kv := range extra {
+		k, _, _ := strings.Cut(kv, "=")
+		set[k] = true
+	}
+	out := env[:0:0]
+	for _, kv := range env {
+		if k, _, _ := strings.Cut(kv, "="); !set[k] {
+			out = append(out, kv)
+		}
+	}
+	return append(out, extra...)
 }
 
 func exists(p string) bool { _, err := os.Stat(p); return err == nil }
