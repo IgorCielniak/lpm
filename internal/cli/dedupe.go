@@ -1,0 +1,278 @@
+package cli
+
+import (
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"syscall"
+
+	"golang.org/x/sys/unix"
+
+	"github.com/IgorCielniak/lpm/internal/archive"
+	"github.com/IgorCielniak/lpm/internal/fetch"
+	"github.com/IgorCielniak/lpm/internal/ui"
+)
+
+func init() {
+	register(&command{name: "dedupe", lock: true, args: "[source...] [-n] [--no-hardlinks] [--min-size BYTES]",
+		help: `Store identical files of different stores (or packages) only once
+
+Files packages installed under usr/, bin/, sbin/, lib*/ and opt/ with the same
+content, mode and owner are shared. Configuration files and setuid programs are
+never touched.
+
+Where the filesystem supports it (btrfs, XFS, bcachefs) files become copy-on-write
+clones (reflinks): each store still has its own file and a change to one never
+shows in the other. Elsewhere they become hard links to one read-only file
+(write permission removed; lpm replaces files on upgrade instead of writing into
+them, so stores stay independent); --no-hardlinks only uses reflinks.
+
+  -n            show what would be saved
+  --min-size N  ignore files smaller than N bytes (default 4096)`,
+		run: cmdDedupe})
+	valueFlags["min-size"] = true
+}
+
+var dedupePrefixes = []string{"usr/", "bin/", "sbin/", "lib/", "lib32/", "lib64/", "libx32/", "opt/"}
+
+type dedupeFile struct {
+	path       string // real path on the host
+	size       int64
+	mode       os.FileMode
+	uid, gid   uint32
+	dev, inode uint64
+}
+
+func cmdDedupe(a *App) error {
+	stores, err := a.existingStores()
+	if err != nil {
+		return err
+	}
+	minSize := int64(a.Opts.Int(4096, "min-size"))
+	dry := a.Opts.Bool("dry-run", "n")
+	// candidates by size
+	bySize := map[int64][]*dedupeFile{}
+	seen := map[string]bool{}
+	for _, st := range stores {
+		if err := st.LoadDetails(); err != nil {
+			return fmt.Errorf("%s: %w", st.Src.Name, err)
+		}
+		realRoot, err := filepath.EvalSymlinks(st.Root)
+		if err != nil {
+			continue
+		}
+		for _, inst := range st.State.Packages {
+			for _, f := range inst.Files {
+				rel := strings.TrimPrefix(filepath.Clean(f), "/")
+				if _, conf := inst.Conffiles[rel]; conf {
+					continue
+				}
+				if _, conf := inst.Conffiles["/"+rel]; conf {
+					continue
+				}
+				p, err := archive.Resolve(st.Root, rel)
+				if err != nil || seen[p] {
+					continue
+				}
+				r, err := filepath.Rel(realRoot, p)
+				if err != nil || !hasAnyPrefix(r+"/", dedupePrefixes) || strings.HasPrefix(r, "..") {
+					continue
+				}
+				fi, err := os.Lstat(p)
+				if err != nil || !fi.Mode().IsRegular() || fi.Size() < minSize || fi.Mode()&(os.ModeSetuid|os.ModeSetgid) != 0 {
+					continue
+				}
+				sys, ok := fi.Sys().(*syscall.Stat_t)
+				if !ok {
+					continue
+				}
+				seen[p] = true
+				bySize[fi.Size()] = append(bySize[fi.Size()], &dedupeFile{path: p, size: fi.Size(), mode: fi.Mode(),
+					uid: sys.Uid, gid: sys.Gid, dev: uint64(sys.Dev), inode: sys.Ino})
+			}
+		}
+	}
+	// groups of identical files
+	var groups [][]*dedupeFile
+	for _, fs := range bySize {
+		if len(fs) < 2 {
+			continue
+		}
+		byKey := map[string][]*dedupeFile{}
+		for _, f := range fs {
+			h, err := hashPath(f.path)
+			if err != nil {
+				continue
+			}
+			k := fmt.Sprintf("%s %o %d %d %d", h, f.mode.Perm(), f.uid, f.gid, f.dev)
+			byKey[k] = append(byKey[k], f)
+		}
+		for _, g := range byKey {
+			if distinctInodes(g) > 1 {
+				sort.Slice(g, func(i, j int) bool { return g[i].path < g[j].path })
+				groups = append(groups, g)
+			}
+		}
+	}
+	sort.Slice(groups, func(i, j int) bool { return groups[i][0].path < groups[j][0].path })
+	var files int
+	var saved int64
+	for _, g := range groups {
+		n := distinctInodes(g) - 1
+		files += n
+		saved += int64(n) * g[0].size
+	}
+	if files == 0 {
+		ui.Info("no duplicate files (of at least %s) in %s", fetch.HumanSize(minSize), nOf(len(stores), "store"))
+		return nil
+	}
+	if dry {
+		ui.Info("%s in %s could be shared, saving %s", nOf(files, "file"), nOf(len(groups), "group"), fetch.HumanSize(saved))
+		return nil
+	}
+	d := &deduper{noHardlinks: a.Opts.Bool("no-hardlinks"), noReflink: map[uint64]bool{}}
+	for _, g := range groups {
+		d.group(g)
+	}
+	switch {
+	case d.reflinked+d.linked == 0:
+		ui.Info("nothing shared: this filesystem has no reflinks (--no-hardlinks)")
+	default:
+		ui.Info("shared %s, saving %s (%d reflinked, %d hard-linked)", nOf(d.reflinked+d.linked, "file"),
+			fetch.HumanSize(d.saved), d.reflinked, d.linked)
+	}
+	for _, e := range d.errs {
+		ui.Warn("%s", e)
+	}
+	return nil
+}
+
+func hasAnyPrefix(s string, ps []string) bool {
+	for _, p := range ps {
+		if strings.HasPrefix(s, p) {
+			return true
+		}
+	}
+	return false
+}
+
+func distinctInodes(g []*dedupeFile) int {
+	m := map[uint64]bool{}
+	for _, f := range g {
+		m[f.inode] = true
+	}
+	return len(m)
+}
+
+func hashPath(p string) (string, error) {
+	f, err := os.Open(p)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", err
+	}
+	return string(h.Sum(nil)), nil
+}
+
+type deduper struct {
+	noHardlinks       bool
+	noReflink         map[uint64]bool // devices without FICLONE
+	reflinked, linked int
+	saved             int64
+	errs              []string
+}
+
+// group makes every file of g share g[0]'s data.
+func (d *deduper) group(g []*dedupeFile) {
+	src := g[0]
+	hardlinked := false
+	for _, f := range g[1:] {
+		if f.inode == src.inode {
+			continue
+		}
+		if !d.noReflink[f.dev] {
+			err := reflink(src.path, f.path)
+			if err == nil {
+				d.reflinked++
+				d.saved += f.size
+				continue
+			}
+			if !errors.Is(err, errNoReflink) {
+				d.errs = append(d.errs, fmt.Sprintf("%s: %v", f.path, err))
+				continue
+			}
+			d.noReflink[f.dev] = true
+		}
+		if d.noHardlinks {
+			continue
+		}
+		tmp := f.path + ".lpm-dedupe"
+		os.Remove(tmp)
+		if err := os.Link(src.path, tmp); err != nil {
+			d.errs = append(d.errs, fmt.Sprintf("%s: %v", f.path, err))
+			continue
+		}
+		if err := os.Rename(tmp, f.path); err != nil {
+			os.Remove(tmp)
+			d.errs = append(d.errs, fmt.Sprintf("%s: %v", f.path, err))
+			continue
+		}
+		hardlinked = true
+		d.linked++
+		d.saved += f.size
+	}
+	if hardlinked {
+		// one file now backs several stores: nobody writes into it in place
+		os.Chmod(src.path, src.mode.Perm()&^0o222)
+	}
+}
+
+var errNoReflink = errors.New("reflinks unsupported")
+
+// reflink replaces dst with a copy-on-write clone of src (same mode,
+// owner and modification time as dst had).
+func reflink(src, dst string) error {
+	fi, err := os.Lstat(dst)
+	if err != nil {
+		return err
+	}
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	tmp := dst + ".lpm-dedupe"
+	os.Remove(tmp)
+	out, err := os.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, fi.Mode().Perm())
+	if err != nil {
+		return err
+	}
+	if err := unix.IoctlFileClone(int(out.Fd()), int(in.Fd())); err != nil {
+		out.Close()
+		os.Remove(tmp)
+		if errors.Is(err, unix.EOPNOTSUPP) || errors.Is(err, unix.EXDEV) || errors.Is(err, unix.EINVAL) ||
+			errors.Is(err, unix.ENOTTY) || errors.Is(err, unix.ENOSYS) {
+			return errNoReflink
+		}
+		return err
+	}
+	out.Close()
+	if sys, ok := fi.Sys().(*syscall.Stat_t); ok {
+		os.Lchown(tmp, int(sys.Uid), int(sys.Gid))
+	}
+	os.Chmod(tmp, fi.Mode().Perm())
+	os.Chtimes(tmp, fi.ModTime(), fi.ModTime())
+	if err := os.Rename(tmp, dst); err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	return nil
+}

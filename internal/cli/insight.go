@@ -679,8 +679,14 @@ func cmdOrphans(a *App) error {
 // space it uses (allocated blocks; hard links counted once). fn, if set, gets
 // every entry's path relative to dir and its usage.
 func diskUsage(dir string, fn func(rel string, size int64)) int64 {
-	type ino struct{ dev, ino uint64 }
-	seen := map[ino]bool{}
+	return diskUsageSeen(dir, map[inode]bool{}, fn)
+}
+
+type inode struct{ dev, ino uint64 }
+
+// diskUsageSeen is diskUsage counting hard-linked files already in seen
+// (e.g. shared with another store by lpm dedupe) as 0.
+func diskUsageSeen(dir string, seen map[inode]bool, fn func(rel string, size int64)) int64 {
 	var total int64
 	filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -694,7 +700,7 @@ func diskUsage(dir string, fn func(rel string, size int64)) int64 {
 		if sys, ok := fi.Sys().(*syscall.Stat_t); ok {
 			size = int64(sys.Blocks) * 512
 			if sys.Nlink > 1 && !fi.IsDir() {
-				k := ino{uint64(sys.Dev), uint64(sys.Ino)}
+				k := inode{uint64(sys.Dev), uint64(sys.Ino)}
 				if seen[k] {
 					size = 0
 				}
@@ -718,12 +724,12 @@ type pkgSize struct {
 
 // storeUsage returns a store's disk use and the size of each package (the
 // sum of its recorded files).
-func storeUsage(st *store.Store) (int64, []pkgSize, error) {
+func storeUsage(st *store.Store, seen map[inode]bool) (int64, []pkgSize, error) {
 	if err := st.LoadDetails(); err != nil {
 		return 0, nil, err
 	}
 	sizes := map[string]int64{}
-	total := diskUsage(st.Dir, func(rel string, size int64) {
+	total := diskUsageSeen(st.Dir, seen, func(rel string, size int64) {
 		if r, ok := strings.CutPrefix(rel, "root"+string(filepath.Separator)); ok {
 			sizes[r] = size
 		}
@@ -752,8 +758,9 @@ func cmdDu(a *App) error {
 	var total int64
 	w := ui.Table(os.Stdout)
 	fmt.Fprintf(w, "%s\t%s\t%s\n", ui.Bold("STORE"), ui.Bold("SIZE"), ui.Bold("PACKAGES"))
+	seen := map[inode]bool{} // files shared between stores count once, in the first
 	for _, st := range stores {
-		t, pk, err := storeUsage(st)
+		t, pk, err := storeUsage(st, seen)
 		if err != nil {
 			return fmt.Errorf("%s: %w", st.Src.Name, err)
 		}

@@ -1,0 +1,63 @@
+package e2e
+
+import (
+	"os"
+	"path/filepath"
+	"syscall"
+	"testing"
+)
+
+// TestDedupe: identical files of two stores are shared; upgrading one store
+// afterwards leaves the other store's file alone.
+func TestDedupe(t *testing.T) {
+	r := newAPKRepo(t, apkArch())
+	r.Publish(helloPkg("1.0", "r0"), greetPkg("1.0-r0", "from greet 1"))
+	e := setup(t, r)
+	e.run("source", "add", "fix2", "--from", "fix")
+	e.run("source", "set", "fix2", "runtime=direct")
+	e.run("update", "fix", "fix2")
+	e.run("install", "-y", "fix:hello")
+	e.run("install", "-y", "--no-export", "fix2:hello")
+
+	bin := func(src string) string {
+		return filepath.Join(e.Root, "data", "stores", src, "root", "usr", "bin", "hello")
+	}
+	ino := func(p string) uint64 {
+		fi, err := os.Stat(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return fi.Sys().(*syscall.Stat_t).Ino
+	}
+	if ino(bin("fix")) == ino(bin("fix2")) {
+		t.Fatal("already shared before dedupe")
+	}
+	mustContain(t, e.run("dedupe", "-n"), "could be shared")
+	if ino(bin("fix")) == ino(bin("fix2")) {
+		t.Fatal("dedupe -n changed something")
+	}
+	out := e.run("dedupe")
+	mustContain(t, out, "shared 1 file")
+	run := func(src string) string {
+		out, err := e.exec(lpmBin, "run", src+":hello")
+		if err != nil {
+			t.Fatalf("run %s:hello: %v\n%s", src, err, out)
+		}
+		return out
+	}
+	mustContain(t, run("fix"), "hello 1.0")
+	mustContain(t, run("fix2"), "hello 1.0")
+	e.run("verify", "fix")
+	e.run("verify", "fix2")
+	mustContain(t, e.run("dedupe"), "no duplicate files")
+
+	// an upgrade of one store replaces its file, the other keeps 1.0
+	r.Publish(helloPkg("2.0", "r0"), greetPkg("2.0-r0", "from greet 2"))
+	e.run("update", "fix")
+	e.run("upgrade", "-y", "fix")
+	mustContain(t, run("fix"), "hello 2.0")
+	mustContain(t, run("fix2"), "hello 1.0")
+	if ino(bin("fix")) == ino(bin("fix2")) {
+		t.Fatal("the upgrade wrote into the shared file")
+	}
+}
