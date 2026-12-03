@@ -30,6 +30,7 @@ import (
 
 	"github.com/IgorCielniak/lpm/internal/archive"
 	"github.com/IgorCielniak/lpm/internal/backend"
+	"github.com/IgorCielniak/lpm/internal/lazyre"
 )
 
 // vdbDir is the package's directory in /var/db/pkg, relative to the root.
@@ -150,7 +151,8 @@ func ebuildScripts(md map[string][]byte) []backend.Script {
 			if err != nil {
 				return nil // a broken environment: no phases rather than half of one
 			}
-			env = b
+			// the builder's locale (en_US.utf8, …) is not in the store
+			env = builderLocale().ReplaceAll(b, nil)
 		}
 		var s strings.Builder
 		s.WriteString("#!/bin/bash\n# written by lpm: runs the ebuild's " + ph.fn + " the way portage would\n")
@@ -164,6 +166,8 @@ func ebuildScripts(md map[string][]byte) []backend.Script {
 	}
 	return out
 }
+
+var builderLocale = lazyre.New(`(?m)^declare -[-a-zA-Z]* (?:LANG|LANGUAGE|LC_[A-Z]+)=.*\n`)
 
 // ebuildPrelude defines what portage provides to phase functions. It uses
 // bash builtins only (no coreutils needed) except ver_test (sort -V).
@@ -190,6 +194,7 @@ usev() { use "$1" && printf '%s\n' "${2:-${1#!}}"; }
 useq() { use "$@"; }
 usex() { if use "$1"; then printf '%s\n' "${2-yes}${4-}"; else printf '%s\n' "${3-no}${5-}"; fi; }
 in_iuse() { local f; for f in ${IUSE}; do [[ ${f#[+-]} == "$1" ]] && return 0; done; return 1; }
+get_libdir() { local v=LIBDIR_${ABI:-${DEFAULT_ABI:-default}}; printf '%s\n' "${!v:-lib}"; }
 debug-print() { :; }
 debug-print-function() { :; }
 debug-print-section() { :; }
