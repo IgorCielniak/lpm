@@ -335,7 +335,7 @@ from the download cache.
   `--allow-downgrade` is given.
 - Stores duplicate base libraries (a Debian store with python3 is ~130 MB); `lpm dedupe`
   shares identical files between stores of the same distribution.
-- No AUR, Flatpak, AppImage, Nix or language package managers yet.
+- No Nix or language package managers (pip, npm, cargo) as sources yet.
 
 ## Development
 
