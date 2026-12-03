@@ -70,6 +70,22 @@ func cmdRemove(a *App) error {
 	stores := map[string]*store.Store{}
 	var natives []string
 	for _, arg := range a.Opts.Pos {
+		if kind, name, ok := extSpec(arg); ok {
+			if kind == "aur" {
+				rec := a.Global.AUR[name]
+				if rec == nil {
+					return fmt.Errorf("%s was not built from the AUR by lpm", name)
+				}
+				arg = rec.Store + ":" + name // an AUR package lives in its Arch store
+			} else if key := a.extProgramKey(kind, name); key != "" {
+				if err := a.removeProgram(key); err != nil {
+					return err
+				}
+				continue
+			} else {
+				return fmt.Errorf("%s is not installed", arg)
+			}
+		}
 		if r, ok := forge.Parse(arg); ok && a.Global.Programs[r.Key()] != nil {
 			if err := a.removeProgram(r.Key()); err != nil {
 				return err
@@ -346,6 +362,9 @@ func cmdUpgrade(a *App) error {
 	}
 	if !a.Opts.Bool("native-only") && len(a.Opts.Pos) == 0 && a.Opts.Value("s", "source") == "" && len(a.Global.Programs) > 0 {
 		a.upgradePrograms()
+	}
+	if !a.Opts.Bool("native-only") && len(a.Opts.Pos) == 0 && a.Opts.Value("s", "source") == "" && len(a.Global.AUR) > 0 && !a.Opts.Bool("no-aur") {
+		a.upgradeAUR(a.Opts.Bool("dry-run", "n"))
 	}
 	if !a.Opts.Bool("no-native") && len(a.Opts.Pos) == 0 && a.Opts.Value("s", "source") == "" {
 		r, err := a.nativeRunner()

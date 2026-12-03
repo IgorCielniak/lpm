@@ -429,6 +429,81 @@ func rewriteDesktop(s, lpm, source string) string {
 	return strings.Join(out, "\n")
 }
 
+// ProgramDesktop exports a host program's desktop entry. exec replaces the
+// program in Exec= lines (keeping arguments such as %U) unless empty; icon,
+// if set, becomes an absolute Icon=. The file is owned by program:key.
+func ProgramDesktop(g *db.Global, p config.Paths, key, id string, content []byte, exec, icon string) (string, error) {
+	var out []string
+	for _, line := range strings.Split(string(content), "\n") {
+		switch {
+		case strings.HasPrefix(line, "Exec=") && exec != "":
+			args := ""
+			if f := splitExec(strings.TrimPrefix(line, "Exec=")); len(f) > 1 {
+				args = " " + strings.Join(f[1:], " ")
+			}
+			line = "Exec=" + desktopQuote(exec) + args
+		case strings.HasPrefix(line, "TryExec="):
+			continue
+		case strings.HasPrefix(line, "Icon=") && icon != "":
+			line = "Icon=" + icon
+		case strings.HasPrefix(line, "DBusActivatable="):
+			line = "DBusActivatable=false"
+		case strings.HasPrefix(line, "X-AppImage-") || strings.HasPrefix(line, "X-AppImage_"):
+			continue
+		}
+		out = append(out, line)
+	}
+	if err := os.MkdirAll(p.Apps, 0o755); err != nil {
+		return "", err
+	}
+	dst := filepath.Join(p.Apps, "lpm-"+id+".desktop")
+	if err := os.WriteFile(dst, []byte(strings.Join(out, "\n")), 0o644); err != nil {
+		return "", err
+	}
+	g.Desktop[dst] = "program:" + key
+	return dst, nil
+}
+
+// splitExec splits an Exec= value into words, honouring double quotes.
+func splitExec(s string) []string {
+	var out []string
+	var cur strings.Builder
+	inQ, have := false, false
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case c == '\\' && inQ && i+1 < len(s):
+			cur.WriteByte(c)
+			cur.WriteByte(s[i+1])
+			i++
+		case c == '"':
+			inQ = !inQ
+			cur.WriteByte(c)
+			have = true
+		case (c == ' ' || c == '\t') && !inQ:
+			if have {
+				out = append(out, cur.String())
+				cur.Reset()
+				have = false
+			}
+		default:
+			cur.WriteByte(c)
+			have = true
+		}
+	}
+	if have {
+		out = append(out, cur.String())
+	}
+	return out
+}
+
+func desktopQuote(exe string) string {
+	if strings.ContainsAny(exe, " \t\"'\\$`") {
+		return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`, "`", "\\`", "$", `\$`).Replace(exe) + `"`
+	}
+	return exe
+}
+
 // RemoveDesktop deletes exported desktop files and icons of source:pkgName.
 func RemoveDesktop(g *db.Global, source, pkgName string) {
 	key := source + ":" + pkgName

@@ -55,7 +55,8 @@ order back to lpm.toml, fastest first (unreachable ones last).`,
 }
 
 var reservedSources = map[string]bool{"native": true, "program": true, "github": true, "gitlab": true,
-	"codeberg": true, "git": true, "dir": true, "http": true, "https": true, "file": true}
+	"codeberg": true, "git": true, "dir": true, "http": true, "https": true, "file": true,
+	"aur": true, "flatpak": true, "appimage": true}
 
 func validSourceName(n string) error {
 	if n == "" || reservedSources[n] {

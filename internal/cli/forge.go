@@ -101,6 +101,14 @@ func (a *App) installForge(r *forge.Ref) error {
 			if asset != nil {
 				return a.installProgram(r, info, rel, asset)
 			}
+			if ai := appImageAsset(rel); ai != nil && !a.Opts.Bool("build") {
+				desc := ""
+				if info != nil {
+					desc = info.Description
+				}
+				ui.Info("%s %s ships an AppImage; installing that", r.Key(), rel.Tag)
+				return a.installAppImageRelease(r.Key(), r, desc)
+			}
 			ui.Info("%s %s has no prebuilt binary for %s; building from source", r.Key(), rel.Tag, arch.Host())
 		}
 	}
@@ -338,9 +346,20 @@ func (a *App) removeProgram(key string) error {
 	if a.Opts.Bool("dry-run", "n") || !ui.Confirm("Proceed?") {
 		return nil
 	}
+	if pr.Kind == "flatpak" {
+		if err := a.removeFlatpak(pr); err != nil {
+			return err
+		}
+	}
 	export.RemoveShims(a.Global, a.Cfg.Paths, "program", key)
+	export.RemoveDesktop(a.Global, "program", key)
 	if err := os.RemoveAll(pr.Dir); err != nil {
 		return err
+	}
+	for d := filepath.Dir(pr.Dir); strings.HasPrefix(d, a.Cfg.Paths.ProgramsDir()+"/"); d = filepath.Dir(d) {
+		if os.Remove(d) != nil { // stops at the first directory still in use
+			break
+		}
 	}
 	a.noteProgram(key, pr, "")
 	delete(a.Global.Programs, key)
@@ -662,12 +681,19 @@ func (a *App) upgradePrograms() {
 	sort.Strings(keys)
 	for _, k := range keys {
 		pr := a.Global.Programs[k]
-		r, ok := forge.Parse(k)
-		if !ok {
-			continue
-		}
 		if _, held := a.Global.Holds[k]; held {
 			ui.Info("%s: held at %s", k, pr.Version)
+			continue
+		}
+		switch pr.Kind {
+		case "flatpak":
+			continue // all at once below
+		case "appimage":
+			a.upgradeAppImage(pr, a.Opts.Bool("dry-run", "n"))
+			continue
+		}
+		r, ok := forge.Parse(k)
+		if !ok {
 			continue
 		}
 		rel, err := c.LatestRelease(a.Ctx, r, "")
@@ -690,6 +716,7 @@ func (a *App) upgradePrograms() {
 			ui.Error("%s: %v", k, err)
 		}
 	}
+	a.upgradeFlatpaks(a.Opts.Bool("dry-run", "n"))
 }
 
 // upgradeBuilds rebuilds source builds whose upstream moved on.
