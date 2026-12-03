@@ -878,6 +878,13 @@ func (a *App) installAUR(names []string, keep map[string]bool) error {
 	if err := a.ensureStorePackages(st, ix, tools, plan.RepoDeps); err != nil {
 		return err
 	}
+	// the toolchain stays for later AUR builds instead of going with the
+	// next `lpm remove`; dependencies of a single build still do
+	if st, err := store.Open(a.Env, src); err == nil {
+		if in := st.State.Packages["base-devel"]; in != nil && !in.Explicit {
+			st.SetExplicit(tools, true)
+		}
+	}
 	work := filepath.Join(st.Root, "var/tmp/lpm-aur")
 	if err := os.MkdirAll(work, 0o755); err != nil {
 		return err
@@ -891,7 +898,7 @@ func (a *App) installAUR(names []string, keep map[string]bool) error {
 			return err
 		}
 	}
-	ui.Info("build tools stay in the %s store for the next build; lpm autoremove -s %s removes them", src.Name, src.Name)
+	ui.Info("base-devel stays in the %s store for AUR builds (lpm remove %s:base-devel drops it); other build dependencies go with lpm autoremove", src.Name, src.Name)
 	return nil
 }
 
