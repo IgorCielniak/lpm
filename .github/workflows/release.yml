@@ -21,8 +21,16 @@ jobs:
         run: go test ./...
       - name: build
         run: make cross VERSION=${GITHUB_REF_NAME}
-      - name: checksums
-        run: cd dist && sha256sum lpm-* getod-* > SHA256SUMS
+      - name: checksums and signature
+        env:
+          LPM_SIGNING_KEY: ${{ secrets.LPM_SIGNING_KEY }}
+        run: |
+          test -n "$LPM_SIGNING_KEY" || { echo "the LPM_SIGNING_KEY secret (the release key PEM) is missing"; exit 1; }
+          umask 077; printf '%s\n' "$LPM_SIGNING_KEY" > "$RUNNER_TEMP/key.pem"
+          cd dist && sha256sum lpm-* getod-* > SHA256SUMS
+          openssl pkeyutl -sign -inkey "$RUNNER_TEMP/key.pem" -rawin -in SHA256SUMS -out SHA256SUMS.sig
+          rm -f "$RUNNER_TEMP/key.pem"
+          cp ../install.sh .
       - name: publish
         env:
           GH_TOKEN: ${{ github.token }}
