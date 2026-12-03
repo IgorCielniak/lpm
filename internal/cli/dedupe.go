@@ -2,6 +2,7 @@ package cli
 
 import (
 	"crypto/sha256"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -10,6 +11,7 @@ import (
 	"sort"
 	"strings"
 	"syscall"
+	"unsafe"
 
 	"golang.org/x/sys/unix"
 
@@ -46,6 +48,7 @@ type dedupeFile struct {
 	mode       os.FileMode
 	uid, gid   uint32
 	dev, inode uint64
+	data       string // what stores the content: the inode, or shared extents (a reflink)
 }
 
 func cmdDedupe(a *App) error {
@@ -105,6 +108,7 @@ func cmdDedupe(a *App) error {
 		}
 		byKey := map[string][]*dedupeFile{}
 		for _, f := range fs {
+			f.data = dataID(f)
 			h, err := hashPath(f.path)
 			if err != nil {
 				continue
@@ -113,7 +117,7 @@ func cmdDedupe(a *App) error {
 			byKey[k] = append(byKey[k], f)
 		}
 		for _, g := range byKey {
-			if distinctInodes(g) > 1 {
+			if distinctData(g) > 1 {
 				sort.Slice(g, func(i, j int) bool { return g[i].path < g[j].path })
 				groups = append(groups, g)
 			}
@@ -123,7 +127,7 @@ func cmdDedupe(a *App) error {
 	var files int
 	var saved int64
 	for _, g := range groups {
-		n := distinctInodes(g) - 1
+		n := distinctData(g) - 1
 		files += n
 		saved += int64(n) * g[0].size
 	}
@@ -161,12 +165,58 @@ func hasAnyPrefix(s string, ps []string) bool {
 	return false
 }
 
-func distinctInodes(g []*dedupeFile) int {
-	m := map[uint64]bool{}
+func distinctData(g []*dedupeFile) int {
+	m := map[string]bool{}
 	for _, f := range g {
-		m[f.inode] = true
+		m[f.data] = true
 	}
 	return len(m)
+}
+
+// dataID names the storage of f's content: files with the same id already
+// share it. Hard links share the inode; reflinked copies have their own
+// inodes but share extents, which FIEMAP shows (the first extent's physical
+// address, flagged shared).
+func dataID(f *dedupeFile) string {
+	if phys, ok := sharedFirstExtent(f.path); ok {
+		return fmt.Sprintf("x%d:%d", f.dev, phys)
+	}
+	return fmt.Sprintf("i%d", f.inode)
+}
+
+// sharedFirstExtent returns the physical address of the file's first
+// extent when the filesystem reports it as shared.
+func sharedFirstExtent(p string) (uint64, bool) {
+	fd, err := unix.Open(p, unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
+	if err != nil {
+		return 0, false
+	}
+	defer unix.Close(fd)
+	const (
+		fsIocFiemap        = 0xC020660B
+		fiemapFlagSync     = 0x1
+		fiemapExtentShared = 0x2000
+		headerSize         = 32
+		extentSize         = 56
+	)
+	// struct fiemap { u64 start, length; u32 flags, mapped, count, reserved; struct fiemap_extent extents[1] }
+	var buf [headerSize + extentSize]byte
+	binary.NativeEndian.PutUint64(buf[8:], ^uint64(0)) // length: the whole file
+	binary.NativeEndian.PutUint32(buf[16:], fiemapFlagSync)
+	binary.NativeEndian.PutUint32(buf[24:], 1) // extent_count
+	if _, _, e := unix.Syscall(unix.SYS_IOCTL, uintptr(fd), fsIocFiemap, uintptr(unsafe.Pointer(&buf[0]))); e != 0 {
+		return 0, false
+	}
+	if binary.NativeEndian.Uint32(buf[20:]) == 0 { // mapped_extents
+		return 0, false
+	}
+	ext := buf[headerSize:]
+	phys := binary.NativeEndian.Uint64(ext[8:])
+	flags := binary.NativeEndian.Uint32(ext[40:])
+	if phys == 0 || flags&fiemapExtentShared == 0 {
+		return 0, false
+	}
+	return phys, true
 }
 
 func hashPath(p string) (string, error) {
@@ -195,7 +245,7 @@ func (d *deduper) group(g []*dedupeFile) {
 	src := g[0]
 	hardlinked := false
 	for _, f := range g[1:] {
-		if f.inode == src.inode {
+		if f.data == src.data {
 			continue
 		}
 		if !d.noReflink[f.dev] {
