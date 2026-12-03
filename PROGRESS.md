@@ -101,13 +101,37 @@ doctor --fix, --color/LPM_YES, portable bundles). Not yet exercised: host-progra
 native paths of history/restore (need GitHub / a host package manager), `docker load` of
 images, zsh/fish completion scripts, `bundle --from-store`, Gentoo local packages.
 
+## AUR, Flatpak and AppImage (2026-12-02, released in v0.2.0)
+`aur:<pkg>` (RPC resolver, makepkg in the Arch store's sandbox, `--review`, upgrades and
+freeze/restore), `flatpak:<app>` (host flatpak, else flatpak from a store with the host's
+bubblewrap; appstream names) and `appimage:<app>` (AppImageHub, local files, GitHub
+releases; FUSE or unpacked). Released in v0.2.0; the project was called getod for
+v0.3.x and went back to lpm in v0.4.0.
+
+## Since v0.4.0 (2026-12-03)
+- Offline end-to-end tests (internal/e2e): the real binary against signed fixture apk
+  repositories served by httptest: install, run, upgrade, history, rollback, undo,
+  remove, freeze/restore, bad signatures, tampered packages, offline mode, self-update
+  signatures, install.sh, takeovers, the root sandbox, dedupe and build overrides.
+- install.sh (`curl -fsSL …/releases/latest/download/install.sh | sh`) and signed
+  releases: `make release` signs SHA256SUMS with Ed25519 (openssl); self-update and
+  install.sh refuse unsigned or badly signed releases (`--allow-unsigned`).
+- Taken-over files are given back: when the package that took over a file drops it, the
+  previous owner gets its own version back from its cached package.
+- Scripts under proot as real root run through `lpm __root-sandbox`: new mount, PID, IPC
+  and UTS namespaces, a fresh /proc with sys and sysrq-trigger read-only, a minimal /dev,
+  every mount but the store read-only, a reduced capability set and no_new_privs.
+- `lpm dedupe`: identical files of different stores are stored once (reflinks where the
+  filesystem has them, else read-only hard links; conffiles and setuid programs excluded);
+  `du` counts shared files once. The reflink path is untested here (ext4/tmpfs only).
+- Gentoo: `/var/db/pkg` entries (metadata, CONTENTS, COUNTER) are written as part of each
+  package; pkg_postinst/pkg_prerm/pkg_postrm run through a small portage emulation.
+- Source build override files (`.lpm-build.toml` in the project,
+  `~/.config/lpm/builds/<host>/<owner>/<repo>.toml` from the user).
+
 ## Open (priority order)
 1. Real-hardware testing: Android/Termux phone and an arm64 board.
-2. Offline end-to-end CLI tests (fixture repos via httptest).
-3. Release pipeline: signature and install.sh (binaries + checksums are done).
-4. Restore file ownership after a takeover is undone.
-5. Harden proot script runs when lpm is real root.
-6. Cross-store file dedupe.
-7. Gentoo: /var/db/pkg emulation and pkg_postinst phases.
-8. Source builds: a per-project override file (extra deps, custom steps), AUR PKGBUILDs.
+2. Gentoo phases against real binhost packages (only fixture-tested), and pkg_preinst /
+   pkg_config.
+3. Reflink dedupe on btrfs/XFS.
 Ideas are tracked in the "lpm — open work and ideas" doc.
