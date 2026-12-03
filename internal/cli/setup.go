@@ -13,6 +13,7 @@ import (
 	"github.com/IgorCielniak/lpm/internal/config"
 	"github.com/IgorCielniak/lpm/internal/export"
 	"github.com/IgorCielniak/lpm/internal/native"
+	"github.com/IgorCielniak/lpm/internal/runtime"
 	"github.com/IgorCielniak/lpm/internal/ui"
 )
 
@@ -46,6 +47,9 @@ func init() {
 // MainArgv is the program entry: when invoked through a symlink with another
 // name (export_mode = symlink), it runs that exported command.
 func MainArgv(argv []string) int {
+	if len(argv) > 1 && argv[1] == runtime.RootSandboxArg {
+		return runtime.RootSandboxMain(argv[2:]) // before anything touches the disk
+	}
 	config.GetodEnv()
 	base := filepath.Base(argv[0])
 	// "getod…": a binary installed as getod (v0.3.x) and updated in place
