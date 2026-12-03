@@ -1,5 +1,5 @@
 // Package lazyre compiles regular expressions on first use, so that
-// package initialization (paid by every getod command) stays cheap.
+// package initialization (paid by every lpm command) stays cheap.
 package lazyre
 
 import (

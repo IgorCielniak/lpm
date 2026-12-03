@@ -8,9 +8,9 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/IgorCielniak/getod/internal/archive"
-	"github.com/IgorCielniak/getod/internal/pkg"
-	"github.com/IgorCielniak/getod/internal/version"
+	"github.com/IgorCielniak/lpm/internal/archive"
+	"github.com/IgorCielniak/lpm/internal/pkg"
+	"github.com/IgorCielniak/lpm/internal/version"
 )
 
 // pkgFromProps builds a package from a package dictionary: an index.plist

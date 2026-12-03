@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/IgorCielniak/getod/internal/pkg"
-	"github.com/IgorCielniak/getod/internal/version"
+	"github.com/IgorCielniak/lpm/internal/pkg"
+	"github.com/IgorCielniak/lpm/internal/version"
 )
 
 func installedSet(specs ...string) map[string]*pkg.Package {

@@ -3,8 +3,8 @@ package solver
 import (
 	"sort"
 
-	"github.com/IgorCielniak/getod/internal/pkg"
-	"github.com/IgorCielniak/getod/internal/version"
+	"github.com/IgorCielniak/lpm/internal/pkg"
+	"github.com/IgorCielniak/lpm/internal/version"
 )
 
 // Satisfies reports whether p satisfies c by name, provides or file path.

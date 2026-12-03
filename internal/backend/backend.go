@@ -14,10 +14,10 @@ import (
 	"strings"
 	"sync/atomic"
 
-	"github.com/IgorCielniak/getod/internal/archive"
-	"github.com/IgorCielniak/getod/internal/config"
-	"github.com/IgorCielniak/getod/internal/fetch"
-	"github.com/IgorCielniak/getod/internal/pkg"
+	"github.com/IgorCielniak/lpm/internal/archive"
+	"github.com/IgorCielniak/lpm/internal/config"
+	"github.com/IgorCielniak/lpm/internal/fetch"
+	"github.com/IgorCielniak/lpm/internal/pkg"
 )
 
 // Env carries shared services.
@@ -154,7 +154,7 @@ func gobDecode(r io.Reader, v any) error { return gob.NewDecoder(r).Decode(v) }
 func LoadIndex(p config.Paths, src string) (*pkg.Index, error) {
 	ix, err := pkg.OpenLix(IndexPath(p, src))
 	if os.IsNotExist(err) {
-		// an index written by an older getod (.gob) is converted on first use
+		// an index written by an older lpm (.gob) is converted on first use
 		old := filepath.Join(p.IndexDir(), src+".gob")
 		if gix, gerr := pkg.LoadIndex(old); gerr == nil {
 			if werr := pkg.WriteLix(gix, IndexPath(p, src)); werr == nil {
@@ -163,7 +163,7 @@ func LoadIndex(p config.Paths, src string) (*pkg.Index, error) {
 			}
 			return gix, nil
 		}
-		return nil, fmt.Errorf("no index for %s; run `getod update`", src)
+		return nil, fmt.Errorf("no index for %s; run `lpm update`", src)
 	}
 	return ix, err
 }

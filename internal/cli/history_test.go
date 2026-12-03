@@ -7,9 +7,9 @@ import (
 	"sort"
 	"testing"
 
-	"github.com/IgorCielniak/getod/internal/config"
-	"github.com/IgorCielniak/getod/internal/pkg"
-	"github.com/IgorCielniak/getod/internal/store"
+	"github.com/IgorCielniak/lpm/internal/config"
+	"github.com/IgorCielniak/lpm/internal/pkg"
+	"github.com/IgorCielniak/lpm/internal/store"
 )
 
 func TestHistoryRoundTrip(t *testing.T) {

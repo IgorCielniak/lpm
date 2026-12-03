@@ -43,7 +43,7 @@ func TestWriteImage(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, d := range []string{"usr/bin", "etc", "tmp", "var/lib/getod/scripts", "var/tmp"} {
+	for _, d := range []string{"usr/bin", "etc", "tmp", "var/lib/lpm/scripts", "var/tmp"} {
 		must(os.MkdirAll(filepath.Join(root, d), 0o755))
 	}
 	must(os.Chmod(filepath.Join(root, "tmp"), os.ModeSticky|0o777))
@@ -54,11 +54,11 @@ func TestWriteImage(t *testing.T) {
 	must(os.WriteFile(filepath.Join(root, "etc/os-release"), []byte("ID=test\n"), 0o644))
 	must(os.WriteFile(filepath.Join(root, "etc/resolv.conf"), []byte("nameserver 10.0.0.1\n"), 0o644))
 	must(os.WriteFile(filepath.Join(root, "etc/hosts"), []byte("127.0.0.1 me\n"), 0o644))
-	must(os.WriteFile(filepath.Join(root, "var/lib/getod/scripts/x"), []byte("x"), 0o644))
+	must(os.WriteFile(filepath.Join(root, "var/lib/lpm/scripts/x"), []byte("x"), 0o644))
 	must(os.WriteFile(filepath.Join(root, "tmp/junk"), []byte("x"), 0o644))
 
 	out := filepath.Join(dir, "img.tar")
-	cfg := imageConfig{Tag: "getod-test:1", Cmd: []string{"/bin/sh"}, Env: []string{"PATH=/usr/bin"}, Arch: "amd64",
+	cfg := imageConfig{Tag: "lpm-test:1", Cmd: []string{"/bin/sh"}, Env: []string{"PATH=/usr/bin"}, Arch: "amd64",
 		Created: time.Unix(1700000000, 0).UTC(), Comment: "test"}
 	n, skipped, err := writeImage(out, root, cfg)
 	must(err)
@@ -80,7 +80,7 @@ func TestWriteImage(t *testing.T) {
 		Layers   []string
 	}
 	must(json.Unmarshal(files["manifest.json"], &dm))
-	if len(dm) != 1 || len(dm[0].Layers) != 1 || dm[0].RepoTags[0] != "getod-test:1" {
+	if len(dm) != 1 || len(dm[0].Layers) != 1 || dm[0].RepoTags[0] != "lpm-test:1" {
 		t.Fatalf("manifest.json %s", files["manifest.json"])
 	}
 	// every blob is named by its digest
@@ -114,7 +114,7 @@ func TestWriteImage(t *testing.T) {
 		Manifests []descriptor
 	}
 	must(json.Unmarshal(files["index.json"], &index))
-	if len(index.Manifests) != 1 || index.Manifests[0].Annotations["io.containerd.image.name"] != "docker.io/library/getod-test:1" {
+	if len(index.Manifests) != 1 || index.Manifests[0].Annotations["io.containerd.image.name"] != "docker.io/library/lpm-test:1" {
 		t.Fatalf("index.json %s", files["index.json"])
 	}
 	var man struct {
@@ -127,9 +127,9 @@ func TestWriteImage(t *testing.T) {
 		t.Fatalf("manifest %+v", man)
 	}
 
-	// the layer: the root's files, owned by root, getod's runtime files left out
+	// the layer: the root's files, owned by root, lpm's runtime files left out
 	hdrs, data, _ := readTar(t, bytes.NewReader(files[layerName]))
-	for _, gone := range []string{"etc/resolv.conf", "etc/hosts", "var/lib/getod/", "var/lib/getod/scripts/x", "tmp/junk"} {
+	for _, gone := range []string{"etc/resolv.conf", "etc/hosts", "var/lib/lpm/", "var/lib/lpm/scripts/x", "tmp/junk"} {
 		if hdrs[gone] != nil {
 			t.Errorf("%s should not be in the layer", gone)
 		}

@@ -6,7 +6,7 @@ package build
 import (
 	"bufio"
 	"fmt"
-	"github.com/IgorCielniak/getod/internal/lazyre"
+	"github.com/IgorCielniak/lpm/internal/lazyre"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -51,15 +51,15 @@ func Detect(dir string) (*Plan, error) {
 	case exists(dir, "meson.build"):
 		p.System = "meson"
 		p.Tools = []string{"cc", "meson", "ninja", "pkgconf"}
-		p.Steps = `meson setup _getodbuild --prefix="$PREFIX" --buildtype=release --wrap-mode=default
-meson compile -C _getodbuild
-meson install -C _getodbuild --destdir "$DESTDIR"`
+		p.Steps = `meson setup _lpmbuild --prefix="$PREFIX" --buildtype=release --wrap-mode=default
+meson compile -C _lpmbuild
+meson install -C _lpmbuild --destdir "$DESTDIR"`
 	case exists(dir, "CMakeLists.txt"):
 		p.System = "cmake"
 		p.Tools = []string{"cc", "cmake", "ninja", "pkgconf"}
-		p.Steps = `cmake -S . -B _getodbuild -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$PREFIX" -DBUILD_TESTING=OFF
-cmake --build _getodbuild
-DESTDIR="$DESTDIR" cmake --install _getodbuild`
+		p.Steps = `cmake -S . -B _lpmbuild -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$PREFIX" -DBUILD_TESTING=OFF
+cmake --build _lpmbuild
+DESTDIR="$DESTDIR" cmake --install _lpmbuild`
 	case exists(dir, "configure") || exists(dir, "configure.ac") || exists(dir, "configure.in") || exists(dir, "autogen.sh"):
 		p.System = "autotools"
 		p.Tools = []string{"cc", "autotools", "pkgconf", "make"}
@@ -76,7 +76,7 @@ make DESTDIR="$DESTDIR" install`
 if make -n install PREFIX="$PREFIX" DESTDIR="$DESTDIR" >/dev/null 2>&1; then
   make install PREFIX="$PREFIX" DESTDIR="$DESTDIR"
 else
-  echo "getod: no install target; copying executables built in the tree" >&2
+  echo "lpm: no install target; copying executables built in the tree" >&2
   mkdir -p "$DESTDIR$PREFIX/bin"
   find . -maxdepth 2 -type f -perm -u+x ! -name '*.sh' ! -name configure -exec sh -c 'head -c4 "$1" | grep -q ELF' _ {} \; -exec cp {} "$DESTDIR$PREFIX/bin/" \;
 fi`
@@ -185,7 +185,7 @@ func guessLanguage(dir string) string {
 		}
 		if d.IsDir() {
 			n := d.Name()
-			if p != dir && (strings.HasPrefix(n, ".") || n == "node_modules" || n == "vendor" || n == "third_party" || n == "_getodbuild" || n == "target") {
+			if p != dir && (strings.HasPrefix(n, ".") || n == "node_modules" || n == "vendor" || n == "third_party" || n == "_lpmbuild" || n == "target") {
 				return filepath.SkipDir
 			}
 			if strings.Count(strings.TrimPrefix(p, dir), "/") > 4 {
@@ -272,7 +272,7 @@ func scanPkgConfig(dir string) []string {
 		if d.IsDir() {
 			n := d.Name()
 			if p != dir && (strings.HasPrefix(n, ".") || n == "subprojects" || n == "third_party" || n == "vendor" ||
-				n == "test" || n == "tests" || n == "examples" || n == "_getodbuild" || strings.Count(rel, "/") > 2) {
+				n == "test" || n == "tests" || n == "examples" || n == "_lpmbuild" || strings.Count(rel, "/") > 2) {
 				return filepath.SkipDir
 			}
 			return nil

@@ -310,7 +310,7 @@ func Detached(ring openpgp.EntityList, signed, sig []byte) error {
 func AlpineKey(name string) (*rsa.PublicKey, error) {
 	data, err := keyFS.ReadFile("keys/alpine/" + path.Base(name))
 	if err != nil {
-		if extra := os.Getenv("GETOD_ALPINE_KEYS"); extra != "" {
+		if extra := os.Getenv("LPM_ALPINE_KEYS"); extra != "" {
 			data, err = os.ReadFile(path.Join(extra, path.Base(name)))
 		}
 		if err != nil {

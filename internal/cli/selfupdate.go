@@ -15,40 +15,40 @@ import (
 	"strings"
 	"time"
 
-	"github.com/IgorCielniak/getod/internal/backend"
-	"github.com/IgorCielniak/getod/internal/build"
-	"github.com/IgorCielniak/getod/internal/export"
-	"github.com/IgorCielniak/getod/internal/fetch"
-	"github.com/IgorCielniak/getod/internal/forge"
-	"github.com/IgorCielniak/getod/internal/store"
-	"github.com/IgorCielniak/getod/internal/ui"
+	"github.com/IgorCielniak/lpm/internal/backend"
+	"github.com/IgorCielniak/lpm/internal/build"
+	"github.com/IgorCielniak/lpm/internal/export"
+	"github.com/IgorCielniak/lpm/internal/fetch"
+	"github.com/IgorCielniak/lpm/internal/forge"
+	"github.com/IgorCielniak/lpm/internal/store"
+	"github.com/IgorCielniak/lpm/internal/ui"
 )
 
-// UpdateRepo is where getod updates itself from (owner/repo on GitHub).
-var UpdateRepo = "IgorCielniak/getod"
+// UpdateRepo is where lpm updates itself from (owner/repo on GitHub).
+var UpdateRepo = "IgorCielniak/lpm"
 
 func init() {
 	register(&command{name: "self-update", aliases: []string{"selfupdate", "upgrade-self"}, lock: true,
 		args: "[--check] [--source] [--version TAG] [--rollback]",
-		help: `Update getod itself from GitHub (` + UpdateRepo + `)
+		help: `Update lpm itself from GitHub (` + UpdateRepo + `)
 
 By default the newest release's binary for this machine is downloaded, its SHA-256
 is checked against the release's SHA256SUMS (or GitHub's asset digest), the new
 binary is test-run, and it atomically replaces the running one. The previous
-binary is kept next to it as getod.old.
+binary is kept next to it as lpm.old.
 
   --check      only report whether an update exists
   --source     build the newest commit of the default branch instead (in a store,
                so no Go toolchain is needed on the host); used automatically when
                the project has no releases
   --version T  install release tag T (downgrades allowed)
-  --rollback   go back to getod.old`,
+  --rollback   go back to lpm.old`,
 		run: cmdSelfUpdate})
 }
 
 // assetName is the release file built for this machine by `make cross`.
 func assetName() string {
-	n := "getod-" + goruntime.GOOS + "-" + goruntime.GOARCH
+	n := "lpm-" + goruntime.GOOS + "-" + goruntime.GOARCH
 	if goruntime.GOARCH == "arm" {
 		n += "v7"
 	}
@@ -92,7 +92,7 @@ func cmdSelfUpdate(a *App) error {
 
 func (a *App) selfUpdateRelease(exe string, rel *forge.Release) error {
 	if rel.Tag == Version && a.Opts.Value("version") == "" {
-		ui.Info("getod %s is the newest release", Version)
+		ui.Info("lpm %s is the newest release", Version)
 		return nil
 	}
 	var asset *forge.Asset
@@ -108,7 +108,7 @@ func (a *App) selfUpdateRelease(exe string, rel *forge.Release) error {
 	if asset == nil {
 		return fmt.Errorf("release %s has no %s binary (try --source)", rel.Tag, assetName())
 	}
-	fmt.Printf("getod %s → %s (%s)\n", ui.Dim(Version), ui.Green(rel.Tag), asset.Name)
+	fmt.Printf("lpm %s → %s (%s)\n", ui.Dim(Version), ui.Green(rel.Tag), asset.Name)
 	if a.Opts.Bool("check") {
 		return nil
 	}
@@ -157,10 +157,10 @@ func (a *App) selfUpdateSource(exe string, r *forge.Ref) error {
 	}
 	ver := ref + "@" + sha[:7]
 	if strings.HasSuffix(Version, sha[:7]) || Version == ver {
-		ui.Info("getod %s is the newest commit", Version)
+		ui.Info("lpm %s is the newest commit", Version)
 		return nil
 	}
-	fmt.Printf("getod %s → %s (built from source)\n", ui.Dim(Version), ui.Green(ver))
+	fmt.Printf("lpm %s → %s (built from source)\n", ui.Dim(Version), ui.Green(ver))
 	if a.Opts.Bool("check") {
 		return nil
 	}
@@ -174,7 +174,7 @@ func (a *App) selfUpdateSource(exe string, r *forge.Ref) error {
 	}
 	src := a.Cfg.Source(srcName)
 	if src == nil {
-		return errors.New("no build source configured (getod setup --build-source NAME)")
+		return errors.New("no build source configured (lpm setup --build-source NAME)")
 	}
 	if _, err := os.Stat(backend.IndexPath(a.Cfg.Paths, srcName)); err != nil {
 		if err := a.syncSources(sourceSlice(src)); err != nil {
@@ -192,25 +192,25 @@ func (a *App) selfUpdateSource(exe string, r *forge.Ref) error {
 	if err := a.ensureStorePackages(st, ix, build.ToolPackages(src.Backend, []string{"go"}), nil); err != nil {
 		return err
 	}
-	work := "/var/tmp/getod-build/getod-self"
+	work := "/var/tmp/lpm-build/lpm-self"
 	host := filepath.Join(st.Root, strings.TrimPrefix(work, "/"))
 	os.RemoveAll(host)
-	tgz := filepath.Join(a.Cfg.Paths.BuildDir(), "getod-"+sha[:12]+".tar.gz")
-	if _, err := a.Env.Fetch.Fetch(a.Ctx, []string{r.Tarball(sha)}, tgz, fetch.Opts{Label: "getod source"}); err != nil {
+	tgz := filepath.Join(a.Cfg.Paths.BuildDir(), "lpm-"+sha[:12]+".tar.gz")
+	if _, err := a.Env.Fetch.Fetch(a.Ctx, []string{r.Tarball(sha)}, tgz, fetch.Opts{Label: "lpm source"}); err != nil {
 		return err
 	}
-	if err := unpackAsset(tgz, "src.tar.gz", filepath.Join(host, "src"), "getod"); err != nil {
+	if err := unpackAsset(tgz, "src.tar.gz", filepath.Join(host, "src"), "lpm"); err != nil {
 		return err
 	}
 	script := fmt.Sprintf(`set -e
-CGO_ENABLED=0 GOTOOLCHAIN=auto go build -trimpath -ldflags "-s -w -X github.com/IgorCielniak/getod/internal/cli.Version=%s" -o %s/getod ./cmd/getod`, ver, work)
+CGO_ENABLED=0 GOTOOLCHAIN=auto go build -trimpath -ldflags "-s -w -X github.com/IgorCielniak/lpm/internal/cli.Version=%s" -o %s/lpm ./cmd/lpm`, ver, work)
 	env := []string{"HOME=/root", "GOPATH=/root/go", "GOCACHE=/root/.cache/go-build", "GOFLAGS=-mod=mod"}
-	ui.Info("building getod %s in the %s store", ver, srcName)
+	ui.Info("building lpm %s in the %s store", ver, srcName)
 	if code, err := a.runInStore(st, work+"/src", script, env); err != nil || code != 0 {
 		return fmt.Errorf("build failed (exit %d): %v", code, err)
 	}
 	defer os.RemoveAll(host)
-	return a.replaceSelf(exe, filepath.Join(host, "getod"), ver)
+	return a.replaceSelf(exe, filepath.Join(host, "lpm"), ver)
 }
 
 func (a *App) selfBuildHost(exe, goBin string, r *forge.Ref, sha, ver string) error {
@@ -220,21 +220,21 @@ func (a *App) selfBuildHost(exe, goBin string, r *forge.Ref, sha, ver string) er
 	}
 	defer os.RemoveAll(dir)
 	tgz := filepath.Join(dir, "src.tar.gz")
-	if _, err := a.Env.Fetch.Fetch(a.Ctx, []string{r.Tarball(sha)}, tgz, fetch.Opts{Label: "getod source"}); err != nil {
+	if _, err := a.Env.Fetch.Fetch(a.Ctx, []string{r.Tarball(sha)}, tgz, fetch.Opts{Label: "lpm source"}); err != nil {
 		return err
 	}
-	if err := unpackAsset(tgz, "src.tar.gz", filepath.Join(dir, "src"), "getod"); err != nil {
+	if err := unpackAsset(tgz, "src.tar.gz", filepath.Join(dir, "src"), "lpm"); err != nil {
 		return err
 	}
-	ui.Info("building getod %s with %s", ver, goBin)
-	cmd := exec.Command(goBin, "build", "-trimpath", "-ldflags", "-s -w -X github.com/IgorCielniak/getod/internal/cli.Version="+ver, "-o", filepath.Join(dir, "getod"), "./cmd/getod")
+	ui.Info("building lpm %s with %s", ver, goBin)
+	cmd := exec.Command(goBin, "build", "-trimpath", "-ldflags", "-s -w -X github.com/IgorCielniak/lpm/internal/cli.Version="+ver, "-o", filepath.Join(dir, "lpm"), "./cmd/lpm")
 	cmd.Dir = filepath.Join(dir, "src")
 	cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
 	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("go build: %w", err)
 	}
-	return a.replaceSelf(exe, filepath.Join(dir, "getod"), ver)
+	return a.replaceSelf(exe, filepath.Join(dir, "lpm"), ver)
 }
 
 // replaceSelf test-runs the new binary and swaps it in atomically, keeping
@@ -244,14 +244,14 @@ func (a *App) replaceSelf(exe, newBin, ver string) error {
 		return err
 	}
 	out, err := exec.Command(newBin, "version").CombinedOutput()
-	if err != nil || !strings.HasPrefix(string(out), "getod ") {
+	if err != nil || !strings.HasPrefix(string(out), "lpm ") {
 		return fmt.Errorf("the new binary does not run on this machine (%v): %s", err, strings.TrimSpace(string(out)))
 	}
 	dir := filepath.Dir(exe)
-	staged := filepath.Join(dir, ".getod-new")
+	staged := filepath.Join(dir, ".lpm-new")
 	if err := copyBinary(newBin, staged); err != nil {
 		if errors.Is(err, os.ErrPermission) {
-			return fmt.Errorf("%s is not writable; run `sudo getod self-update` or reinstall getod somewhere you own", dir)
+			return fmt.Errorf("%s is not writable; run `sudo lpm self-update` or reinstall lpm somewhere you own", dir)
 		}
 		return err
 	}
@@ -264,7 +264,7 @@ func (a *App) replaceSelf(exe, newBin, ver string) error {
 		os.Remove(staged)
 		return err
 	}
-	ui.Info("getod updated to %s (previous binary kept as %s; `getod self-update --rollback` restores it)", ver, old)
+	ui.Info("lpm updated to %s (previous binary kept as %s; `lpm self-update --rollback` restores it)", ver, old)
 	// shims embed the binary path, which did not change; refresh them anyway
 	// in case the export format did
 	export.RewriteShims(a.Global, a.Cfg.Paths)
@@ -302,7 +302,7 @@ func copyBinary(src, dst string) error {
 func rollbackSelf(exe string) error {
 	old := exe + ".old"
 	if _, err := os.Stat(old); err != nil {
-		return errors.New("no previous getod binary to roll back to")
+		return errors.New("no previous lpm binary to roll back to")
 	}
 	cur := exe + ".rollback-" + time.Now().Format("20060102150405")
 	if err := os.Rename(exe, cur); err != nil {

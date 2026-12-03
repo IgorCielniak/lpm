@@ -4,8 +4,8 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/IgorCielniak/getod/internal/pkg"
-	"github.com/IgorCielniak/getod/internal/store"
+	"github.com/IgorCielniak/lpm/internal/pkg"
+	"github.com/IgorCielniak/lpm/internal/store"
 )
 
 func TestOSADistance(t *testing.T) {
@@ -138,7 +138,7 @@ func TestIsLocalFile(t *testing.T) {
 }
 
 func TestXKeepIsASwitch(t *testing.T) {
-	valueFlags["keep"] = true // as `getod gc --keep N` registers it
+	valueFlags["keep"] = true // as `lpm gc --keep N` registers it
 	x := findCommand("x")
 	fl, err := parseFlags([]string{"--keep", "jq", "--version"}, x.stop, x.switches...)
 	if err != nil {

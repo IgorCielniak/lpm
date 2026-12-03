@@ -6,15 +6,15 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/IgorCielniak/getod/internal/lazyre"
+	"github.com/IgorCielniak/lpm/internal/lazyre"
 	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 
-	"github.com/IgorCielniak/getod/internal/arch"
-	"github.com/IgorCielniak/getod/internal/fetch"
+	"github.com/IgorCielniak/lpm/internal/arch"
+	"github.com/IgorCielniak/lpm/internal/fetch"
 )
 
 // Ref identifies a repository (and optionally a tag/branch/commit).
@@ -26,7 +26,7 @@ type Ref struct {
 	URL   string // git URL or local directory
 }
 
-// Key is the stable identifier used in getod's database.
+// Key is the stable identifier used in lpm's database.
 func (r *Ref) Key() string {
 	switch r.Host {
 	case "git":

@@ -7,11 +7,11 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/IgorCielniak/getod/internal/arch"
-	"github.com/IgorCielniak/getod/internal/export"
-	"github.com/IgorCielniak/getod/internal/forge"
-	"github.com/IgorCielniak/getod/internal/store"
-	"github.com/IgorCielniak/getod/internal/ui"
+	"github.com/IgorCielniak/lpm/internal/arch"
+	"github.com/IgorCielniak/lpm/internal/export"
+	"github.com/IgorCielniak/lpm/internal/forge"
+	"github.com/IgorCielniak/lpm/internal/store"
+	"github.com/IgorCielniak/lpm/internal/ui"
 )
 
 func init() {
@@ -20,10 +20,10 @@ func init() {
 	register(&command{name: "unhold", lock: true, args: "<source:package | github:owner/repo>...",
 		help: "Allow held packages to be upgraded again", run: cmdUnhold})
 	register(&command{name: "outdated", aliases: []string{"updates"}, args: "[-s source] [--json]",
-		help: "List packages, programs and source builds with newer versions available (run `getod update` first)",
+		help: "List packages, programs and source builds with newer versions available (run `lpm update` first)",
 		run:  cmdOutdated})
 	register(&command{name: "hook", args: "<bash|zsh|fish>",
-		help: "Print a command-not-found hook that suggests getod packages\n\nAdd to your shell startup, e.g.  eval \"$(getod hook bash)\"  (or run `getod setup --command-not-found`).",
+		help: "Print a command-not-found hook that suggests lpm packages\n\nAdd to your shell startup, e.g.  eval \"$(lpm hook bash)\"  (or run `lpm setup --command-not-found`).",
 		run:  cmdHook})
 	register(&command{name: "__cnf", stop: true, args: "<command>", help: "internal: command-not-found handler", run: cmdCNF})
 }
@@ -75,7 +75,7 @@ func cmdHold(a *App) error {
 
 func cmdUnhold(a *App) error {
 	if len(a.Opts.Pos) == 0 {
-		return errors.New("usage: getod unhold <package>...")
+		return errors.New("usage: lpm unhold <package>...")
 	}
 	for _, arg := range a.Opts.Pos {
 		k, _, err := a.holdKey(arg)
@@ -169,7 +169,7 @@ func cmdOutdated(a *App) error {
 				note = ui.Dim(" (no AppImage for this machine)")
 			}
 		} else if asset, _ := forge.PickAsset(rel.Assets, arch.Host(), a.Cfg.Paths.Termux); asset == nil {
-			note = ui.Dim(" (no prebuilt binary; getod build)")
+			note = ui.Dim(" (no prebuilt binary; lpm build)")
 		}
 		fmt.Fprintf(w, "%s\t%s\t%s\t→ %s%s\n", ui.Magenta("program"), k, ui.Dim(pr.Version), ui.Green(rel.Tag), note)
 		_, held := a.Global.Holds[k]
@@ -221,37 +221,37 @@ func cmdOutdated(a *App) error {
 
 func cmdHook(a *App) error {
 	if len(a.Opts.Pos) != 1 {
-		return errors.New("usage: getod hook <bash|zsh|fish>")
+		return errors.New("usage: lpm hook <bash|zsh|fish>")
 	}
-	getod := shellQuote(export.Exe())
+	lpm := shellQuote(export.Exe())
 	switch a.Opts.Pos[0] {
 	case "bash":
-		fmt.Printf(`# getod command-not-found hook (keeps an existing handler)
-if declare -f command_not_found_handle >/dev/null && ! declare -f __getod_prev_cnf >/dev/null; then
-  eval "$(declare -f command_not_found_handle | sed '1s/command_not_found_handle/__getod_prev_cnf/')"
+		fmt.Printf(`# lpm command-not-found hook (keeps an existing handler)
+if declare -f command_not_found_handle >/dev/null && ! declare -f __lpm_prev_cnf >/dev/null; then
+  eval "$(declare -f command_not_found_handle | sed '1s/command_not_found_handle/__lpm_prev_cnf/')"
 fi
 command_not_found_handle() {
   %s __cnf "$1"
-  if declare -f __getod_prev_cnf >/dev/null; then __getod_prev_cnf "$@"; return $?; fi
+  if declare -f __lpm_prev_cnf >/dev/null; then __lpm_prev_cnf "$@"; return $?; fi
   printf 'bash: %%s: command not found\n' "$1" >&2
   return 127
 }
-`, getod)
+`, lpm)
 	case "zsh":
-		fmt.Printf(`# getod command-not-found hook
+		fmt.Printf(`# lpm command-not-found hook
 command_not_found_handler() {
   %s __cnf "$1"
   printf 'zsh: command not found: %%s\n' "$1" >&2
   return 127
 }
-`, getod)
+`, lpm)
 	case "fish":
-		fmt.Printf(`# getod command-not-found hook
+		fmt.Printf(`# lpm command-not-found hook
 function fish_command_not_found
     %s __cnf $argv[1]
     __fish_default_command_not_found_handler $argv
 end
-`, getod)
+`, lpm)
 	default:
 		return fmt.Errorf("unsupported shell %q", a.Opts.Pos[0])
 	}
@@ -266,7 +266,7 @@ func cmdCNF(a *App) error {
 	}
 	cmd := a.Opts.Pos[0]
 	if sh := a.Global.Shims[cmd]; sh != nil {
-		fmt.Fprintf(os.Stderr, "getod: %s is exported by getod but not on PATH; add %s to PATH\n", cmd, a.Cfg.Paths.Bin)
+		fmt.Fprintf(os.Stderr, "lpm: %s is exported by lpm but not on PATH; add %s to PATH\n", cmd, a.Cfg.Paths.Bin)
 		return nil
 	}
 	var hits []string
@@ -284,9 +284,9 @@ func cmdCNF(a *App) error {
 	if len(hits) == 0 {
 		return nil
 	}
-	fmt.Fprintf(os.Stderr, "getod: %q can be installed with:\n", cmd)
+	fmt.Fprintf(os.Stderr, "lpm: %q can be installed with:\n", cmd)
 	for _, h := range hits {
-		fmt.Fprintf(os.Stderr, "  getod install %s\n", h)
+		fmt.Fprintf(os.Stderr, "  lpm install %s\n", h)
 	}
 	return nil
 }

@@ -10,12 +10,12 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/IgorCielniak/getod/internal/arch"
-	"github.com/IgorCielniak/getod/internal/archive"
-	"github.com/IgorCielniak/getod/internal/osv"
-	"github.com/IgorCielniak/getod/internal/sbom"
-	"github.com/IgorCielniak/getod/internal/store"
-	"github.com/IgorCielniak/getod/internal/ui"
+	"github.com/IgorCielniak/lpm/internal/arch"
+	"github.com/IgorCielniak/lpm/internal/archive"
+	"github.com/IgorCielniak/lpm/internal/osv"
+	"github.com/IgorCielniak/lpm/internal/sbom"
+	"github.com/IgorCielniak/lpm/internal/store"
+	"github.com/IgorCielniak/lpm/internal/ui"
 )
 
 func init() {
@@ -23,7 +23,7 @@ func init() {
 		help: "Write a software bill of materials of installed packages\n\nSPDX 2.3 (default) or CycloneDX 1.5 JSON with name, version, supplier, license and package URL\n(pkg:deb/debian/…, pkg:apk/alpine/…, pkg:rpm/fedora/…, pkg:alpm/arch/…) of every package in the\ngiven stores (default: all stores, plus installed GitHub programs). -o writes to a file.",
 		run:  cmdSBOM})
 	register(&command{name: "audit", args: "[source...] [--json] [--fixable]",
-		help: "Check installed packages for known vulnerabilities (OSV.dev)\n\nCovers Debian, Ubuntu, Alpine and openSUSE stores; other distributions are reported as not covered.\nShows vulnerability ids, summaries and the fixed version, and whether the synced index already has\nthe fix (then `getod upgrade` installs it). --fixable shows only vulnerabilities with a fix.\nExits with status 1 when vulnerabilities are found.",
+		help: "Check installed packages for known vulnerabilities (OSV.dev)\n\nCovers Debian, Ubuntu, Alpine and openSUSE stores; other distributions are reported as not covered.\nShows vulnerability ids, summaries and the fixed version, and whether the synced index already has\nthe fix (then `lpm upgrade` installs it). --fixable shows only vulnerabilities with a fix.\nExits with status 1 when vulnerabilities are found.",
 		run:  cmdAudit})
 	register(&command{name: "licenses", args: "[source...] [--json]",
 		help: "List the licenses of installed packages, with a count per license\n\nLicenses come from the package index; for Debian/Ubuntu packages from their machine-readable\n/usr/share/doc/<pkg>/copyright files.",
@@ -121,9 +121,9 @@ func cmdSBOM(a *App) error {
 	if err != nil {
 		return err
 	}
-	doc := sbom.Doc{Name: "getod", Tool: "getod-" + Version}
+	doc := sbom.Doc{Name: "lpm", Tool: "lpm-" + Version}
 	if len(stores) == 1 {
-		doc.Name = "getod-" + stores[0].Src.Name
+		doc.Name = "lpm-" + stores[0].Src.Name
 	}
 	for _, st := range stores {
 		osr := osRelease(st.Root)
@@ -425,7 +425,7 @@ func printAudit(report []auditStore, total, fixable int) {
 				if v.Fixed != "" {
 					fix = "fixed in " + v.Fixed
 					if v.FixAvailable {
-						fix = ui.Green(fix + " (available: getod upgrade " + p.Source + ":" + p.Name + ")")
+						fix = ui.Green(fix + " (available: lpm upgrade " + p.Source + ":" + p.Name + ")")
 					}
 				}
 				fmt.Printf("    %s%s  %s\n", ui.Red(v.ID), sev, fix)

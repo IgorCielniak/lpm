@@ -20,13 +20,13 @@ import (
 	"sync"
 	"time"
 
-	"github.com/IgorCielniak/getod/internal/archive"
-	"github.com/IgorCielniak/getod/internal/backend"
-	"github.com/IgorCielniak/getod/internal/config"
-	"github.com/IgorCielniak/getod/internal/fetch"
-	"github.com/IgorCielniak/getod/internal/pkg"
-	"github.com/IgorCielniak/getod/internal/verify"
-	"github.com/IgorCielniak/getod/internal/version"
+	"github.com/IgorCielniak/lpm/internal/archive"
+	"github.com/IgorCielniak/lpm/internal/backend"
+	"github.com/IgorCielniak/lpm/internal/config"
+	"github.com/IgorCielniak/lpm/internal/fetch"
+	"github.com/IgorCielniak/lpm/internal/pkg"
+	"github.com/IgorCielniak/lpm/internal/verify"
+	"github.com/IgorCielniak/lpm/internal/version"
 )
 
 func init() { backend.Register(Backend{}) }
@@ -355,7 +355,7 @@ func entryAtom(e xEntry) version.Constraint {
 	return c
 }
 
-// richDep converts an rpm boolean dependency into getod deps (best effort).
+// richDep converts an rpm boolean dependency into lpm deps (best effort).
 func richDep(s string) []pkg.Dep {
 	s = strings.TrimSpace(s)
 	for strings.HasPrefix(s, "(") && strings.HasSuffix(s, ")") {

@@ -6,7 +6,7 @@ import (
 	goruntime "runtime"
 	"sync"
 
-	"github.com/IgorCielniak/getod/internal/pkg"
+	"github.com/IgorCielniak/lpm/internal/pkg"
 )
 
 // ForEach runs fn(0..n-1) concurrently and returns the error of the lowest

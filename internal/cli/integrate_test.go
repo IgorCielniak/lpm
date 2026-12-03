@@ -7,10 +7,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/IgorCielniak/getod/internal/config"
-	"github.com/IgorCielniak/getod/internal/db"
-	"github.com/IgorCielniak/getod/internal/store"
-	"github.com/IgorCielniak/getod/internal/ui"
+	"github.com/IgorCielniak/lpm/internal/config"
+	"github.com/IgorCielniak/lpm/internal/db"
+	"github.com/IgorCielniak/lpm/internal/store"
+	"github.com/IgorCielniak/lpm/internal/ui"
 )
 
 func writeHook(t *testing.T, dir, name, body string) {
@@ -24,8 +24,8 @@ func writeHook(t *testing.T, dir, name, body string) {
 func TestHooks(t *testing.T) {
 	dir := t.TempDir()
 	out := filepath.Join(dir, "log")
-	writeHook(t, dir, "20-second", `echo "2 $GETOD_HOOK $GETOD_STORE $GETOD_OP" >> `+out+"\n")
-	writeHook(t, dir, "10-first", `cat >> `+out+`; echo >> `+out+`; echo "1 $GETOD_HOOK" >> `+out+"\n")
+	writeHook(t, dir, "20-second", `echo "2 $LPM_HOOK $LPM_STORE $LPM_OP" >> `+out+"\n")
+	writeHook(t, dir, "10-first", `cat >> `+out+`; echo >> `+out+`; echo "1 $LPM_HOOK" >> `+out+"\n")
 	os.WriteFile(filepath.Join(dir, "30-not-executable"), []byte("#!/bin/sh\nexit 1\n"), 0o644)
 	writeHook(t, dir, ".hidden", "exit 1\n")
 	tx := &store.Tx{Store: "alpine", Op: "install", Changes: []store.Change{{Name: "jq", To: "1.8"}}}
@@ -43,7 +43,7 @@ func TestHooks(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "15-fail") || !strings.Contains(err.Error(), "aborted") {
 		t.Errorf("failing pre hook: %v", err)
 	}
-	t.Setenv("GETOD_HOOK_TIMEOUT", "1")
+	t.Setenv("LPM_HOOK_TIMEOUT", "1")
 	os.Remove(filepath.Join(dir, "15-fail"))
 	writeHook(t, dir, "16-slow", "sleep 5\n")
 	if err := runHooks(dir, "post", nil, tx); err == nil || !strings.Contains(err.Error(), "timed out") {
@@ -57,7 +57,7 @@ func TestHooks(t *testing.T) {
 func TestApplyGlobalFlags(t *testing.T) {
 	defer func(c, y, q bool) { ui.Color, ui.Yes, ui.Quiet = c, y, q }(ui.Color, ui.Yes, ui.Quiet)
 	t.Setenv("NO_COLOR", "1")
-	t.Setenv("GETOD_YES", "")
+	t.Setenv("LPM_YES", "")
 	for _, c := range []struct {
 		args      []string
 		color, ok bool
@@ -79,11 +79,11 @@ func TestApplyGlobalFlags(t *testing.T) {
 		}
 	}
 	ui.Yes = false
-	t.Setenv("GETOD_YES", "1")
+	t.Setenv("LPM_YES", "1")
 	fl, _ := parseFlags([]string{"--json"}, false)
 	applyGlobalFlags(fl)
 	if !ui.Yes || !ui.Quiet {
-		t.Errorf("GETOD_YES / --json: yes=%v quiet=%v", ui.Yes, ui.Quiet)
+		t.Errorf("LPM_YES / --json: yes=%v quiet=%v", ui.Yes, ui.Quiet)
 	}
 }
 
@@ -130,31 +130,31 @@ func TestEnsurePathRC(t *testing.T) {
 	home := t.TempDir()
 	os.WriteFile(filepath.Join(home, ".bashrc"), []byte("# mine"), 0o644)
 	os.MkdirAll(filepath.Join(home, ".config/fish"), 0o755)
-	changed, err := ensurePathRC(home, "/opt/getod bin")
+	changed, err := ensurePathRC(home, "/opt/lpm bin")
 	if err != nil || len(changed) != 2 {
 		t.Fatalf("changed %v, %v", changed, err)
 	}
 	b, _ := os.ReadFile(filepath.Join(home, ".bashrc"))
-	if !strings.HasPrefix(string(b), "# mine\n") || !strings.Contains(string(b), `export PATH='/opt/getod bin':"$PATH"`) {
+	if !strings.HasPrefix(string(b), "# mine\n") || !strings.Contains(string(b), `export PATH='/opt/lpm bin':"$PATH"`) {
 		t.Errorf(".bashrc: %s", b)
 	}
 	if _, err := os.Stat(filepath.Join(home, ".zshrc")); err == nil {
 		t.Error("created .zshrc")
 	}
-	if again, _ := ensurePathRC(home, "/opt/getod bin"); len(again) != 0 {
+	if again, _ := ensurePathRC(home, "/opt/lpm bin"); len(again) != 0 {
 		t.Errorf("not idempotent: %v", again)
 	}
 }
 
 func TestAutoupdateUnits(t *testing.T) {
-	svc, tmr := autoupdateUnits("/opt/my getod/getod", "/tmp/r", "hourly")
-	if !strings.Contains(svc, `ExecStart="/opt/my getod/getod" update -q`) || !strings.Contains(svc, "Environment=GETOD_ROOT=/tmp/r") {
+	svc, tmr := autoupdateUnits("/opt/my lpm/lpm", "/tmp/r", "hourly")
+	if !strings.Contains(svc, `ExecStart="/opt/my lpm/lpm" update -q`) || !strings.Contains(svc, "Environment=LPM_ROOT=/tmp/r") {
 		t.Errorf("service:\n%s", svc)
 	}
 	if !strings.Contains(tmr, "OnCalendar=hourly") || !strings.Contains(tmr, "WantedBy=timers.target") {
 		t.Errorf("timer:\n%s", tmr)
 	}
-	if l := cronLine("/usr/bin/getod", "", "weekly"); l != "17 4 * * 0 '/usr/bin/getod' update -q" {
+	if l := cronLine("/usr/bin/lpm", "", "weekly"); l != "17 4 * * 0 '/usr/bin/lpm' update -q" {
 		t.Errorf("cron: %s", l)
 	}
 }

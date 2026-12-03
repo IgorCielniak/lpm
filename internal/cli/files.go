@@ -9,24 +9,24 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/IgorCielniak/getod/internal/backend"
-	"github.com/IgorCielniak/getod/internal/config"
-	"github.com/IgorCielniak/getod/internal/pkg"
-	"github.com/IgorCielniak/getod/internal/ui"
+	"github.com/IgorCielniak/lpm/internal/backend"
+	"github.com/IgorCielniak/lpm/internal/config"
+	"github.com/IgorCielniak/lpm/internal/pkg"
+	"github.com/IgorCielniak/lpm/internal/ui"
 )
 
 func init() {
 	register(&command{name: "provides", aliases: []string{"whatprovides", "file"}, args: "<command | /path | pattern> [-s source]",
 		help: `Find which packages provide a command or a file, installed or not
 
-  getod provides rg              packages shipping a command named rg
-  getod provides /usr/bin/rg     exact path
-  getod provides bin/rg          path suffix
-  getod provides '*/libssl.so*'  glob over full paths
+  lpm provides rg              packages shipping a command named rg
+  lpm provides /usr/bin/rg     exact path
+  lpm provides bin/rg          path suffix
+  lpm provides '*/libssl.so*'  glob over full paths
 
 Commands are looked up in an index built during update (from file lists, rpm
 metadata, and the cmd: provides of Alpine and Void). Paths need the repositories'
-file lists: run 'getod update --files' once (Debian, Ubuntu, Termux, Arch, Arch Linux
+file lists: run 'lpm update --files' once (Debian, Ubuntu, Termux, Arch, Arch Linux
 ARM, Fedora and openSUSE publish them; Alpine and Void don't).`,
 		run: cmdProvides})
 }
@@ -84,7 +84,7 @@ type provHit struct{ src, pkg, path string }
 
 func cmdProvides(a *App) error {
 	if len(a.Opts.Pos) != 1 {
-		return errors.New("usage: getod provides <command | /path | pattern>")
+		return errors.New("usage: lpm provides <command | /path | pattern>")
 	}
 	q := a.Opts.Pos[0]
 	srcs, err := a.syncedSources()
@@ -153,7 +153,7 @@ func cmdProvides(a *App) error {
 	}
 	w.Flush()
 	if len(noLists) > 0 && strings.ContainsAny(q, "/*?[") && (len(hits) == 0 || a.Env.Verbose) {
-		fmt.Fprintln(os.Stderr, ui.Dim("no file lists for "+strings.Join(noLists, ", ")+" (run `getod update --files`; Alpine and Void publish none)"))
+		fmt.Fprintln(os.Stderr, ui.Dim("no file lists for "+strings.Join(noLists, ", ")+" (run `lpm update --files`; Alpine and Void publish none)"))
 	}
 	if len(hits) == 0 {
 		return &exitError{code: 1}
@@ -243,7 +243,7 @@ func (a *App) commandProviders(s *config.Source, cmd string) []string {
 	if pkgs, ok := backend.LookupCommand(a.Cfg.Paths, s.Name, cmd); ok {
 		return pkgs
 	}
-	// no command index yet (older getod): build it once from the package index
+	// no command index yet (older lpm): build it once from the package index
 	ix, err := backend.LoadIndex(a.Cfg.Paths, s.Name)
 	if err != nil {
 		return nil

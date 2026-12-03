@@ -1,4 +1,4 @@
-// Package config loads getod's configuration and the list of package sources.
+// Package config loads lpm's configuration and the list of package sources.
 package config
 
 import (
@@ -9,7 +9,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/IgorCielniak/getod/internal/arch"
+	"github.com/IgorCielniak/lpm/internal/arch"
 )
 
 // Source is one repository (or group of repositories of one distro).
@@ -41,7 +41,7 @@ type Settings struct {
 	Parallel       int    // parallel downloads
 	ExportDesktop  bool
 	Escalate       string // auto | sudo | doas | run0 | pkexec | none
-	Home           string // where stores, cache and programs live (e.g. /opt/getod); "" = XDG/system default
+	Home           string // where stores, cache and programs live (e.g. /opt/lpm); "" = XDG/system default
 	BinDir         string // where exported commands go; "" = default (~/.local/bin, /usr/local/bin, $PREFIX/bin)
 	ExportMode     string // shim | symlink | alias
 	BuildSource    string // store used for source builds; "" = automatic
@@ -67,10 +67,10 @@ type Config struct {
 	Prefer   map[string]string // package name -> source (or "native") for bare names
 }
 
-// Load reads getod.toml, creating it with defaults on first use.
+// Load reads lpm.toml, creating it with defaults on first use.
 func Load() (*Config, error) {
 	p := DefaultPaths()
-	migrateLegacy(p)
+	migrateGetod(p)
 	if err := os.MkdirAll(p.Config, 0o755); err != nil {
 		return nil, err
 	}
@@ -89,15 +89,15 @@ func Load() (*Config, error) {
 	}
 	cfg.ApplyLocations()
 	if err := cfg.Paths.Ensure(); err != nil {
-		return nil, fmt.Errorf("%w (check `home` in %s, or run `getod setup --home DIR`)", err, p.ConfigFile())
+		return nil, fmt.Errorf("%w (check `home` in %s, or run `lpm setup --home DIR`)", err, p.ConfigFile())
 	}
 	return cfg, nil
 }
 
-// ApplyLocations applies the home / bin_dir settings to Paths. GETOD_ROOT
+// ApplyLocations applies the home / bin_dir settings to Paths. LPM_ROOT
 // (tests, portable installs) takes precedence.
 func (c *Config) ApplyLocations() {
-	if os.Getenv("GETOD_ROOT") != "" {
+	if os.Getenv("LPM_ROOT") != "" {
 		return
 	}
 	if c.Settings.Home != "" {
@@ -184,7 +184,7 @@ func (c *Config) parse(src string) error {
 // Save writes the configuration atomically.
 func (c *Config) Save() error {
 	var b strings.Builder
-	b.WriteString("# getod configuration\n\n[settings]\n")
+	b.WriteString("# lpm configuration\n\n[settings]\n")
 	fmt.Fprintf(&b, "runtime = %s          # auto | bwrap | proot | direct\n", tomlString(c.Settings.Runtime))
 	fmt.Fprintf(&b, "native_fallback = %v     # send drivers/kernels/services to the native package manager\n", c.Settings.NativeFallback)
 	fmt.Fprintf(&b, "prefer_native = %v       # bare package names try the native package manager first\n", c.Settings.PreferNative)
@@ -193,7 +193,7 @@ func (c *Config) Save() error {
 	fmt.Fprintf(&b, "parallel = %d\n", c.Settings.Parallel)
 	fmt.Fprintf(&b, "export_desktop = %v\n", c.Settings.ExportDesktop)
 	fmt.Fprintf(&b, "escalate = %s          # auto | sudo | doas | run0 | pkexec | none\n", tomlString(c.Settings.Escalate))
-	fmt.Fprintf(&b, "home = %s                # stores, cache and programs (e.g. \"/opt/getod\"); empty = default\n", tomlString(c.Settings.Home))
+	fmt.Fprintf(&b, "home = %s                # stores, cache and programs (e.g. \"/opt/lpm\"); empty = default\n", tomlString(c.Settings.Home))
 	fmt.Fprintf(&b, "bin_dir = %s             # exported commands; empty = default\n", tomlString(c.Settings.BinDir))
 	fmt.Fprintf(&b, "export_mode = %s     # shim | symlink | alias\n", tomlString(c.Settings.ExportMode))
 	fmt.Fprintf(&b, "build_source = %s        # store used for source builds; empty = automatic\n", tomlString(c.Settings.BuildSource))

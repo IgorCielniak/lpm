@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/IgorCielniak/getod/internal/archive"
+	"github.com/IgorCielniak/lpm/internal/archive"
 )
 
 // ensureShell makes /bin/sh exist: some distros (Void, Arch) manage it as an

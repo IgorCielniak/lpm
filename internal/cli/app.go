@@ -1,4 +1,4 @@
-// Package cli implements getod's command-line interface.
+// Package cli implements lpm's command-line interface.
 package cli
 
 import (
@@ -17,17 +17,17 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/IgorCielniak/getod/internal/backend"
-	_ "github.com/IgorCielniak/getod/internal/backend/all"
-	"github.com/IgorCielniak/getod/internal/config"
-	"github.com/IgorCielniak/getod/internal/db"
-	"github.com/IgorCielniak/getod/internal/fetch"
-	"github.com/IgorCielniak/getod/internal/hostindex"
-	"github.com/IgorCielniak/getod/internal/native"
-	"github.com/IgorCielniak/getod/internal/pkg"
-	"github.com/IgorCielniak/getod/internal/runtime"
-	"github.com/IgorCielniak/getod/internal/trace"
-	"github.com/IgorCielniak/getod/internal/ui"
+	"github.com/IgorCielniak/lpm/internal/backend"
+	_ "github.com/IgorCielniak/lpm/internal/backend/all"
+	"github.com/IgorCielniak/lpm/internal/config"
+	"github.com/IgorCielniak/lpm/internal/db"
+	"github.com/IgorCielniak/lpm/internal/fetch"
+	"github.com/IgorCielniak/lpm/internal/hostindex"
+	"github.com/IgorCielniak/lpm/internal/native"
+	"github.com/IgorCielniak/lpm/internal/pkg"
+	"github.com/IgorCielniak/lpm/internal/runtime"
+	"github.com/IgorCielniak/lpm/internal/trace"
+	"github.com/IgorCielniak/lpm/internal/ui"
 )
 
 // Version is set at build time.
@@ -174,9 +174,9 @@ func findCommand(name string) *command {
 	return nil
 }
 
-// Main runs getod and returns the process exit code.
+// Main runs lpm and returns the process exit code.
 func Main(args []string) int {
-	if p := os.Getenv("GETOD_CPUPROFILE"); p != "" {
+	if p := os.Getenv("LPM_CPUPROFILE"); p != "" {
 		if f, err := os.Create(p); err == nil {
 			pprof.StartCPUProfile(f)
 			defer func() { pprof.StopCPUProfile(); f.Close() }()
@@ -192,7 +192,7 @@ func Main(args []string) int {
 	if name == "-h" || name == "--help" || name == "help" {
 		if len(args) > 1 {
 			if c := findCommand(args[1]); c != nil {
-				fmt.Printf("usage: getod %s %s\n\n%s\n", c.name, c.args, c.help)
+				fmt.Printf("usage: lpm %s %s\n\n%s\n", c.name, c.args, c.help)
 				return 0
 			}
 		}
@@ -204,7 +204,7 @@ func Main(args []string) int {
 	}
 	c := findCommand(name)
 	if c == nil {
-		return runPlugin(name, args[1:]) // getod-<name> on PATH
+		return runPlugin(name, args[1:]) // lpm-<name> on PATH
 	}
 	fl, err := parseFlags(args[1:], c.stop, c.switches...)
 	if err != nil {
@@ -212,7 +212,7 @@ func Main(args []string) int {
 		return 2
 	}
 	if fl.Bool("h", "help") {
-		fmt.Printf("usage: getod %s %s\n\n%s\n", c.name, c.args, c.help)
+		fmt.Printf("usage: lpm %s %s\n\n%s\n", c.name, c.args, c.help)
 		return 0
 	}
 	app, err := newApp(fl)
@@ -259,7 +259,7 @@ func newApp(fl *Flags) (*App, error) {
 	}
 	ui.Yes = fl.Bool("y", "yes", "noconfirm")
 	ui.Quiet = fl.Bool("q", "quiet")
-	if err := applyGlobalFlags(fl); err != nil { // --color, GETOD_YES, --json
+	if err := applyGlobalFlags(fl); err != nil { // --color, LPM_YES, --json
 		return nil, err
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -380,7 +380,7 @@ func (a *App) sourcesFor() ([]*config.Source, error) {
 		}
 		s := a.Cfg.Source(strings.TrimSpace(n))
 		if s == nil {
-			return nil, fmt.Errorf("unknown source %q (see `getod sources`)", n)
+			return nil, fmt.Errorf("unknown source %q (see `lpm sources`)", n)
 		}
 		out = append(out, s)
 	}
@@ -413,9 +413,9 @@ func (a *App) syncedSources() ([]*config.Source, error) {
 }
 
 func usage() {
-	fmt.Printf(`getod %s — universal Linux package manager
+	fmt.Printf(`lpm %s — universal Linux package manager
 
-usage: getod <command> [options] [args]
+usage: lpm <command> [options] [args]
 
 `, Version)
 	sorted := append([]*command{}, commands...)
@@ -435,22 +435,22 @@ Global options:
   -v, --verbose    more output                 -n, --dry-run   show what would happen
   -s, --source S   restrict to source(s)        --no-color      disable colours
   --offline        never touch the network (cached indexes and packages only)
-  --color WHEN     auto | always | never        GETOD_YES=1       like -y, for unattended use
+  --color WHEN     auto | always | never        LPM_YES=1       like -y, for unattended use
 `)
 	printPlugins()
-	fmt.Print("\nRun 'getod help <command>' for details.\n")
+	fmt.Print("\nRun 'lpm help <command>' for details.\n")
 }
 
 // hoistGlobalFlags moves global options written before the command
-// ("getod --color=never -y install x") to just after the command name, where
-// option parsing handles them. A lone "getod -v" still means version.
+// ("lpm --color=never -y install x") to just after the command name, where
+// option parsing handles them. A lone "lpm -v" still means version.
 func hoistGlobalFlags(args []string) []string {
 	var pre []string
 	for len(args) > 1 {
 		a := args[0]
 		switch {
 		case a == "--offline":
-			os.Setenv("GETOD_OFFLINE", "1")
+			os.Setenv("LPM_OFFLINE", "1")
 		case a == "--no-color" || a == "-y" || a == "--yes" || a == "-q" || a == "--quiet" ||
 			a == "-v" || a == "--verbose" || a == "--json" || strings.HasPrefix(a, "--color=") ||
 			strings.HasPrefix(a, "--source="):

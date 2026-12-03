@@ -1,12 +1,12 @@
-// Package flatpak drives a flatpak installation for getod: the host's own
-// flatpak when there is one, otherwise flatpak from a getod store run
+// Package flatpak drives a flatpak installation for lpm: the host's own
+// flatpak when there is one, otherwise flatpak from an lpm store run
 // directly on the host (Flatpak sandboxes every app with bubblewrap, which
-// cannot be nested inside getod's own sandbox on hosts that restrict user
+// cannot be nested inside lpm's own sandbox on hosts that restrict user
 // namespaces, e.g. Ubuntu's AppArmor profile).
 //
-// Either way getod writes one wrapper script, <dir>/flatpak, that sets the
+// Either way lpm writes one wrapper script, <dir>/flatpak, that sets the
 // environment and runs the real binary; command shims and desktop entries
-// call the wrapper, so starting an app costs no getod startup.
+// call the wrapper, so starting an app costs no lpm startup.
 package flatpak
 
 import (
@@ -37,12 +37,12 @@ type Runner struct {
 
 // Setup describes how to build a Runner.
 type Setup struct {
-	Dir     string   // where getod keeps the wrapper and helper scripts
+	Dir     string   // where lpm keeps the wrapper and helper scripts
 	Exec    []string // command that runs the flatpak binary
 	Root    string   // store root (store flatpak only)
 	Loader  []string // prefix running a store binary on the host: ld.so --library-path …
 	Bwrap   string   // host bubblewrap (store flatpak only)
-	Env     []string // extra environment (FLATPAK_USER_DIR, HOME under GETOD_ROOT)
+	Env     []string // extra environment (FLATPAK_USER_DIR, HOME under LPM_ROOT)
 	Host    bool
 	Store   string
 	UserDir string
@@ -78,7 +78,7 @@ func New(s Setup) (*Runner, error) {
 	}
 	wrapper := filepath.Join(s.Dir, "flatpak")
 	var b strings.Builder
-	b.WriteString("#!/bin/sh\n# written by getod: runs flatpak with getod's settings\n")
+	b.WriteString("#!/bin/sh\n# written by lpm: runs flatpak with lpm's settings\n")
 	env := append([]string{}, s.Env...)
 	if !s.Host {
 		// helpers flatpak would look for under the store's /usr on the host
@@ -94,7 +94,7 @@ func New(s Setup) (*Runner, error) {
 		if err != nil {
 			return nil, err
 		}
-		trig := filepath.Join(s.Dir, "triggers") // none: getod exports desktop files itself
+		trig := filepath.Join(s.Dir, "triggers") // none: lpm exports desktop files itself
 		os.MkdirAll(trig, 0o755)
 		env = append(env, "FLATPAK_BWRAP="+s.Bwrap, "FLATPAK_DBUSPROXY="+proxy, "FLATPAK_VALIDATE_ICON="+icon,
 			"FLATPAK_TRIGGERSDIR="+trig, "FLATPAK_BINARY="+wrapper)

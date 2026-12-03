@@ -10,23 +10,23 @@ import (
 	"sync"
 	"time"
 
-	"github.com/IgorCielniak/getod/internal/backend"
-	"github.com/IgorCielniak/getod/internal/config"
-	"github.com/IgorCielniak/getod/internal/fetch"
-	"github.com/IgorCielniak/getod/internal/forge"
-	"github.com/IgorCielniak/getod/internal/hostindex"
-	"github.com/IgorCielniak/getod/internal/pkg"
-	"github.com/IgorCielniak/getod/internal/store"
-	"github.com/IgorCielniak/getod/internal/trace"
-	"github.com/IgorCielniak/getod/internal/ui"
+	"github.com/IgorCielniak/lpm/internal/backend"
+	"github.com/IgorCielniak/lpm/internal/config"
+	"github.com/IgorCielniak/lpm/internal/fetch"
+	"github.com/IgorCielniak/lpm/internal/forge"
+	"github.com/IgorCielniak/lpm/internal/hostindex"
+	"github.com/IgorCielniak/lpm/internal/pkg"
+	"github.com/IgorCielniak/lpm/internal/store"
+	"github.com/IgorCielniak/lpm/internal/trace"
+	"github.com/IgorCielniak/lpm/internal/ui"
 )
 
 func init() {
 	register(&command{name: "update", aliases: []string{"sync", "refresh"}, args: "[source...] [--files] [--force] [--native]", lock: true,
-		help: "Download fresh package indexes\n\n--files also downloads the repositories' file lists (large; used by `getod provides`); once\nenabled for a source they are refreshed on every update. --native also refreshes the host package manager.",
+		help: "Download fresh package indexes\n\n--files also downloads the repositories' file lists (large; used by `lpm provides`); once\nenabled for a source they are refreshed on every update. --native also refreshes the host package manager.",
 		run:  cmdUpdate})
 	register(&command{name: "search", aliases: []string{"s", "find"}, args: "<query> [-s source[,native]] [--no-native] [--exact] [--github] [--limit N] [--json]",
-		help: "Search packages in every enabled source and the host package manager\n\nMatches names first, then descriptions. Native results come from the host's own repository\nmetadata (apt lists, pacman sync dbs, apk/dnf/zypper/xbps caches) and are labelled with the\nmanager's name; disable with --no-native or search_native = false.\n--github searches GitHub repositories instead (install them with getod install github:owner/repo).",
+		help: "Search packages in every enabled source and the host package manager\n\nMatches names first, then descriptions. Native results come from the host's own repository\nmetadata (apt lists, pacman sync dbs, apk/dnf/zypper/xbps caches) and are labelled with the\nmanager's name; disable with --no-native or search_native = false.\n--github searches GitHub repositories instead (install them with lpm install github:owner/repo).",
 		run:  cmdSearch})
 	register(&command{name: "info", aliases: []string{"show"}, args: "<package> [--json]",
 		help: "Show details about a package from every source that has it", run: cmdInfo})
@@ -232,7 +232,7 @@ func containsFold(s, q string) bool {
 
 func cmdSearch(a *App) error {
 	if len(a.Opts.Pos) == 0 {
-		return errors.New("usage: getod search <query>")
+		return errors.New("usage: lpm search <query>")
 	}
 	if ok, err := a.searchExt(); ok { // --aur, --flatpak, --appimage
 		return err
@@ -386,7 +386,7 @@ func cmdSearch(a *App) error {
 
 func cmdInfo(a *App) error {
 	if len(a.Opts.Pos) == 0 {
-		return errors.New("usage: getod info <package>")
+		return errors.New("usage: lpm info <package>")
 	}
 	all := []any{}
 	found := false

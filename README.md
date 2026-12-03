@@ -1,31 +1,28 @@
-# getod — a universal Linux package manager
+# lpm — a universal Linux package manager
 
-*getod: Garbage Estimated Time Of Download.* (Formerly **lpm**: an existing lpm install moves its
-configuration and stores over on the first `getod` run, and `LPM_*` variables keep working.)
-
-getod installs software from the repositories of **Alpine, Debian, Ubuntu, Arch Linux,
+lpm installs software from the repositories of **Alpine, Debian, Ubuntu, Arch Linux,
 Arch Linux ARM, Fedora, openSUSE, Gentoo, Void and Termux**, straight from GitHub/GitLab/Codeberg
 releases, or by building projects from source, on any Linux machine — x86_64, aarch64, armv7,
 i686, riscv64 — and on Android inside Termux.
 
 ```console
-$ getod search ripgrep
+$ lpm search ripgrep
 arch/ripgrep 16.0.0-1
     A search tool that combines the usability of ag with the raw speed of grep
 debian/ripgrep 14.1.1-1+b4
     Recursively searches directories for a regex pattern
 fedora/ripgrep 15.2.0-1.fc45
 …
-$ getod install arch:ripgrep          # newest build, from Arch, on any distro
+$ lpm install arch:ripgrep          # newest build, from Arch, on any distro
 $ rg --version                       # exported to ~/.local/bin
-$ getod install nvidia-dkms            # drivers go to your own package manager
+$ lpm install nvidia-dkms            # drivers go to your own package manager
 :: nvidia-dkms → apt (system package (*-dkms))
 ```
 
 ## How it works
 
 Packages from different distributions are not binary compatible (different glibc
-versions, musl, Android's bionic, different library names). getod therefore never mixes
+versions, musl, Android's bionic, different library names). lpm therefore never mixes
 them into `/usr`. Each source gets its own **store**: a small root filesystem that holds
 the requested packages *and their full dependency closure from the same repository*,
 including the C library. Programs run inside their store:
@@ -36,21 +33,21 @@ including the C library. Programs run inside their store:
 | `proot`  | ptrace-based, same binds; no root, no namespaces                    | Android, locked-down hosts |
 | `direct` | the store's own dynamic loader with an explicit library path; no isolation | fallback; fine for most CLI tools |
 
-No bwrap and no proot? `getod doctor --fix` fetches proot from Alpine and runs it through
-musl's loader — getod bootstraps its own sandbox.
+No bwrap and no proot? `lpm doctor --fix` fetches proot from Alpine and runs it through
+musl's loader — lpm bootstraps its own sandbox.
 
 Commands are exported as small shims in `~/.local/bin` and `.desktop` entries in
 `~/.local/share/applications`, so installed programs behave like native ones.
 
 **System packages go native.** Kernels, drivers, firmware, microcode, init systems,
 bootloaders, PAM, display managers, audio/network daemons and anything installing kernel
-modules, udev rules, systemd units or similar cannot work from a store. getod detects them
+modules, udev rules, systemd units or similar cannot work from a store. lpm detects them
 (by name, section and file list) and hands them to the host's package manager, translating
 names across distributions (`nvidia-dkms` → `nvidia-kernel-dkms` on Debian,
 `build-essential` → `base-devel` on Arch, `libssl-dev` → `openssl-devel` on Fedora, …).
 
-`getod search` merges the host's packages into the results (labelled `apt/`, `pacman/`, … with
-`[installed]` markers). getod reads the host's own repository metadata — apt lists, pacman sync
+`lpm search` merges the host's packages into the results (labelled `apt/`, `pacman/`, … with
+`[installed]` markers). lpm reads the host's own repository metadata — apt lists, pacman sync
 databases, apk/dnf/zypper/xbps caches — so this costs no network and no root; for managers
 without readable metadata (emerge, nix, …) their own search command runs instead.
 `--no-native` or `search_native = false` turns it off.
@@ -64,62 +61,64 @@ Privilege escalation uses sudo, doas, run0 or pkexec.
 Requires Go ≥ 1.25 to build; the result is one static binary with no runtime dependencies.
 
 ```sh
-make            # bin/getod
-make install    # ~/.local/bin/getod   (PREFIX=/usr/local make install for system-wide)
-make cross      # dist/getod-{linux-amd64,linux-arm64,linux-armv7,linux-386,linux-riscv64,android-arm64}
+make            # bin/lpm
+make install    # ~/.local/bin/lpm   (PREFIX=/usr/local make install for system-wide)
+make cross      # dist/lpm-{linux-amd64,linux-arm64,linux-armv7,linux-386,linux-riscv64,android-arm64}
 ```
 
-On Android: install Termux, copy `getod-linux-arm64` (or `getod-android-arm64`) into
-`$PREFIX/bin/getod`, `pkg install proot` for glibc distributions, then use it as usual.
+On Android: install Termux, copy `lpm-linux-arm64` (or `lpm-android-arm64`) into
+`$PREFIX/bin/lpm`, `pkg install proot` for glibc distributions, then use it as usual.
 
 Make sure `~/.local/bin` is in `PATH`, then:
 
 ```sh
-getod doctor      # what getod detected: OS, native package manager, runtimes, paths
-getod update      # download package indexes (takes ~15 s the first time)
+lpm doctor      # what lpm detected: OS, native package manager, runtimes, paths
+lpm update      # download package indexes (takes ~15 s the first time)
 ```
 
-### Updating getod itself
+### Updating lpm itself
 
 ```sh
-getod self-update            # newest release from github.com/IgorCielniak/getod (SHA256SUMS-verified)
-getod self-update --check    # only report whether a newer version exists
-getod self-update --source   # build the newest commit (host Go, or Go installed in a store)
-getod self-update --rollback # go back to the previous binary
+lpm self-update            # newest release from github.com/IgorCielniak/lpm (SHA256SUMS-verified)
+lpm self-update --check    # only report whether a newer version exists
+lpm self-update --source   # build the newest commit (host Go, or Go installed in a store)
+lpm self-update --rollback # go back to the previous binary
 ```
 
 The new binary is test-run before it atomically replaces the old one, which is kept as
-`getod.old`. Releases are built by `.github/workflows/release.yml` when a `v*` tag is pushed.
+`lpm.old`. Releases are built by `.github/workflows/release.yml` when a `v*` tag is pushed.
+v0.3.0 and v0.3.1 were released under the name getod; `getod self-update` brings those installs
+back to lpm, and their configuration and stores move back on the first run.
 
 ## Usage
 
 ```
-getod update [source...]              refresh indexes (--files: also file lists; --native: also the host)
-getod search <query> [--exact]        search every enabled source and the host package manager
-getod search --github <query>         search GitHub repositories
-getod info <pkg>                      details from every source that has it
-getod install <pkg...>                install (routing explained below)
-getod install github:owner/repo       prebuilt release binary (or AppImage), else a source build
-getod install aur:<pkg> [--review]    build from the AUR inside an Arch store
-getod install flatpak:<app>           Flatpak app (host flatpak, or one getod keeps in a store)
-getod install appimage:<app>|./x.AppImage   AppImage from AppImageHub or a local file
-getod build <github:…|./dir>          build from source in a store (language + build system detected)
-getod remove <pkg...> [--cascade]     remove, together with dependencies nobody needs
-getod upgrade [--refresh] [--builds]  upgrade stores, programs, (source builds), then the host
-getod outdated                        what upgrade would change
-getod hold / unhold <pkg>             keep a package at its version
-getod list [--explicit] [--native]    installed packages
-getod run <source:cmd> [args]         run a command from a store
-getod shell <source> [--root]         interactive shell inside a store
-getod provides <cmd|/path|glob>       which packages ship a command or file (installed or not)
-getod files <pkg> | getod owns <path>   file ownership
-getod export / unexport <pkg>         manage shims and desktop entries
-getod generations (gens) <source>     snapshots of a store
-getod rollback <source> [--to N]      return to an earlier generation
-getod source add|remove|enable|disable|priority|set|list
-getod setup [--home DIR] [--export shim|symlink|alias] [--command-not-found]
-getod autoremove | clean [--all] | destroy <source> | doctor [--fix] | completion <shell> | hook <shell>
-getod self-update [--check] [--source] [--rollback]
+lpm update [source...]              refresh indexes (--files: also file lists; --native: also the host)
+lpm search <query> [--exact]        search every enabled source and the host package manager
+lpm search --github <query>         search GitHub repositories
+lpm info <pkg>                      details from every source that has it
+lpm install <pkg...>                install (routing explained below)
+lpm install github:owner/repo       prebuilt release binary (or AppImage), else a source build
+lpm install aur:<pkg> [--review]    build from the AUR inside an Arch store
+lpm install flatpak:<app>           Flatpak app (host flatpak, or one lpm keeps in a store)
+lpm install appimage:<app>|./x.AppImage   AppImage from AppImageHub or a local file
+lpm build <github:…|./dir>          build from source in a store (language + build system detected)
+lpm remove <pkg...> [--cascade]     remove, together with dependencies nobody needs
+lpm upgrade [--refresh] [--builds]  upgrade stores, programs, (source builds), then the host
+lpm outdated                        what upgrade would change
+lpm hold / unhold <pkg>             keep a package at its version
+lpm list [--explicit] [--native]    installed packages
+lpm run <source:cmd> [args]         run a command from a store
+lpm shell <source> [--root]         interactive shell inside a store
+lpm provides <cmd|/path|glob>       which packages ship a command or file (installed or not)
+lpm files <pkg> | lpm owns <path>   file ownership
+lpm export / unexport <pkg>         manage shims and desktop entries
+lpm generations (gens) <source>     snapshots of a store
+lpm rollback <source> [--to N]      return to an earlier generation
+lpm source add|remove|enable|disable|priority|set|list
+lpm setup [--home DIR] [--export shim|symlink|alias] [--command-not-found]
+lpm autoremove | clean [--all] | destroy <source> | doctor [--fix] | completion <shell> | hook <shell>
+lpm self-update [--check] [--source] [--rollback]
 ```
 
 More commands, each documented in `docs/features/`:
@@ -127,7 +126,7 @@ More commands, each documented in `docs/features/`:
 ```
 insight     why  deps [--tree]  rdeps [--index]  graph  compare  leaves  orphans  du  stats  diff  man
 history     history  undo  verify  check  freeze  restore  gc  mark  reinstall
-config      config list|get|set|unset  source …  mirrors [--rank]  prefer  alias / unalias  plugins (getod-<name>)
+config      config list|get|set|unset  source …  mirrors [--rank]  prefer  alias / unalias  plugins (lpm-<name>)
 workflows   download  install ./file.{deb,rpm,apk,…}  extract  try  x <cmd>  image  downgrade  upgrade --download-only
 integration --json  sbom  audit  licenses  hooks  autoupdate  __complete  doctor --fix  bundle
 ```
@@ -141,9 +140,9 @@ integration --json  sbom  audit  licenses  hooks  autoupdate  __complete  doctor
 | JSON output, SBOM, audit, hooks, completion, bundles | [docs/features/integration.md](docs/features/integration.md) |
 | AUR, Flatpak, AppImage | [docs/features/aur-flatpak-appimage.md](docs/features/aur-flatpak-appimage.md) |
 
-Global options (before or after the command): `-y` (yes, or `GETOD_YES=1`), `-n` (dry run),
+Global options (before or after the command): `-y` (yes, or `LPM_YES=1`), `-n` (dry run),
 `-q`, `-v`, `-s source[,source]`, `--json`, `--color=auto|always|never` (`--no-color`,
-`NO_COLOR`), `--offline` (or `GETOD_OFFLINE=1`).
+`NO_COLOR`), `--offline` (or `LPM_OFFLINE=1`).
 
 ### Package specs and routing
 
@@ -157,7 +156,7 @@ Global options (before or after the command): `-y` (yes, or `GETOD_YES=1`), `-n`
 
 Default priorities: arch 70, archarm 70, termux 80 (Android), debian 60, fedora 50,
 ubuntu 45 and opensuse 45 (both opt-in), alpine 40, void 35. Change them with
-`getod sources set debian priority=90`, or turn off native preference with
+`lpm sources set debian priority=90`, or turn off native preference with
 `prefer_native = false` in the config.
 
 ## Sources
@@ -177,32 +176,32 @@ ubuntu 45 and opensuse 45 (both opt-in), alpine 40, void 35. Change them with
 
 Signing keys are embedded in the binary (`internal/verify/keys`); `verify = "strict"` (the
 default) requires valid signatures, `"hash"` checks only repository checksums. Extra keys for a
-source: `keys = ["/path/key.asc"]` or `getod sources add … --keys key.asc`. Add your own sources,
+source: `keys = ["/path/key.asc"]` or `lpm sources add … --keys key.asc`. Add your own sources,
 e.g. Debian unstable or openSUSE Leap:
 
 ```sh
-getod sources add sid --backend deb --flavor debian --url https://deb.debian.org/debian --suite sid --components main
-getod sources add leap --backend rpm --url https://download.opensuse.org/distribution/leap/16.0/repo/oss --insecure
-getod sources enable opensuse   # built in, opt-in
+lpm sources add sid --backend deb --flavor debian --url https://deb.debian.org/debian --suite sid --components main
+lpm sources add leap --backend rpm --url https://download.opensuse.org/distribution/leap/16.0/repo/oss --insecure
+lpm sources enable opensuse   # built in, opt-in
 ```
 
 ## GitHub, GitLab, Codeberg and source builds
 
 ```sh
-getod install github:BurntSushi/ripgrep      # prebuilt release binary for this machine
-getod install github:junegunn/fzf@v0.56.0    # a specific release
-getod build github:jarun/nnn                 # always build from source
-getod build ./my-project --in arch           # a local directory, built in the arch store
-getod info github:sharkdp/hexyl              # language, latest release, which asset would be used
-getod search --github "terminal file manager"
+lpm install github:BurntSushi/ripgrep      # prebuilt release binary for this machine
+lpm install github:junegunn/fzf@v0.56.0    # a specific release
+lpm build github:jarun/nnn                 # always build from source
+lpm build ./my-project --in arch           # a local directory, built in the arch store
+lpm info github:sharkdp/hexyl              # language, latest release, which asset would be used
+lpm search --github "terminal file manager"
 ```
 
-**Prebuilt binaries.** getod picks the release asset matching your OS, CPU and libc
+**Prebuilt binaries.** lpm picks the release asset matching your OS, CPU and libc
 (static musl builds preferred), verifies the checksum GitHub publishes, unpacks it into
 `<home>/programs/<host>/<owner>/<repo>/<tag>`, checks that each ELF binary can run on this
-machine, and exports its commands. `getod upgrade` follows new releases; `getod hold` pins one.
+machine, and exports its commands. `lpm upgrade` follows new releases; `lpm hold` pins one.
 
-**Source builds.** Without a usable asset (or with `getod build`), getod downloads the source,
+**Source builds.** Without a usable asset (or with `lpm build`), lpm downloads the source,
 detects the build system — Cargo, Go, Meson, CMake, Autotools, Make, Python, Node, Zig — and
 the language, and builds inside a store (`build_source`, default Fedora) so nothing touches
 your system. The toolchain is installed into that store, and library dependencies are found
@@ -211,49 +210,49 @@ from the build files: pkg-config modules (Meson, CMake, configure.ac, Makefiles)
 `pkgconfig()` / Alpine's `pc:` metadata, file lists, or name heuristics. `--with pkg,…` adds
 anything the detection missed. Projects with git submodules are cloned with git. The result
 is installed under `/usr/local` in the store, tracked like a package (remove, rollback,
-`getod files`), and its commands are exported. Tested with CMake (md4c), Make + ncurses (nnn),
+`lpm files`), and its commands are exported. Tested with CMake (md4c), Make + ncurses (nnn),
 Go (fzf) and Rust (hexyl).
 
 ## Install location and how commands appear
 
 ```sh
-getod setup --home /opt/getod          # stores, cache and programs under /opt/getod (created with sudo,
+lpm setup --home /opt/lpm          # stores, cache and programs under /opt/lpm (created with sudo,
                                    # owned by you); existing data is moved there
-getod setup --export symlink         # or: shim (default) | alias
-getod setup --command-not-found      # suggest `getod install …` for unknown commands
+lpm setup --export symlink         # or: shim (default) | alias
+lpm setup --command-not-found      # suggest `lpm install …` for unknown commands
 ```
 
-| export mode | what getod creates | notes |
+| export mode | what lpm creates | notes |
 |-------------|------------------|-------|
 | `shim`    | a small script per command in `~/.local/bin` | works everywhere, including scripts and cron |
-| `symlink` | `~/.local/bin/<cmd>` → the getod binary (getod dispatches on the name it was run as); programs link straight to their binary | no per-command scripts |
-| `alias`   | `alias cmd='getod __exec …'` lines in `~/.config/getod/aliases.sh` (+ fish), sourced from `.bashrc`/`.zshrc` | interactive shells only; nothing added to PATH |
+| `symlink` | `~/.local/bin/<cmd>` → the lpm binary (lpm dispatches on the name it was run as); programs link straight to their binary | no per-command scripts |
+| `alias`   | `alias cmd='lpm __exec …'` lines in `~/.config/lpm/aliases.sh` (+ fish), sourced from `.bashrc`/`.zshrc` | interactive shells only; nothing added to PATH |
 
-getod never shadows a command your system already has unless you pass `--force-export`
-(`getod run arch:cmd` always works).
+lpm never shadows a command your system already has unless you pass `--force-export`
+(`lpm run arch:cmd` always works).
 
 ## Finding packages by file
 
-`getod provides rg` answers instantly from a command index built during `update` (from file
+`lpm provides rg` answers instantly from a command index built during `update` (from file
 lists where downloaded, rpm metadata, and the `cmd:` provides of Alpine and Void). Searching
-paths (`getod provides /usr/bin/rg`, `bin/rg`, `'*/libssl.so*'`) needs the repositories' file
-lists: `getod update --files` downloads them once (~150 MB for Arch + Debian + Fedora) and they
+paths (`lpm provides /usr/bin/rg`, `bin/rg`, `'*/libssl.so*'`) needs the repositories' file
+lists: `lpm update --files` downloads them once (~150 MB for Arch + Debian + Fedora) and they
 are refreshed on later updates. Debian, Ubuntu, Termux, Arch, Arch Linux ARM, Fedora and
 openSUSE publish file lists; Alpine and Void do not. When a package name is not found,
-`getod install` suggests packages that ship a command of that name.
+`lpm install` suggests packages that ship a command of that name.
 
 ## Files
 
 | what    | user mode | root mode | Termux |
 |---------|-----------|-----------|--------|
-| config  | `~/.config/getod/getod.toml` | `/etc/getod/getod.toml` | `$PREFIX/etc/getod/getod.toml` |
-| stores  | `~/.local/share/getod/stores/<source>/root` | `/var/lib/getod/stores` | `$PREFIX/var/lib/getod/stores` |
-| cache   | `~/.cache/getod` | `/var/cache/getod` | `$PREFIX/var/cache/getod` |
+| config  | `~/.config/lpm/lpm.toml` | `/etc/lpm/lpm.toml` | `$PREFIX/etc/lpm/lpm.toml` |
+| stores  | `~/.local/share/lpm/stores/<source>/root` | `/var/lib/lpm/stores` | `$PREFIX/var/lib/lpm/stores` |
+| cache   | `~/.cache/lpm` | `/var/cache/lpm` | `$PREFIX/var/cache/lpm` |
 | shims   | `~/.local/bin` | `/usr/local/bin` | `$PREFIX/bin` |
 
-`GETOD_ROOT=/some/dir` puts everything under one directory (portable installs, tests).
-`GETOD_TRACE=1` prints phase timings; `GETOD_CPUPROFILE=file` writes a pprof CPU profile;
-`GETOD_PURE_GO=1` avoids the system `xz`.
+`LPM_ROOT=/some/dir` puts everything under one directory (portable installs, tests).
+`LPM_TRACE=1` prints phase timings; `LPM_CPUPROFILE=file` writes a pprof CPU profile;
+`LPM_PURE_GO=1` avoids the system `xz`.
 
 ## Inside a store
 
@@ -262,17 +261,17 @@ lists, apk `installed`/`world`, pacman local db + sync dbs, xbps pkgdb), so the
 distribution's tools work inside it and maintainer scripts find what they expect:
 
 ```sh
-getod run debian:dpkg -l
-getod run arch:pacman -Qo /usr/bin/jq
-getod shell debian --root     # then: apt-get install … (fake root via user namespace)
+lpm run debian:dpkg -l
+lpm run arch:pacman -Qo /usr/bin/jq
+lpm shell debian --root     # then: apt-get install … (fake root via user namespace)
 ```
 
 Maintainer scripts run as fake root in the store (bwrap/proot), followed by ldconfig,
 CA-certificate, GLib schema and font-cache triggers. Users and groups declared in
 `sysusers.d` are created, Debian's essential packages are part of every Debian store.
-Config files you edited are preserved across upgrades (`.getodnew`) and removals (`.getodsave`).
+Config files you edited are preserved across upgrades (`.lpmnew`) and removals (`.lpmsave`).
 
-Every transaction creates a **generation**; `getod rollback` restores the previous package set
+Every transaction creates a **generation**; `lpm rollback` restores the previous package set
 from the download cache.
 
 ## Limitations
@@ -286,7 +285,7 @@ from the download cache.
 - Gentoo binpkg maintainer phases (pkg_postinst) are not run, and `/var/db/pkg` is not
   written; most programs do not need either.
 - Source builds need bubblewrap or proot, and a build-store toolchain that can build the
-  project; unusual build systems need `--with` or a manual `getod shell <store>`.
+  project; unusual build systems need `--with` or a manual `lpm shell <store>`.
 - Upgrades refuse to move a package to an older version (a stale or tampered mirror) unless
   `--allow-downgrade` is given.
 - Stores duplicate base libraries (a Debian store with python3 is ~130 MB).

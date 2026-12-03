@@ -3,7 +3,7 @@ package route
 import (
 	"testing"
 
-	"github.com/IgorCielniak/getod/internal/pkg"
+	"github.com/IgorCielniak/lpm/internal/pkg"
 )
 
 func TestClassify(t *testing.T) {
