@@ -27,12 +27,19 @@ func init() {
   lpm install htop arch:neovim native:nvidia-dkms
   lpm install github:BurntSushi/ripgrep     prebuilt release binary (else a source build)
   lpm install github:owner/repo --build      always build from source (see 'lpm help build')
+  lpm install aur:yay [--review]            build from the AUR inside an Arch store
+  lpm install flatpak:gimp                  Flatpak app (ID or name; host flatpak, or one lpm keeps)
+  lpm install appimage:obsidian             AppImage from AppImageHub (GitHub releases)
+  lpm install ./App.AppImage [--extract]    a local AppImage (--extract: unpack, no FUSE needed)
 
 Bare names are routed automatically:
   * system packages (kernels, drivers, firmware, services, …) go to the native package manager
   * with prefer_native = true, names the native manager knows go there too
   * otherwise the highest-priority source that has the package wins
-Use source:name to pick a source, native:name to force the host manager.`,
+Use source:name to pick a source, native:name to force the host manager.
+
+AUR, Flatpak and AppImage installs are documented in docs/features/aur-flatpak-appimage.md;
+--as NAME exports a Flatpak or AppImage under another command name.`,
 		run: cmdInstall})
 }
 
@@ -147,6 +154,15 @@ func (a *App) mapNative(name, fromFamily string) (string, []string) {
 func cmdInstall(a *App) error {
 	if len(a.Opts.Pos) == 0 {
 		return errors.New("usage: lpm install <package...>")
+	}
+	if ext, rest := splitExt(a.Opts.Pos); len(ext) > 0 { // aur:, flatpak:, appimage:, ./x.AppImage
+		if err := a.installExt(ext); err != nil {
+			return err
+		}
+		if len(rest) == 0 {
+			return nil
+		}
+		a.Opts.Pos = rest
 	}
 	if forgeArgs, rest := splitForge(a.Opts.Pos); len(forgeArgs) > 0 {
 		if err := cmdForge(a, forgeArgs); err != nil {

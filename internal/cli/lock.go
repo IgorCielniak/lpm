@@ -63,6 +63,7 @@ type lockPkg struct {
 	Name    string `json:"name"`
 	Version string `json:"version"`
 	Built   bool   `json:"built,omitempty"` // built from source: Name is the repository key
+	AUR     bool   `json:"aur,omitempty"`   // built from the AUR
 }
 
 type lockProgram struct {
@@ -71,12 +72,12 @@ type lockProgram struct {
 }
 
 // freezeStore records the explicit packages of a store.
-func freezeStore(st *store.Store) lockStore {
+func freezeStore(st *store.Store, aurPkgs map[string]*db.AURRecord) lockStore {
 	ls := lockStore{Source: st.Src.Name, Backend: st.Src.Backend, Flavor: st.Src.Flavor, Suite: st.Src.Suite, Packages: []lockPkg{}}
 	for _, n := range st.Names() {
 		i := st.State.Packages[n]
 		if i.Explicit {
-			ls.Packages = append(ls.Packages, lockPkg{Name: n, Version: i.Pkg.Version, Built: i.IsBuilt()})
+			ls.Packages = append(ls.Packages, lockPkg{Name: n, Version: i.Pkg.Version, Built: i.IsBuilt(), AUR: aurPkgs[n] != nil && aurPkgs[n].Store == st.Src.Name})
 		}
 	}
 	return ls
@@ -91,7 +92,7 @@ func cmdFreeze(a *App) error {
 	sort.Slice(stores, func(i, j int) bool { return stores[i].Src.Name < stores[j].Src.Name })
 	sel := a.Opts.Value("s", "source")
 	for _, st := range stores {
-		if ls := freezeStore(st); len(ls.Packages) > 0 {
+		if ls := freezeStore(st, a.Global.AUR); len(ls.Packages) > 0 {
 			lf.Stores = append(lf.Stores, ls)
 		}
 	}
@@ -180,7 +181,7 @@ func cmdRestore(a *App) error {
 	if lf.Arch != "" && lf.Arch != string(arch.Host()) {
 		ui.Warn("the lockfile was written on %s; this machine is %s", lf.Arch, arch.Host())
 	}
-	var specs, problems []string
+	var specs, problems, extPrograms []string
 	type build struct{ src, key, ref string }
 	var builds []build
 	for _, ls := range lf.Stores {
@@ -222,6 +223,12 @@ func cmdRestore(a *App) error {
 			if explicit[p.Name] && installed[p.Name] == p.Version {
 				continue // already as locked
 			}
+			if p.AUR {
+				if installed[p.Name] == "" {
+					extPrograms = append(extPrograms, "aur:"+p.Name) // the AUR keeps only the newest version
+				}
+				continue
+			}
 			if p.Built {
 				if installed[p.Name] != p.Version {
 					builds = append(builds, build{src.Name, p.Name, buildRef(p.Version)})
@@ -244,6 +251,10 @@ func cmdRestore(a *App) error {
 	var programs []string
 	for _, p := range lf.Programs {
 		if cur := a.Global.Programs[p.Key]; cur != nil && cur.Version == p.Version {
+			continue
+		}
+		if strings.HasPrefix(p.Key, "flatpak:") || (strings.HasPrefix(p.Key, "appimage:") && !strings.HasPrefix(p.Version, "local")) {
+			extPrograms = append(extPrograms, p.Key) // newest version: flatpak and AppImageHub have no old ones to pick
 			continue
 		}
 		if r, ok := forge.Parse(p.Key); !ok || r.Host == "git" || r.Host == "dir" {
@@ -283,6 +294,15 @@ func cmdRestore(a *App) error {
 			}
 		}
 	}
+	if len(extPrograms) > 0 {
+		if dry {
+			for _, k := range extPrograms {
+				fmt.Printf("would install %s\n", k)
+			}
+		} else if err := a.installExt(extPrograms); err != nil {
+			problems = append(problems, err.Error())
+		}
+	}
 	if !dry && len(lf.Holds) > 0 {
 		n := 0
 		for k, v := range lf.Holds {
@@ -298,7 +318,7 @@ func cmdRestore(a *App) error {
 			}
 		}
 	}
-	if len(specs) == 0 && len(programs) == 0 && len(builds) == 0 && len(problems) == 0 {
+	if len(specs) == 0 && len(programs) == 0 && len(extPrograms) == 0 && len(builds) == 0 && len(problems) == 0 {
 		ui.Info("everything in %s is installed", file)
 	}
 	for _, p := range problems {

@@ -146,7 +146,14 @@ func cmdOutdated(a *App) error {
 	sort.Strings(keys)
 	for _, k := range keys {
 		pr := a.Global.Programs[k]
-		r, ok := forge.Parse(k)
+		origin := k
+		switch {
+		case pr.Kind == "flatpak":
+			continue // below, in one query
+		case pr.Kind == "appimage" && !strings.HasPrefix(k, "github:"):
+			origin = pr.Origin
+		}
+		r, ok := forge.Parse(origin)
 		if !ok {
 			continue
 		}
@@ -157,6 +164,10 @@ func cmdOutdated(a *App) error {
 		note := ""
 		if _, held := a.Global.Holds[k]; held {
 			note = ui.Yellow(" (held)")
+		} else if pr.Kind == "appimage" {
+			if appImageAsset(rel) == nil {
+				note = ui.Dim(" (no AppImage for this machine)")
+			}
 		} else if asset, _ := forge.PickAsset(rel.Assets, arch.Host(), a.Cfg.Paths.Termux); asset == nil {
 			note = ui.Dim(" (no prebuilt binary; lpm build)")
 		}
@@ -164,6 +175,36 @@ func cmdOutdated(a *App) error {
 		_, held := a.Global.Holds[k]
 		rows = append(rows, outdatedRow{Source: "program", Name: k, Installed: pr.Version, Available: rel.Tag, Held: held})
 		n++
+	}
+	for _, pr := range a.Global.Programs {
+		if pr.Kind != "flatpak" {
+			continue
+		}
+		if r, err := a.flatpakRunner(false); err == nil {
+			if ups, err := r.Updates(a.Ctx); err == nil {
+				for _, u := range ups {
+					k := "flatpak:" + u.ID
+					cur := ""
+					if p := a.Global.Programs[k]; p != nil {
+						cur = p.Version
+					}
+					fmt.Fprintf(w, "%s\t%s\t%s\t→ %s\n", ui.Magenta("program"), k, ui.Dim(cur), ui.Green(u.Version))
+					rows = append(rows, outdatedRow{Source: "program", Name: k, Installed: cur, Available: u.Version})
+					n++
+				}
+			}
+		}
+		break
+	}
+	if ups, err := a.aurOutdated(); err != nil {
+		ui.Warn("AUR: %v", err)
+	} else {
+		for _, p := range ups {
+			rec := a.Global.AUR[p.Name]
+			fmt.Fprintf(w, "%s\t%s\t%s\t→ %s\n", ui.Magenta("aur"), p.Name, ui.Dim(rec.Version), ui.Green(p.Version))
+			rows = append(rows, outdatedRow{Source: "aur", Name: p.Name, Installed: rec.Version, Available: p.Version})
+			n++
+		}
 	}
 	w.Flush()
 	if a.Opts.Bool("json") {

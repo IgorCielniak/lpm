@@ -234,6 +234,9 @@ func cmdSearch(a *App) error {
 	if len(a.Opts.Pos) == 0 {
 		return errors.New("usage: lpm search <query>")
 	}
+	if ok, err := a.searchExt(); ok { // --aur, --flatpak, --appimage
+		return err
+	}
 	q := strings.ToLower(strings.Join(a.Opts.Pos, " "))
 	if a.Opts.Bool("github", "gh") {
 		res, err := a.forgeClient().Search(a.Ctx, strings.Join(a.Opts.Pos, " "), a.Opts.Int(15, "limit"))
@@ -388,6 +391,13 @@ func cmdInfo(a *App) error {
 	all := []any{}
 	found := false
 	for _, arg := range a.Opts.Pos {
+		if kind, name, ok := extSpec(arg); ok && kind != "appimage-file" {
+			if err := a.infoExt(kind, name); err != nil {
+				return err
+			}
+			found = true
+			continue
+		}
 		if r, ok := forge.Parse(arg); ok {
 			if err := a.forgeInfo(r); err != nil {
 				return err
