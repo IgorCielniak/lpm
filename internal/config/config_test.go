@@ -110,3 +110,25 @@ func TestPortableURLs(t *testing.T) {
 		}
 	}
 }
+
+func TestTOMLMultiline(t *testing.T) {
+	src := "a = \"\"\"\nline \"one\" # not a comment\n\\tescaped\n\"\"\"  # comment\n" +
+		"b = '''\nraw \\n stays\n  indented\n'''\n" +
+		"c = \"\"\"inline\"\"\"\nd = '''x\ny'''\n[t]\ne = 1\n"
+	tabs, err := ParseTOML(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{"a": "line \"one\" # not a comment\n\tescaped\n", "b": "raw \\n stays\n  indented\n", "c": "inline", "d": "x\ny"}
+	for k, v := range want {
+		if tabs[""][k] != v {
+			t.Errorf("%s = %q, want %q", k, tabs[""][k], v)
+		}
+	}
+	if tabs["t"]["e"] != int64(1) {
+		t.Errorf("table after strings: %v", tabs["t"])
+	}
+	if _, err := ParseTOML("a = \"\"\"\nnever closed\n"); err == nil {
+		t.Error("unterminated string accepted")
+	}
+}
