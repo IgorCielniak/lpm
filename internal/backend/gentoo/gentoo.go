@@ -35,7 +35,9 @@ type Backend struct{}
 func (Backend) Name() string { return "gentoo" }
 
 func (Backend) BaseSet(*config.Source) []string {
-	return []string{"sys-apps/baselayout", "sys-libs/glibc", "app-shells/bash", "sys-apps/coreutils", "app-misc/ca-certificates"}
+	// with the tools ebuild phases take for granted (Gentoo's @system has them)
+	return []string{"sys-apps/baselayout", "sys-libs/glibc", "app-shells/bash", "sys-apps/coreutils", "app-misc/ca-certificates",
+		"sys-apps/sed", "sys-apps/gawk", "sys-apps/findutils", "sys-apps/grep"}
 }
 
 func (b Backend) Sync(ctx context.Context, env *backend.Env, src *config.Source) (*pkg.Index, error) {

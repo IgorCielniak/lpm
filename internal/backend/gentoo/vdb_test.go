@@ -53,6 +53,10 @@ const testEnv = `declare -x USE="foo bar"
 declare -- PV="1.2.3"
 declare -- PVR="1.2.3-r1"
 declare -- IUSE="+foo baz"
+declare -x LC_CTYPE="xx_XX.utf8"
+declare -x LANG="xx_XX.utf8"
+declare -x ABI="amd64"
+declare -x LIBDIR_amd64="lib64"
 pkg_postinst () {
     echo "postinst REPLACING=${REPLACING_VERSIONS}" > "$OUT";
     use foo && echo "use foo" >> "$OUT";
@@ -68,6 +72,7 @@ pkg_postinst () {
     ver_test 1.10 -gt 1.9 && echo "vt gt" >> "$OUT";
     ver_test 2.0 -lt 1.9 || echo "vt not lt" >> "$OUT";
     echo "root=$ROOT eroot=$EROOT" >> "$OUT";
+    echo "libdir $(get_libdir) lc=${LC_CTYPE-unset}" >> "$OUT";
     elog "logged"
 }
 pkg_prerm () {
@@ -156,7 +161,7 @@ func TestVDBAndPhases(t *testing.T) {
 	os.WriteFile(script, []byte(ex.Scripts[0].Body), 0o755)
 	cmd := exec.Command("bash", script, "1.2.0")
 	cmd.Env = []string{"PATH=/usr/bin:/bin", "OUT=" + out, "__lpm_vdb=" + fakeVDB}
-	if b, err := cmd.CombinedOutput(); err != nil || !strings.Contains(string(b), "* logged") {
+	if b, err := cmd.CombinedOutput(); err != nil || !strings.Contains(string(b), "* logged") || strings.Contains(string(b), "setlocale") {
 		t.Fatalf("pkg_postinst: %v\n%s", err, b)
 	}
 	got, _ := os.ReadFile(out)
@@ -174,6 +179,7 @@ rs 1_2.3 789
 vt gt
 vt not lt
 root=/ eroot=/
+libdir lib64 lc=unset
 `
 	if string(got) != want {
 		t.Errorf("pkg_postinst wrote:\n%s\nwant:\n%s", got, want)
