@@ -3,8 +3,8 @@ package solver
 import (
 	"testing"
 
-	"github.com/IgorCielniak/getod/internal/pkg"
-	"github.com/IgorCielniak/getod/internal/version"
+	"github.com/IgorCielniak/lpm/internal/pkg"
+	"github.com/IgorCielniak/lpm/internal/version"
 )
 
 func TestCheck(t *testing.T) {

@@ -1,6 +1,6 @@
 # Writing a backend
 
-A backend teaches getod one repository/package format. It lives in
+A backend teaches lpm one repository/package format. It lives in
 `internal/backend/<name>/`, registers itself in `init`, and is imported by
 `internal/backend/all`.
 

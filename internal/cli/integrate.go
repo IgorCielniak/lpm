@@ -16,17 +16,17 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/IgorCielniak/getod/internal/backend"
-	"github.com/IgorCielniak/getod/internal/config"
-	"github.com/IgorCielniak/getod/internal/export"
-	"github.com/IgorCielniak/getod/internal/pkg"
-	"github.com/IgorCielniak/getod/internal/store"
-	"github.com/IgorCielniak/getod/internal/ui"
+	"github.com/IgorCielniak/lpm/internal/backend"
+	"github.com/IgorCielniak/lpm/internal/config"
+	"github.com/IgorCielniak/lpm/internal/export"
+	"github.com/IgorCielniak/lpm/internal/pkg"
+	"github.com/IgorCielniak/lpm/internal/store"
+	"github.com/IgorCielniak/lpm/internal/ui"
 )
 
 func init() {
 	register(&command{name: "autoupdate", args: "enable|disable|status [--interval daily|hourly|weekly]",
-		help: "Refresh package indexes periodically (systemd user timer running `getod update -q`)\n\nWithout systemd (e.g. Termux) a crontab line is printed instead. With GETOD_ROOT set the units\nare written to $GETOD_ROOT/systemd-user and systemctl is not called.",
+		help: "Refresh package indexes periodically (systemd user timer running `lpm update -q`)\n\nWithout systemd (e.g. Termux) a crontab line is printed instead. With LPM_ROOT set the units\nare written to $LPM_ROOT/systemd-user and systemctl is not called.",
 		run:  cmdAutoupdate})
 	register(&command{name: "__complete", stop: true, args: "-- <words...> | --line <command line>",
 		help: "internal: shell completion candidates", run: cmdComplete})
@@ -43,7 +43,7 @@ func init() {
 	})
 }
 
-// applyGlobalFlags handles --color, GETOD_YES and --json (which keeps
+// applyGlobalFlags handles --color, LPM_YES and --json (which keeps
 // informational output off stdout).
 func applyGlobalFlags(fl *Flags) error {
 	if c := fl.Value("color"); c != "" {
@@ -56,7 +56,7 @@ func applyGlobalFlags(fl *Flags) error {
 			return fmt.Errorf("--color must be auto, always or never (got %q)", c)
 		}
 	}
-	if envYes(os.Getenv("GETOD_YES")) {
+	if envYes(os.Getenv("LPM_YES")) {
 		ui.Yes = true
 	}
 	if fl.Bool("json") {
@@ -75,7 +75,7 @@ func envYes(v string) bool {
 
 // ---------------------------------------------------------------- --json
 
-// outdatedRow is one line of `getod outdated --json`.
+// outdatedRow is one line of `lpm outdated --json`.
 type outdatedRow struct {
 	Source    string `json:"source"` // store name, or "program"
 	Name      string `json:"name"`
@@ -92,7 +92,7 @@ func tableOut(a *App) io.Writer {
 	return os.Stdout
 }
 
-// infoJSON is one entry of `getod info --json`.
+// infoJSON is one entry of `lpm info --json`.
 func infoJSON(s *config.Source, p *pkg.Package, inst *store.Installed) map[string]any {
 	deps := []string{}
 	for _, d := range p.Depends {
@@ -130,9 +130,9 @@ func hookDir(p config.Paths, phase string) string {
 	return filepath.Join(p.Config, "hooks", phase+"-transaction.d")
 }
 
-// hookTimeout limits each hook (GETOD_HOOK_TIMEOUT seconds, default 120).
+// hookTimeout limits each hook (LPM_HOOK_TIMEOUT seconds, default 120).
 func hookTimeout() time.Duration {
-	if n, err := strconv.Atoi(os.Getenv("GETOD_HOOK_TIMEOUT")); err == nil && n > 0 {
+	if n, err := strconv.Atoi(os.Getenv("LPM_HOOK_TIMEOUT")); err == nil && n > 0 {
 		return time.Duration(n) * time.Second
 	}
 	return 120 * time.Second
@@ -172,9 +172,9 @@ func runHooks(dir, phase string, s *store.Store, tx *store.Tx) error {
 	if err != nil {
 		return err
 	}
-	env := append(os.Environ(), "GETOD_HOOK="+phase, "GETOD_STORE="+tx.Store, "GETOD_OP="+tx.Op)
+	env := append(os.Environ(), "LPM_HOOK="+phase, "LPM_STORE="+tx.Store, "LPM_OP="+tx.Op)
 	if s != nil {
-		env = append(env, "GETOD_STORE_ROOT="+s.Root)
+		env = append(env, "LPM_STORE_ROOT="+s.Root)
 	}
 	for _, p := range scripts {
 		ctx, cancel := context.WithTimeout(context.Background(), hookTimeout())
@@ -205,12 +205,12 @@ func runHooks(dir, phase string, s *store.Store, tx *store.Tx) error {
 // ---------------------------------------------------------------- autoupdate
 
 const (
-	unitName       = "getod-update"
-	legacyUnitName = "lpm-update" // before the rename
+	unitName      = "lpm-update"
+	getodUnitName = "getod-update" // v0.3.x
 )
 
 func unitDir() (dir string, dry bool) {
-	if r := os.Getenv("GETOD_ROOT"); r != "" {
+	if r := os.Getenv("LPM_ROOT"); r != "" {
 		r, _ = filepath.Abs(r)
 		return filepath.Join(r, "systemd-user"), true
 	}
@@ -241,13 +241,13 @@ func systemdQuote(s string) string {
 	return `"` + r.Replace(s) + `"`
 }
 
-func autoupdateUnits(getod, root, interval string) (service, timer string) {
+func autoupdateUnits(lpm, root, interval string) (service, timer string) {
 	envLine := ""
 	if root != "" {
-		envLine = "Environment=" + systemdQuote("GETOD_ROOT="+root) + "\n"
+		envLine = "Environment=" + systemdQuote("LPM_ROOT="+root) + "\n"
 	}
 	service = fmt.Sprintf(`[Unit]
-Description=Refresh getod package indexes
+Description=Refresh lpm package indexes
 After=network-online.target
 Wants=network-online.target
 
@@ -256,13 +256,13 @@ Type=oneshot
 %sExecStart=%s update -q
 Nice=10
 IOSchedulingClass=idle
-`, envLine, systemdQuote(getod))
+`, envLine, systemdQuote(lpm))
 	delay := "1h"
 	if interval == "hourly" {
 		delay = "5m"
 	}
 	timer = fmt.Sprintf(`[Unit]
-Description=Refresh getod package indexes (%s)
+Description=Refresh lpm package indexes (%s)
 
 [Timer]
 OnCalendar=%s
@@ -275,13 +275,13 @@ WantedBy=timers.target
 	return
 }
 
-func cronLine(getod, root, interval string) string {
+func cronLine(lpm, root, interval string) string {
 	when := map[string]string{"hourly": "17 * * * *", "daily": "17 4 * * *", "weekly": "17 4 * * 0"}[interval]
 	env := ""
 	if root != "" {
-		env = "GETOD_ROOT=" + shellQuote(root) + " "
+		env = "LPM_ROOT=" + shellQuote(root) + " "
 	}
-	return fmt.Sprintf("%s %s%s update -q", when, env, shellQuote(getod))
+	return fmt.Sprintf("%s %s%s update -q", when, env, shellQuote(lpm))
 }
 
 func cmdAutoupdate(a *App) error {
@@ -298,10 +298,10 @@ func cmdAutoupdate(a *App) error {
 	}
 	dir, dry := unitDir()
 	root := ""
-	if r := os.Getenv("GETOD_ROOT"); r != "" {
+	if r := os.Getenv("LPM_ROOT"); r != "" {
 		root, _ = filepath.Abs(r)
 	}
-	getod := export.Exe()
+	lpm := export.Exe()
 	svcPath, tmrPath := filepath.Join(dir, unitName+".service"), filepath.Join(dir, unitName+".timer")
 	systemd := haveSystemd(a.Cfg.Paths.Termux)
 	systemctl := func(args ...string) error {
@@ -314,28 +314,28 @@ func cmdAutoupdate(a *App) error {
 		c.Stdout, c.Stderr = os.Stderr, os.Stderr
 		return c.Run()
 	}
-	// the timer an lpm (the old name) install set up: replaced by ours
-	dropLegacy := func() {
-		old := filepath.Join(dir, legacyUnitName+".timer")
+	// the timer v0.3.x (named getod) set up: replaced by ours
+	dropGetod := func() {
+		old := filepath.Join(dir, getodUnitName+".timer")
 		if _, err := os.Stat(old); err != nil {
 			return
 		}
-		if err := systemctl("disable", "--now", legacyUnitName+".timer"); err != nil {
+		if err := systemctl("disable", "--now", getodUnitName+".timer"); err != nil {
 			ui.Warn("%v", err)
 		}
 		os.Remove(old)
-		os.Remove(filepath.Join(dir, legacyUnitName+".service"))
-		ui.Info("removed the old %s timer", legacyUnitName)
+		os.Remove(filepath.Join(dir, getodUnitName+".service"))
+		ui.Info("removed the old %s timer", getodUnitName)
 	}
 	switch sub {
 	case "enable", "on":
-		dropLegacy()
+		dropGetod()
 		if !systemd && !dry {
 			fmt.Println("systemd is not available; add this line to your crontab (crontab -e):")
-			fmt.Println("  " + cronLine(getod, root, interval))
+			fmt.Println("  " + cronLine(lpm, root, interval))
 			return nil
 		}
-		svc, tmr := autoupdateUnits(getod, root, interval)
+		svc, tmr := autoupdateUnits(lpm, root, interval)
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return err
 		}
@@ -354,15 +354,15 @@ func cmdAutoupdate(a *App) error {
 		}
 		if !systemd {
 			fmt.Println("without systemd, use this crontab line instead:")
-			fmt.Println("  " + cronLine(getod, root, interval))
+			fmt.Println("  " + cronLine(lpm, root, interval))
 		}
 		ui.Info("package indexes will be refreshed %s", interval)
 		return nil
 	case "disable", "off":
-		dropLegacy()
+		dropGetod()
 		_, err := os.Stat(tmrPath)
 		if err != nil && !systemd && !dry {
-			fmt.Println("systemd is not available; remove the `getod update` line from your crontab (crontab -e)")
+			fmt.Println("systemd is not available; remove the `lpm update` line from your crontab (crontab -e)")
 			return nil
 		}
 		if err == nil {
@@ -400,7 +400,7 @@ func cmdAutoupdate(a *App) error {
 		}
 		fmt.Printf("automatic updates: units installed in %s (%s)\n", dir, iv)
 		if dry {
-			fmt.Println("GETOD_ROOT is set: units are not registered with systemd")
+			fmt.Println("LPM_ROOT is set: units are not registered with systemd")
 			return nil
 		}
 		if systemd {
@@ -411,7 +411,7 @@ func cmdAutoupdate(a *App) error {
 		}
 		return nil
 	}
-	return fmt.Errorf("usage: getod autoupdate enable|disable|status [--interval daily|hourly|weekly]")
+	return fmt.Errorf("usage: lpm autoupdate enable|disable|status [--interval daily|hourly|weekly]")
 }
 
 // ---------------------------------------------------------------- completion
@@ -452,7 +452,7 @@ func addPrefixed(out []string, cur string, cands ...string) []string {
 	return out
 }
 
-// completions returns candidates for the last word (words exclude "getod").
+// completions returns candidates for the last word (words exclude "lpm").
 func completions(a *App, words []string) []string {
 	if len(words) == 0 {
 		words = []string{""}
@@ -682,14 +682,14 @@ func dedupeSorted(l []string) []string {
 	return out
 }
 
-// completionScript returns the shell glue that calls `getod __complete`.
+// completionScript returns the shell glue that calls `lpm __complete`.
 func completionScript(shell string) (string, error) {
 	switch shell {
 	case "bash":
-		return `# getod completion for bash
-_getod() {
+		return `# lpm completion for bash
+_lpm() {
   local IFS=$'\n' line=${COMP_LINE:0:COMP_POINT}
-  COMPREPLY=($(getod __complete --line "$line" 2>/dev/null))
+  COMPREPLY=($(lpm __complete --line "$line" 2>/dev/null))
   # bash splits words at ':' (source:package): drop what is already typed
   local w=${line##*[[:space:]]}
   if [[ $COMP_WORDBREAKS == *:* && $w == *:* ]]; then
@@ -697,31 +697,31 @@ _getod() {
   fi
   if [[ ${#COMPREPLY[@]} -eq 1 && ${COMPREPLY[0]} == *: ]]; then compopt -o nospace 2>/dev/null; fi
 }
-complete -o default -F _getod getod
+complete -o default -F _lpm lpm
 `, nil
 	case "zsh":
-		return `#compdef getod
-_getod() {
+		return `#compdef lpm
+_lpm() {
   local -a reply
-  reply=("${(@f)$(getod __complete -- "${(@)words[2,CURRENT]}" 2>/dev/null)}")
+  reply=("${(@f)$(lpm __complete -- "${(@)words[2,CURRENT]}" 2>/dev/null)}")
   reply=(${reply:#})
   (( ${#reply} )) || { _files; return }
   compadd -S '' -- ${(M)reply:#*:}
   compadd -- ${reply:#*:}
 }
-if [ "$funcstack[1]" = "_getod" ]; then _getod "$@"; else compdef _getod getod; fi
+if [ "$funcstack[1]" = "_lpm" ]; then _lpm "$@"; else compdef _lpm lpm; fi
 `, nil
 	case "fish":
 		var b strings.Builder
-		b.WriteString("# getod completion for fish\ncomplete -c getod -f\n")
+		b.WriteString("# lpm completion for fish\ncomplete -c lpm -f\n")
 		for _, c := range commands {
 			if strings.HasPrefix(c.name, "__") {
 				continue
 			}
 			first, _, _ := strings.Cut(c.help, "\n")
-			fmt.Fprintf(&b, "complete -c getod -n __fish_use_subcommand -a %s -d %s\n", c.name, shellQuote(first))
+			fmt.Fprintf(&b, "complete -c lpm -n __fish_use_subcommand -a %s -d %s\n", c.name, shellQuote(first))
 		}
-		b.WriteString("complete -c getod -n 'not __fish_use_subcommand' -a '(getod __complete -- (commandline -opc)[2..-1] (commandline -ct) 2>/dev/null)'\n")
+		b.WriteString("complete -c lpm -n 'not __fish_use_subcommand' -a '(lpm __complete -- (commandline -opc)[2..-1] (commandline -ct) 2>/dev/null)'\n")
 		return b.String(), nil
 	}
 	return "", fmt.Errorf("unsupported shell %q", shell)
@@ -730,14 +730,14 @@ if [ "$funcstack[1]" = "_getod" ]; then _getod "$@"; else compdef _getod getod; 
 // ---------------------------------------------------------------- doctor --fix
 
 const (
-	pathMarker       = "# added by getod (PATH)"
-	legacyPathMarker = "# added by lpm (PATH)" // before the rename
+	pathMarker      = "# added by lpm (PATH)"
+	getodPathMarker = "# added by getod (PATH)" // v0.3.x
 )
 
 // rcHome is the home directory whose startup files doctor may edit; under
-// GETOD_ROOT it is $GETOD_ROOT/home so tests never touch the real one.
+// LPM_ROOT it is $LPM_ROOT/home so tests never touch the real one.
 func rcHome() (string, error) {
-	if r := os.Getenv("GETOD_ROOT"); r != "" {
+	if r := os.Getenv("LPM_ROOT"); r != "" {
 		r, _ = filepath.Abs(r)
 		return filepath.Join(r, "home"), nil
 	}
@@ -752,7 +752,7 @@ func ensurePathRC(home, bin string) ([]string, error) {
 	for _, rc := range []string{".bashrc", ".zshrc", ".profile"} {
 		f := filepath.Join(home, rc)
 		b, err := os.ReadFile(f)
-		if err != nil || bytes.Contains(b, []byte(pathMarker)) || bytes.Contains(b, []byte(legacyPathMarker)) {
+		if err != nil || bytes.Contains(b, []byte(pathMarker)) || bytes.Contains(b, []byte(getodPathMarker)) {
 			continue
 		}
 		sep := ""
@@ -771,7 +771,7 @@ func ensurePathRC(home, bin string) ([]string, error) {
 		changed = append(changed, f)
 	}
 	if fi, err := os.Stat(filepath.Join(home, ".config/fish")); err == nil && fi.IsDir() {
-		conf := filepath.Join(home, ".config/fish/conf.d/getod-path.fish")
+		conf := filepath.Join(home, ".config/fish/conf.d/lpm-path.fish")
 		if _, err := os.Stat(conf); err != nil {
 			os.MkdirAll(filepath.Dir(conf), 0o755)
 			if os.WriteFile(conf, []byte(pathMarker+"\nfish_add_path -g "+shellQuote(bin)+"\n"), 0o644) == nil {
@@ -847,7 +847,7 @@ func (a *App) doctorRepairs(fix bool) error {
 				fmt.Printf("%s could not update shell startup files: %v\n", mark(false), err)
 			}
 		} else {
-			fmt.Println("    `getod doctor --fix` adds it to your shell startup files")
+			fmt.Println("    `lpm doctor --fix` adds it to your shell startup files")
 		}
 	}
 	// exported commands of packages that no longer exist
@@ -864,7 +864,7 @@ func (a *App) doctorRepairs(fix bool) error {
 			}
 			changedGlobal = true
 		} else {
-			fmt.Printf("%s %d exported command(s) point at removed packages: %s (getod doctor --fix removes them)\n", mark(false), len(d), strings.Join(d, ", "))
+			fmt.Printf("%s %d exported command(s) point at removed packages: %s (lpm doctor --fix removes them)\n", mark(false), len(d), strings.Join(d, ", "))
 		}
 	}
 	// leftover temporary files of interrupted writes, interrupted transactions
@@ -892,18 +892,18 @@ func (a *App) doctorRepairs(fix bool) error {
 				}
 			}
 		} else {
-			fmt.Printf("%s %d stale temporary file(s) in %s (getod doctor --fix removes them)\n", mark(false), len(stale), p.Data)
+			fmt.Printf("%s %d stale temporary file(s) in %s (lpm doctor --fix removes them)\n", mark(false), len(stale), p.Data)
 		}
 	}
 	// the lock is an flock(2): the kernel drops it when its holder exits, so
-	// a leftover lock file never blocks getod (and this run holds it now)
-	fmt.Printf("%s lock %s acquired (released automatically when getod exits; never stale)\n", mark(true), p.LockFile())
+	// a leftover lock file never blocks lpm (and this run holds it now)
+	fmt.Printf("%s lock %s acquired (released automatically when lpm exits; never stale)\n", mark(true), p.LockFile())
 	for _, s := range a.Cfg.Sources {
 		if !store.Exists(p, s.Name) {
 			continue
 		}
 		if st, err := store.Open(a.Env, s); err == nil && st.State.Pending != nil {
-			fmt.Printf("%s %s: a transaction was interrupted on %s; run `getod repair %s`\n", mark(false), s.Name,
+			fmt.Printf("%s %s: a transaction was interrupted on %s; run `lpm repair %s`\n", mark(false), s.Name,
 				st.State.Pending.Started.Format("2006-01-02 15:04"), s.Name)
 		}
 	}
@@ -925,7 +925,7 @@ func (a *App) doctorRepairs(fix bool) error {
 				fmt.Printf("%s update failed: %v\n", mark(false), err)
 			}
 		} else {
-			fmt.Printf("%s no index yet for %s (run `getod update` or `getod doctor --fix`)\n", mark(false), strings.Join(names, ", "))
+			fmt.Printf("%s no index yet for %s (run `lpm update` or `lpm doctor --fix`)\n", mark(false), strings.Join(names, ", "))
 		}
 	}
 	if changedGlobal {

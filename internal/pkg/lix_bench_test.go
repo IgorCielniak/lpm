@@ -6,11 +6,11 @@ import (
 	"testing"
 )
 
-// GETOD_BENCH_LIX=<path to a .lix> go test -bench Lix ./internal/pkg
+// LPM_BENCH_LIX=<path to a .lix> go test -bench Lix ./internal/pkg
 func BenchmarkWriteLix(b *testing.B) {
-	src := os.Getenv("GETOD_BENCH_LIX")
+	src := os.Getenv("LPM_BENCH_LIX")
 	if src == "" {
-		b.Skip("GETOD_BENCH_LIX not set")
+		b.Skip("LPM_BENCH_LIX not set")
 	}
 	lx, err := OpenLix(src)
 	if err != nil {
@@ -27,9 +27,9 @@ func BenchmarkWriteLix(b *testing.B) {
 }
 
 func BenchmarkLookupLix(b *testing.B) {
-	src := os.Getenv("GETOD_BENCH_LIX")
+	src := os.Getenv("LPM_BENCH_LIX")
 	if src == "" {
-		b.Skip("GETOD_BENCH_LIX not set")
+		b.Skip("LPM_BENCH_LIX not set")
 	}
 	for i := 0; i < b.N; i++ {
 		lx, err := OpenLix(src)

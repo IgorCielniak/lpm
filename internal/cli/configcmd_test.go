@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/IgorCielniak/getod/internal/config"
+	"github.com/IgorCielniak/lpm/internal/config"
 )
 
 func TestApplyPrefer(t *testing.T) {
@@ -45,7 +45,7 @@ func TestApplyPrefer(t *testing.T) {
 }
 
 func TestNewFetchSettings(t *testing.T) {
-	t.Setenv("GETOD_OFFLINE", "")
+	t.Setenv("LPM_OFFLINE", "")
 	cfg := &config.Config{Settings: config.DefaultSettings()}
 	cfg.Settings.Retries = 1
 	cfg.Settings.Timeout = "7s"
@@ -58,17 +58,17 @@ func TestNewFetchSettings(t *testing.T) {
 	if newFetch(cfg, fl).Offline {
 		t.Fatal("offline without flag/setting")
 	}
-	t.Setenv("GETOD_OFFLINE", "1")
+	t.Setenv("LPM_OFFLINE", "1")
 	if !newFetch(cfg, fl).Offline {
-		t.Fatal("GETOD_OFFLINE ignored")
+		t.Fatal("LPM_OFFLINE ignored")
 	}
 }
 
 func TestPluginsListed(t *testing.T) {
 	dir := t.TempDir()
-	os.WriteFile(filepath.Join(dir, "getod-hello"), []byte("#!/bin/sh\n"), 0o755)
-	os.WriteFile(filepath.Join(dir, "getod-noexec"), []byte("x"), 0o644)
-	os.WriteFile(filepath.Join(dir, "getod-install"), []byte("#!/bin/sh\n"), 0o755) // builtins win
+	os.WriteFile(filepath.Join(dir, "lpm-hello"), []byte("#!/bin/sh\n"), 0o755)
+	os.WriteFile(filepath.Join(dir, "lpm-noexec"), []byte("x"), 0o644)
+	os.WriteFile(filepath.Join(dir, "lpm-install"), []byte("#!/bin/sh\n"), 0o755) // builtins win
 	t.Setenv("PATH", dir)
 	ps := plugins()
 	if len(ps) != 1 || ps["hello"] == "" {

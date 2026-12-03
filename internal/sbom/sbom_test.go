@@ -70,7 +70,7 @@ License: MIT
 	}
 }
 
-var doc = Doc{Name: "getod-debian", Tool: "getod-1.0", Created: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC),
+var doc = Doc{Name: "lpm-debian", Tool: "lpm-1.0", Created: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC),
 	Components: []Component{
 		{Name: "jq", Version: "1.7.1-6", License: "MIT", Supplier: "Debian", PURL: "pkg:deb/debian/jq@1.7.1-6?arch=amd64", Store: "debian"},
 		{Name: "libonig5", Version: "6.9.9-1", License: "BSD-2-clause and GPL-2+", Supplier: "Debian", Store: "debian"},
@@ -100,7 +100,7 @@ func TestSPDX(t *testing.T) {
 	}
 	if d.SPDXVersion != "SPDX-2.3" || d.DataLicense != "CC0-1.0" || d.SPDXID != "SPDXRef-DOCUMENT" ||
 		!strings.HasPrefix(d.DocumentNamespace, "https://") || d.CreationInfo.Created != "2026-01-02T03:04:05Z" ||
-		d.CreationInfo.Creators[0] != "Tool: getod-1.0" {
+		d.CreationInfo.Creators[0] != "Tool: lpm-1.0" {
 		t.Errorf("header: %+v", d)
 	}
 	if len(d.Packages) != 2 || len(d.Relationships) != 2 {

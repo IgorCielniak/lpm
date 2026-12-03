@@ -6,9 +6,9 @@ import (
 	"strings"
 )
 
-// Paths holds every filesystem location getod uses.
+// Paths holds every filesystem location lpm uses.
 type Paths struct {
-	Config       string // directory with getod.toml
+	Config       string // directory with lpm.toml
 	Data         string // stores, db
 	Cache        string // downloads, parsed indexes
 	Bin          string // shim directory
@@ -19,9 +19,9 @@ type Paths struct {
 	TermuxPrefix string
 }
 
-// IsTermux reports whether getod runs inside Termux on Android.
+// IsTermux reports whether lpm runs inside Termux on Android.
 func IsTermux() bool {
-	if os.Getenv("GETOD_FAKE_TERMUX") == "1" {
+	if os.Getenv("LPM_FAKE_TERMUX") == "1" {
 		return true
 	}
 	if os.Getenv("TERMUX_VERSION") != "" {
@@ -33,14 +33,14 @@ func IsTermux() bool {
 // TermuxPrefix is Termux's usr prefix.
 const TermuxPrefix = "/data/data/com.termux/files/usr"
 
-// DefaultPaths resolves paths for the current environment. GETOD_ROOT puts
+// DefaultPaths resolves paths for the current environment. LPM_ROOT puts
 // everything under a single directory (used by tests and portable installs).
-func DefaultPaths() Paths { return pathsFor("getod") }
+func DefaultPaths() Paths { return pathsFor("lpm") }
 
 // pathsFor resolves the default locations for a program called name.
 func pathsFor(name string) Paths {
 	home, _ := os.UserHomeDir()
-	if r := os.Getenv("GETOD_ROOT"); r != "" {
+	if r := os.Getenv("LPM_ROOT"); r != "" {
 		r, _ = filepath.Abs(r)
 		return Paths{
 			Config: filepath.Join(r, "etc"), Data: filepath.Join(r, "data"), Cache: filepath.Join(r, "cache"),
@@ -56,7 +56,7 @@ func pathsFor(name string) Paths {
 			Termux: true, TermuxPrefix: p,
 		}
 	}
-	if os.Geteuid() == 0 && os.Getenv("GETOD_USER_MODE") == "" {
+	if os.Geteuid() == 0 && os.Getenv("LPM_USER_MODE") == "" {
 		return Paths{
 			Config: "/etc/" + name, Data: "/var/lib/" + name, Cache: "/var/cache/" + name,
 			Bin: "/usr/local/bin", Apps: "/usr/local/share/applications", Icons: "/usr/local/share/icons",
@@ -97,7 +97,7 @@ func (p Paths) Ensure() error {
 	return nil
 }
 
-func (p Paths) ConfigFile() string         { return filepath.Join(p.Config, "getod.toml") }
+func (p Paths) ConfigFile() string         { return filepath.Join(p.Config, "lpm.toml") }
 func (p Paths) StoresDir() string          { return filepath.Join(p.Data, "stores") }
 func (p Paths) StoreDir(src string) string { return filepath.Join(p.Data, "stores", src) }
 func (p Paths) DBFile() string             { return filepath.Join(p.Data, "db.json") }

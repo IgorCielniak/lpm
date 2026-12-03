@@ -7,7 +7,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/IgorCielniak/getod/internal/backend"
+	"github.com/IgorCielniak/lpm/internal/backend"
 )
 
 func TestVerifyAndReinstall(t *testing.T) {

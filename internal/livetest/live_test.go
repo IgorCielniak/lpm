@@ -9,17 +9,17 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/IgorCielniak/getod/internal/arch"
-	"github.com/IgorCielniak/getod/internal/backend"
-	_ "github.com/IgorCielniak/getod/internal/backend/all"
-	"github.com/IgorCielniak/getod/internal/config"
-	"github.com/IgorCielniak/getod/internal/fetch"
+	"github.com/IgorCielniak/lpm/internal/arch"
+	"github.com/IgorCielniak/lpm/internal/backend"
+	_ "github.com/IgorCielniak/lpm/internal/backend/all"
+	"github.com/IgorCielniak/lpm/internal/config"
+	"github.com/IgorCielniak/lpm/internal/fetch"
 )
 
 func src(t *testing.T, name string) *config.Source {
 	for _, s := range config.DefaultSources(arch.X86_64, false) {
 		if s.Name == name {
-			if os.Getenv("GETOD_TERMUX_ARCH") != "" && name == "termux" {
+			if os.Getenv("LPM_TERMUX_ARCH") != "" && name == "termux" {
 				s.Arch = "aarch64"
 			}
 			return s
@@ -31,10 +31,10 @@ func src(t *testing.T, name string) *config.Source {
 
 func TestLive(t *testing.T) {
 	names := []string{"alpine", "debian", "ubuntu", "termux", "arch", "fedora", "void", "opensuse", "gentoo"}
-	if v := os.Getenv("GETOD_LIVE"); v != "" {
+	if v := os.Getenv("LPM_LIVE"); v != "" {
 		names = []string{v}
 	}
-	t.Setenv("GETOD_ROOT", t.TempDir())
+	t.Setenv("LPM_ROOT", t.TempDir())
 	p := config.DefaultPaths()
 	env := &backend.Env{Fetch: fetch.New(), Paths: p, Log: os.Stderr, Verbose: true}
 	for _, n := range names {

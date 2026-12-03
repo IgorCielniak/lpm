@@ -6,10 +6,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/IgorCielniak/getod/internal/arch"
+	"github.com/IgorCielniak/lpm/internal/arch"
 )
 
-const userFile = `# my getod config
+const userFile = `# my lpm config
 # (hand edited)
 
 [settings]
@@ -48,7 +48,7 @@ func TestEditorSetKeepsComments(t *testing.T) {
 	e.Set("route", "force_native", `["a"]`)
 	out := e.String()
 	for _, want := range []string{
-		"# my getod config\n# (hand edited)\n",
+		"# my lpm config\n# (hand edited)\n",
 		`runtime = "bwrap"         # auto | bwrap | proot | direct`,
 		"# colours!\ncolor = \"auto\"\noffline = true\n\n[route]",
 		"force_native = [\"a\"]\n\n# the main one\n[[source]]",
@@ -134,7 +134,7 @@ func TestEditorSources(t *testing.T) {
 
 func TestConfigEdit(t *testing.T) {
 	dir := t.TempDir()
-	t.Setenv("GETOD_ROOT", dir)
+	t.Setenv("LPM_ROOT", dir)
 	c, err := Load()
 	if err != nil {
 		t.Fatal(err)

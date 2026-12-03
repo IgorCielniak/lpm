@@ -9,9 +9,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/IgorCielniak/getod/internal/archive"
-	"github.com/IgorCielniak/getod/internal/backend"
-	"github.com/IgorCielniak/getod/internal/pkg"
+	"github.com/IgorCielniak/lpm/internal/archive"
+	"github.com/IgorCielniak/lpm/internal/backend"
+	"github.com/IgorCielniak/lpm/internal/pkg"
 )
 
 func parseSeq(r io.Reader) []*pkg.Package {
@@ -49,8 +49,8 @@ func TestChunkedStanzas(t *testing.T) {
 			t.Fatalf("chunk %d: %d vs %d packages", chunk, len(got), len(want))
 		}
 	}
-	// real metadata: GETOD_DEB_PACKAGES=/path/to/Packages.xz
-	if p := os.Getenv("GETOD_DEB_PACKAGES"); p != "" {
+	// real metadata: LPM_DEB_PACKAGES=/path/to/Packages.xz
+	if p := os.Getenv("LPM_DEB_PACKAGES"); p != "" {
 		open := func() io.Reader {
 			f, err := os.Open(p)
 			if err != nil {

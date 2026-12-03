@@ -1,9 +1,9 @@
 # Architecture
 
 ```
-cmd/getod                  main → cli.Main
+cmd/lpm                  main → cli.Main
 internal/cli             commands, package-spec parsing, transaction planning and output
-internal/config          getod.toml (TOML subset), default sources per arch, XDG/root/Termux paths
+internal/config          lpm.toml (TOML subset), default sources per arch, XDG/root/Termux paths
 internal/arch            host arch detection and per-ecosystem arch names
 internal/fetch           HTTP: cache, conditional GET, retries, mirrors, parallel jobs, progress, Android DNS
 internal/verify          hashes, OpenPGP (clearsigned/detached), Alpine RSA, embedded keyrings
@@ -26,7 +26,7 @@ internal/db              JSON state files with atomic writes, flock-based global
 internal/ui              colours, prompts, tables
 ```
 
-## Data flow of `getod install foo`
+## Data flow of `lpm install foo`
 
 1. **Parse specs** (`cli/install.go`): `source:name<op>version`.
 2. **Route** each spec:
@@ -54,7 +54,7 @@ internal/ui              colours, prompts, tables
 
 ## Indexes
 
-`getod update` runs each backend's `Sync`, which downloads and verifies metadata
+`lpm update` runs each backend's `Sync`, which downloads and verifies metadata
 (`Env.FetchMeta` records whether anything changed) and parses it into a `pkg.Index`.
 Two files are cached per source:
 
@@ -82,7 +82,7 @@ directly on the host. Otherwise the source is fetched (tarball, or `git clone --
 in the store when submodules exist), `build.Detect` produces a plan, the toolchain and
 resolved libraries are installed into the build store, the plan's steps run in the store
 sandbox with `DESTDIR`, and `store.InstallTree` records the staged tree as a package
-(section `getod-build`).
+(section `lpm-build`).
 
 ## Adding things
 

@@ -55,7 +55,7 @@ type Result struct {
 	Vulns []Vuln `json:"vulns"`
 }
 
-// Record is the part of an OSV vulnerability record getod uses.
+// Record is the part of an OSV vulnerability record lpm uses.
 type Record struct {
 	ID       string   `json:"id"`
 	Summary  string   `json:"summary"`

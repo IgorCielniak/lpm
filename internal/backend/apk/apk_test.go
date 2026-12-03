@@ -3,7 +3,7 @@ package apk
 import (
 	"testing"
 
-	"github.com/IgorCielniak/getod/internal/version"
+	"github.com/IgorCielniak/lpm/internal/version"
 )
 
 const index = `C:Q1hdFnL1rlZ5ijVYyBcP1yMkI0q2Y=

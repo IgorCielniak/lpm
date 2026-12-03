@@ -1,6 +1,6 @@
 // Package hostindex reads the host package manager's own repository metadata
-// (apt lists, pacman sync dbs, apk/dnf/zypper/xbps caches) with getod's
-// parsers, so native packages can be searched like any getod source.
+// (apt lists, pacman sync dbs, apk/dnf/zypper/xbps caches) with lpm's
+// parsers, so native packages can be searched like any lpm source.
 package hostindex
 
 import (
@@ -14,18 +14,18 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/IgorCielniak/getod/internal/archive"
-	"github.com/IgorCielniak/getod/internal/backend/apk"
-	"github.com/IgorCielniak/getod/internal/backend/deb"
-	"github.com/IgorCielniak/getod/internal/backend/pacman"
-	"github.com/IgorCielniak/getod/internal/backend/rpm"
-	"github.com/IgorCielniak/getod/internal/backend/xbps"
-	"github.com/IgorCielniak/getod/internal/config"
-	"github.com/IgorCielniak/getod/internal/native"
-	"github.com/IgorCielniak/getod/internal/pkg"
+	"github.com/IgorCielniak/lpm/internal/archive"
+	"github.com/IgorCielniak/lpm/internal/backend/apk"
+	"github.com/IgorCielniak/lpm/internal/backend/deb"
+	"github.com/IgorCielniak/lpm/internal/backend/pacman"
+	"github.com/IgorCielniak/lpm/internal/backend/rpm"
+	"github.com/IgorCielniak/lpm/internal/backend/xbps"
+	"github.com/IgorCielniak/lpm/internal/config"
+	"github.com/IgorCielniak/lpm/internal/native"
+	"github.com/IgorCielniak/lpm/internal/pkg"
 )
 
-// ErrUnsupported means the manager keeps no metadata getod can read.
+// ErrUnsupported means the manager keeps no metadata lpm can read.
 var ErrUnsupported = errors.New("native metadata not readable")
 
 // Files returns the metadata files of manager m (root "" or the Termux prefix).
@@ -97,7 +97,7 @@ func fingerprint(files []string) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-// Summary returns a summary of the native repositories, cached in the getod
+// Summary returns a summary of the native repositories, cached in the lpm
 // index directory and rebuilt when the host metadata changes.
 func Summary(m *native.Manager, p config.Paths) (*pkg.Index, error) {
 	root := ""

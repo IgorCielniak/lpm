@@ -1,5 +1,5 @@
 bin/
 dist/
 *.test
-/getod
-.getodtest/
+/lpm
+.lpmtest/

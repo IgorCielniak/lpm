@@ -1,4 +1,4 @@
-// Package trace prints phase timings when GETOD_TRACE is set.
+// Package trace prints phase timings when LPM_TRACE is set.
 package trace
 
 import (
@@ -9,7 +9,7 @@ import (
 )
 
 var (
-	on    = os.Getenv("GETOD_TRACE") != ""
+	on    = os.Getenv("LPM_TRACE") != ""
 	mu    sync.Mutex
 	start = time.Now()
 )

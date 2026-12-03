@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"unicode/utf8"
 
-	"github.com/IgorCielniak/getod/internal/pkg"
+	"github.com/IgorCielniak/lpm/internal/pkg"
 )
 
 // scanner is a minimal streaming XML pull tokenizer for machine-generated

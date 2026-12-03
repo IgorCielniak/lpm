@@ -4,12 +4,12 @@ package cli
 //
 //   aur:<pkg>          built from its PKGBUILD with makepkg inside an Arch
 //                      store, then installed into that store
-//   flatpak:<app>      installed with flatpak (the host's, or one getod keeps
+//   flatpak:<app>      installed with flatpak (the host's, or one lpm keeps
 //                      in a store) into the user installation
 //   appimage:<app>     from the AppImageHub catalog, downloaded from the
 //                      app's GitHub releases; ./file.AppImage works too
 //
-// Flatpaks and AppImages are host programs (getod list shows them, getod remove
+// Flatpaks and AppImages are host programs (lpm list shows them, lpm remove
 // / upgrade / outdated handle them); AUR packages live in the Arch store.
 
 import (
@@ -23,41 +23,41 @@ import (
 	"strings"
 	"time"
 
-	"github.com/IgorCielniak/getod/internal/appimage"
-	"github.com/IgorCielniak/getod/internal/arch"
-	"github.com/IgorCielniak/getod/internal/archive"
-	"github.com/IgorCielniak/getod/internal/aur"
-	"github.com/IgorCielniak/getod/internal/backend"
-	"github.com/IgorCielniak/getod/internal/config"
-	"github.com/IgorCielniak/getod/internal/db"
-	"github.com/IgorCielniak/getod/internal/export"
-	"github.com/IgorCielniak/getod/internal/fetch"
-	"github.com/IgorCielniak/getod/internal/flatpak"
-	"github.com/IgorCielniak/getod/internal/forge"
-	"github.com/IgorCielniak/getod/internal/runtime"
-	"github.com/IgorCielniak/getod/internal/store"
-	"github.com/IgorCielniak/getod/internal/ui"
-	"github.com/IgorCielniak/getod/internal/version"
+	"github.com/IgorCielniak/lpm/internal/appimage"
+	"github.com/IgorCielniak/lpm/internal/arch"
+	"github.com/IgorCielniak/lpm/internal/archive"
+	"github.com/IgorCielniak/lpm/internal/aur"
+	"github.com/IgorCielniak/lpm/internal/backend"
+	"github.com/IgorCielniak/lpm/internal/config"
+	"github.com/IgorCielniak/lpm/internal/db"
+	"github.com/IgorCielniak/lpm/internal/export"
+	"github.com/IgorCielniak/lpm/internal/fetch"
+	"github.com/IgorCielniak/lpm/internal/flatpak"
+	"github.com/IgorCielniak/lpm/internal/forge"
+	"github.com/IgorCielniak/lpm/internal/runtime"
+	"github.com/IgorCielniak/lpm/internal/store"
+	"github.com/IgorCielniak/lpm/internal/ui"
+	"github.com/IgorCielniak/lpm/internal/version"
 )
 
 func init() {
 	register(&command{name: "flatpak", stop: true, args: "<flatpak arguments...>",
-		help: `Run flatpak as getod uses it
+		help: `Run flatpak as lpm uses it
 
-getod installs Flatpak apps with the host's flatpak, or, when the host has
+lpm installs Flatpak apps with the host's flatpak, or, when the host has
 none, with flatpak from one of its stores (set up by the first
-"getod install flatpak:<app>"). This runs that flatpak with getod's settings,
-for anything getod does not wrap: "getod flatpak run org.gimp.GIMP",
-"getod flatpak list", "getod flatpak override --user …".`,
+"lpm install flatpak:<app>"). This runs that flatpak with lpm's settings,
+for anything lpm does not wrap: "lpm flatpak run org.gimp.GIMP",
+"lpm flatpak list", "lpm flatpak override --user …".`,
 		run: cmdFlatpak})
 	register(&command{name: "aur", args: "pkgbuild <pkg> | search <query> | info <pkg>",
 		help: `Look at AUR packages before building them
 
-  getod aur pkgbuild <pkg>    print the PKGBUILD
-  getod aur search <query>    search the AUR (also: getod search --aur)
-  getod aur info <pkg>        details (also: getod info aur:<pkg>)
+  lpm aur pkgbuild <pkg>    print the PKGBUILD
+  lpm aur search <query>    search the AUR (also: lpm search --aur)
+  lpm aur info <pkg>        details (also: lpm info aur:<pkg>)
 
-Install with "getod install aur:<pkg>": the package and its AUR dependencies
+Install with "lpm install aur:<pkg>": the package and its AUR dependencies
 are built with makepkg inside an Arch store (base-devel is installed there
 for the build) and installed into it. AUR packages are user-submitted: add
 --review to read every PKGBUILD before anything runs.`,
@@ -126,11 +126,11 @@ func (a *App) installExt(args []string) error {
 // ---------------------------------------------------------------- flatpak
 
 // flatpakDir keeps the wrapper and helpers.
-func (a *App) flatpakDir() string { return filepath.Join(a.Cfg.Paths.Data, "flatpak-getod") }
+func (a *App) flatpakDir() string { return filepath.Join(a.Cfg.Paths.Data, "flatpak-lpm") }
 
-// flatpakEnv keeps tests and GETOD_ROOT installs away from the real home.
+// flatpakEnv keeps tests and LPM_ROOT installs away from the real home.
 func (a *App) flatpakEnv() (env []string, userDir string) {
-	if os.Getenv("GETOD_ROOT") == "" {
+	if os.Getenv("LPM_ROOT") == "" {
 		return nil, ""
 	}
 	home, _ := rcHome()
@@ -138,7 +138,7 @@ func (a *App) flatpakEnv() (env []string, userDir string) {
 	return []string{"FLATPAK_USER_DIR=" + userDir, "HOME=" + home}, userDir
 }
 
-// hostFlatpak finds the host's flatpak, ignoring getod's own exports.
+// hostFlatpak finds the host's flatpak, ignoring lpm's own exports.
 func (a *App) hostFlatpak() string {
 	for _, d := range filepath.SplitList(os.Getenv("PATH")) {
 		if d == "" || filepath.Clean(d) == filepath.Clean(a.Cfg.Paths.Bin) || strings.HasPrefix(d, a.flatpakDir()) {
@@ -173,12 +173,12 @@ func (a *App) flatpakRunner(setup bool) (*flatpak.Runner, error) {
 	}
 	bw, ok := runtime.BwrapPath()
 	if !ok {
-		return nil, errors.New("Flatpak apps need bubblewrap with user namespaces on this host; install flatpak natively instead: getod install native:flatpak")
+		return nil, errors.New("Flatpak apps need bubblewrap with user namespaces on this host; install flatpak natively instead: lpm install native:flatpak")
 	}
 	src := a.flatpakStore()
 	if src == nil {
 		if !setup {
-			return nil, errors.New("flatpak is not set up (getod install flatpak:<app> does that)")
+			return nil, errors.New("flatpak is not set up (lpm install flatpak:<app> does that)")
 		}
 		var err error
 		if src, err = a.setupStoreFlatpak(); err != nil {
@@ -221,7 +221,7 @@ func (a *App) setupStoreFlatpak() (*config.Source, error) {
 	}
 	src := a.Cfg.Source(name)
 	if src == nil {
-		return nil, errors.New("no source provides flatpak; install it natively: getod install native:flatpak")
+		return nil, errors.New("no source provides flatpak; install it natively: lpm install native:flatpak")
 	}
 	ix, err := a.Index(src.Name)
 	if err != nil {
@@ -231,7 +231,7 @@ func (a *App) setupStoreFlatpak() (*config.Source, error) {
 	if err != nil {
 		return nil, err
 	}
-	ui.Info("the host has no flatpak; getod will keep one in the %s store (no root needed; `getod install native:flatpak` is the alternative)", src.Name)
+	ui.Info("the host has no flatpak; lpm will keep one in the %s store (no root needed; `lpm install native:flatpak` is the alternative)", src.Name)
 	if !ui.Confirm("Set up flatpak in the " + src.Name + " store?") {
 		return nil, &exitError{code: 1}
 	}
@@ -287,7 +287,7 @@ func (a *App) resolveFlatpak(r *flatpak.Runner, remote, name string) (string, er
 	fmt.Fprintf(&b, "%q matches several apps; name one by its ID:", name)
 	for i, c := range cands {
 		if i == 8 {
-			fmt.Fprintf(&b, "\n  … %d more (getod search --flatpak %s)", len(cands)-8, name)
+			fmt.Fprintf(&b, "\n  … %d more (lpm search --flatpak %s)", len(cands)-8, name)
 			break
 		}
 		fmt.Fprintf(&b, "\n  flatpak:%s  %s — %s", c.ID, c.Name, c.Description)
@@ -327,7 +327,7 @@ func (a *App) installFlatpak(name string) error {
 	}
 	key := "flatpak:" + id
 	if a.Global.Programs[key] != nil && !a.Opts.Bool("reinstall") {
-		ui.Info("%s is already installed (getod upgrade updates it)", key)
+		ui.Info("%s is already installed (lpm upgrade updates it)", key)
 		return nil
 	}
 	info := remoteInfo(r, a, remote, id)
@@ -404,7 +404,7 @@ func (a *App) registerFlatpak(r *flatpak.Runner, id, remote string) error {
 					continue
 				}
 				exec := ""
-				if r.Host { // its Exec names the host flatpak; route through the wrapper for getod's settings
+				if r.Host { // its Exec names the host flatpak; route through the wrapper for lpm's settings
 					exec = launcher
 				}
 				export.ProgramDesktop(a.Global, a.Cfg.Paths, key, "flatpak-"+strings.TrimSuffix(filepath.Base(f), ".desktop"), b, exec, icon)
@@ -439,7 +439,7 @@ func cmdFlatpak(a *App) error {
 func (a *App) removeFlatpak(pr *db.Program) error {
 	r, err := a.flatpakRunner(false)
 	if err != nil { // flatpak itself is gone: forget the app, its files stay
-		ui.Warn("%v; removing getod's records of %s only", err, pr.Key)
+		ui.Warn("%v; removing lpm's records of %s only", err, pr.Key)
 		return nil
 	}
 	id := strings.TrimPrefix(pr.Key, "flatpak:")
@@ -551,9 +551,9 @@ func (a *App) installAppImageApp(name string) error {
 	}
 	repo := app.GitHub()
 	if repo == "" {
-		msg := app.Name + " is not released on GitHub, so getod cannot fetch or update it"
+		msg := app.Name + " is not released on GitHub, so lpm cannot fetch or update it"
 		if d := app.Download(); d != "" {
-			msg += "; download it from " + d + " and run: getod install ./<file>.AppImage"
+			msg += "; download it from " + d + " and run: lpm install ./<file>.AppImage"
 		}
 		return errors.New(msg)
 	}
@@ -798,7 +798,7 @@ func (a *App) aurSource() (*config.Source, error) {
 			return s, nil
 		}
 	}
-	return nil, errors.New("AUR packages are built in an Arch store, but no Arch source is enabled (getod source enable arch)")
+	return nil, errors.New("AUR packages are built in an Arch store, but no Arch source is enabled (lpm source enable arch)")
 }
 
 // installAUR builds and installs AUR packages. keep, when set, gives the
@@ -810,7 +810,7 @@ func (a *App) installAUR(names []string, keep map[string]bool) error {
 	}
 	ix, err := a.Index(src.Name)
 	if err != nil {
-		return fmt.Errorf("%s: %w (run getod update %s)", src.Name, err, src.Name)
+		return fmt.Errorf("%s: %w (run lpm update %s)", src.Name, err, src.Name)
 	}
 	st, err := store.Open(a.Env, src)
 	if err != nil {
@@ -879,13 +879,13 @@ func (a *App) installAUR(names []string, keep map[string]bool) error {
 		return err
 	}
 	// the toolchain stays for later AUR builds instead of going with the
-	// next `getod remove`; dependencies of a single build still do
+	// next `lpm remove`; dependencies of a single build still do
 	if st, err := store.Open(a.Env, src); err == nil {
 		if in := st.State.Packages["base-devel"]; in != nil && !in.Explicit {
 			st.SetExplicit(tools, true)
 		}
 	}
-	work := filepath.Join(st.Root, "var/tmp/getod-aur")
+	work := filepath.Join(st.Root, "var/tmp/lpm-aur")
 	if err := os.MkdirAll(work, 0o755); err != nil {
 		return err
 	}
@@ -898,7 +898,7 @@ func (a *App) installAUR(names []string, keep map[string]bool) error {
 			return err
 		}
 	}
-	ui.Info("base-devel stays in the %s store for AUR builds (getod remove %s:base-devel drops it); other build dependencies go with getod autoremove", src.Name, src.Name)
+	ui.Info("base-devel stays in the %s store for AUR builds (lpm remove %s:base-devel drops it); other build dependencies go with lpm autoremove", src.Name, src.Name)
 	return nil
 }
 
@@ -923,7 +923,7 @@ func (a *App) buildAURBase(src *config.Source, base []*aur.Package, plan *aur.Pl
 	if _, err := a.Env.Fetch.Fetch(a.Ctx, []string{p0.SnapshotURL()}, tarball, fetch.Opts{Label: p0.PackageBase + " (AUR)"}); err != nil {
 		return err
 	}
-	work := filepath.Join(st.Root, "var/tmp/getod-aur")
+	work := filepath.Join(st.Root, "var/tmp/lpm-aur")
 	bdir := filepath.Join(work, p0.PackageBase)
 	out := filepath.Join(work, "out-"+p0.PackageBase)
 	os.RemoveAll(bdir)
@@ -947,8 +947,8 @@ func (a *App) buildAURBase(src *config.Source, base []*aur.Package, plan *aur.Pl
 		flags += " --nocheck"
 	}
 	ui.Info("building %s %s from the AUR", p0.PackageBase, p0.Version)
-	inner := "/var/tmp/getod-aur/" + p0.PackageBase
-	script := "export PKGDEST=/var/tmp/getod-aur/out-" + p0.PackageBase + " MAKEPKG_CONF=/var/tmp/getod-aur/makepkg.conf BUILDDIR=" + inner + "/build\nmakepkg " + flags
+	inner := "/var/tmp/lpm-aur/" + p0.PackageBase
+	script := "export PKGDEST=/var/tmp/lpm-aur/out-" + p0.PackageBase + " MAKEPKG_CONF=/var/tmp/lpm-aur/makepkg.conf BUILDDIR=" + inner + "/build\nmakepkg " + flags
 	code, err := a.runInStore(st, inner, script, nil)
 	if err != nil {
 		return err
@@ -970,7 +970,7 @@ func (a *App) buildAURBase(src *config.Source, base []*aur.Package, plan *aur.Pl
 	if len(files) == 0 {
 		return fmt.Errorf("makepkg produced no package for %s", p0.PackageBase)
 	}
-	// install the built files into the store like `getod install ./file`
+	// install the built files into the store like `lpm install ./file`
 	saved, savedYes := a.Opts, ui.Yes
 	a.Opts = &Flags{Bools: map[string]bool{"y": true, "foreign": true, "no-export": saved.Bool("no-export"), "force-export": saved.Bool("force-export")},
 		Values: map[string]string{"s": src.Name}, Pos: files}
@@ -1113,7 +1113,7 @@ func (a *App) upgradeAUR(dry bool) {
 
 func cmdAUR(a *App) error {
 	if len(a.Opts.Pos) < 2 {
-		return errors.New("usage: getod aur pkgbuild|search|info <name>")
+		return errors.New("usage: lpm aur pkgbuild|search|info <name>")
 	}
 	c := a.aurClient()
 	arg := strings.Join(a.Opts.Pos[1:], " ")
@@ -1328,7 +1328,7 @@ func (a *App) infoExt(kind, name string) error {
 		}
 		return nil
 	}
-	return fmt.Errorf("getod info does not handle %s", kind)
+	return fmt.Errorf("lpm info does not handle %s", kind)
 }
 
 // extProgramKey maps a remove argument to an installed program key.

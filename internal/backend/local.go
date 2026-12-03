@@ -7,8 +7,8 @@ import (
 	"os"
 	"strings"
 
-	"github.com/IgorCielniak/getod/internal/archive"
-	"github.com/IgorCielniak/getod/internal/pkg"
+	"github.com/IgorCielniak/lpm/internal/archive"
+	"github.com/IgorCielniak/lpm/internal/pkg"
 )
 
 // LocalReader is implemented by backends that can read the metadata a

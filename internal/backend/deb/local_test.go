@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/IgorCielniak/getod/internal/backend"
+	"github.com/IgorCielniak/lpm/internal/backend"
 )
 
 func tgz(t *testing.T, files map[string]string) []byte {

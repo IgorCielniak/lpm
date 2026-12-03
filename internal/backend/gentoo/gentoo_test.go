@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/IgorCielniak/getod/internal/version"
+	"github.com/IgorCielniak/lpm/internal/version"
 )
 
 func TestSplitCPV(t *testing.T) {

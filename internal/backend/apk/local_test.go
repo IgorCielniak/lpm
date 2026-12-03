@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/IgorCielniak/getod/internal/backend"
+	"github.com/IgorCielniak/lpm/internal/backend"
 )
 
 func gzTar(files ...[2]string) []byte {

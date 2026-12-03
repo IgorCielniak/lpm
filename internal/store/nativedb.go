@@ -10,12 +10,12 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/IgorCielniak/getod/internal/backend"
-	"github.com/IgorCielniak/getod/internal/pkg"
-	"github.com/IgorCielniak/getod/internal/version"
+	"github.com/IgorCielniak/lpm/internal/backend"
+	"github.com/IgorCielniak/lpm/internal/pkg"
+	"github.com/IgorCielniak/lpm/internal/version"
 )
 
-// writeNativeDB mirrors getod's state into the distro's own package database
+// writeNativeDB mirrors lpm's state into the distro's own package database
 // inside the store, so maintainer scripts (dpkg-query, apk info, pacman -Q)
 // and the distro's tools see what is installed.
 func (s *Store) writeNativeDB(explicit map[string]bool) {
@@ -53,7 +53,7 @@ func writeAtomic(p string, data []byte) error {
 	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 		return err
 	}
-	tmp := p + ".getodtmp"
+	tmp := p + ".lpmtmp"
 	if err := os.WriteFile(tmp, data, 0o644); err != nil {
 		return err
 	}
@@ -183,10 +183,10 @@ func (s *Store) writeDpkgDB() error {
 	if err := writeAtomic(filepath.Join(s.Root, "var/lib/dpkg/status"), []byte(b.String())); err != nil {
 		return err
 	}
-	// apt sources so the store's own apt works (`getod shell debian --root`)
+	// apt sources so the store's own apt works (`lpm shell debian --root`)
 	if fileExists(filepath.Join(s.Root, "usr/bin/apt-get")) {
-		src := filepath.Join(s.Root, "etc/apt/sources.list.d/getod.sources")
-		os.Rename(filepath.Join(s.Root, "etc/apt/sources.list.d/lpm.sources"), src) // before the rename: no duplicate
+		src := filepath.Join(s.Root, "etc/apt/sources.list.d/lpm.sources")
+		os.Rename(filepath.Join(s.Root, "etc/apt/sources.list.d/getod.sources"), src) // v0.3.x: no duplicate
 		if _, err := os.Stat(src); err != nil {
 			keyring := "/usr/share/keyrings/" + s.Src.Flavor + "-archive-keyring.gpg"
 			text := fmt.Sprintf("Types: deb\nURIs: %s\nSuites: %s\nComponents: %s\nSigned-By: %s\n",
@@ -321,7 +321,7 @@ func (s *Store) writePacmanDB() error {
 		}
 	}
 	writeAtomic(filepath.Join(local, "ALPM_DB_VERSION"), []byte("9\n"))
-	// repo databases getod already downloaded make `pacman -Ss/-Si` work offline
+	// repo databases lpm already downloaded make `pacman -Ss/-Si` work offline
 	for _, repo := range s.Src.Components {
 		if b, err := os.ReadFile(backend.HTTPCache(s.Env.Paths, s.Src.Name, repo+".db")); err == nil {
 			writeAtomic(filepath.Join(s.Root, "var/lib/pacman/sync", repo+".db"), b)
@@ -330,7 +330,7 @@ func (s *Store) writePacmanDB() error {
 	ml := filepath.Join(s.Root, "etc/pacman.d/mirrorlist")
 	if b, err := os.ReadFile(ml); err != nil || !hasActiveLine(string(b), "Server") {
 		var m strings.Builder
-		m.WriteString("# written by getod\n")
+		m.WriteString("# written by lpm\n")
 		for _, u := range s.Src.BaseURLs() {
 			u = strings.NewReplacer("{repo}", "$repo", "{arch}", "$arch").Replace(u)
 			fmt.Fprintf(&m, "Server = %s\n", u)

@@ -16,20 +16,20 @@ import (
 	"strings"
 	"time"
 
-	"github.com/IgorCielniak/getod/internal/arch"
-	"github.com/IgorCielniak/getod/internal/archive"
-	"github.com/IgorCielniak/getod/internal/backend"
-	"github.com/IgorCielniak/getod/internal/build"
-	"github.com/IgorCielniak/getod/internal/config"
-	"github.com/IgorCielniak/getod/internal/db"
-	"github.com/IgorCielniak/getod/internal/export"
-	"github.com/IgorCielniak/getod/internal/fetch"
-	"github.com/IgorCielniak/getod/internal/forge"
-	"github.com/IgorCielniak/getod/internal/pkg"
-	"github.com/IgorCielniak/getod/internal/runtime"
-	"github.com/IgorCielniak/getod/internal/store"
-	"github.com/IgorCielniak/getod/internal/ui"
-	"github.com/IgorCielniak/getod/internal/version"
+	"github.com/IgorCielniak/lpm/internal/arch"
+	"github.com/IgorCielniak/lpm/internal/archive"
+	"github.com/IgorCielniak/lpm/internal/backend"
+	"github.com/IgorCielniak/lpm/internal/build"
+	"github.com/IgorCielniak/lpm/internal/config"
+	"github.com/IgorCielniak/lpm/internal/db"
+	"github.com/IgorCielniak/lpm/internal/export"
+	"github.com/IgorCielniak/lpm/internal/fetch"
+	"github.com/IgorCielniak/lpm/internal/forge"
+	"github.com/IgorCielniak/lpm/internal/pkg"
+	"github.com/IgorCielniak/lpm/internal/runtime"
+	"github.com/IgorCielniak/lpm/internal/store"
+	"github.com/IgorCielniak/lpm/internal/ui"
+	"github.com/IgorCielniak/lpm/internal/version"
 )
 
 func init() {
@@ -43,8 +43,8 @@ Make, Python, Node, Zig). The toolchain and the libraries named in the build fil
 store first; --with adds packages the detection missed. The result is installed
 into the store under /usr/local and its commands are exported.
 
-'getod install github:owner/repo' prefers a prebuilt release binary and falls back
-to a build; 'getod build' always builds.`,
+'lpm install github:owner/repo' prefers a prebuilt release binary and falls back
+to a build; 'lpm build' always builds.`,
 		run: func(a *App) error { a.Opts.Bools["build"] = true; return cmdForge(a, a.Opts.Pos) }})
 	valueFlags["in"] = true
 	valueFlags["with"] = true
@@ -66,7 +66,7 @@ func splitForge(args []string) (forgeArgs, rest []string) {
 
 func cmdForge(a *App, specs []string) error {
 	if len(specs) == 0 {
-		return errors.New("usage: getod build <github:owner/repo | ./dir | …>")
+		return errors.New("usage: lpm build <github:owner/repo | ./dir | …>")
 	}
 	for _, s := range specs {
 		r, ok := forge.Parse(s)
@@ -162,7 +162,7 @@ func (a *App) installProgram(r *forge.Ref, info *forge.Repo, rel *forge.Release,
 	}
 	if len(cmds) == 0 {
 		os.RemoveAll(dir + ".tmp")
-		return errors.New("no runnable executables in the release asset (try `getod build`)")
+		return errors.New("no runnable executables in the release asset (try `lpm build`)")
 	}
 	os.RemoveAll(dir)
 	if err := os.Rename(dir+".tmp", dir); err != nil {
@@ -276,7 +276,7 @@ func stripTopDir(dir string) error {
 	if err != nil {
 		return err
 	}
-	tmp := top + ".getodstrip"
+	tmp := top + ".lpmstrip"
 	if err := os.Rename(top, tmp); err != nil {
 		return err
 	}
@@ -324,7 +324,7 @@ func findExecutables(dir, repo string) (map[string]string, []string) {
 		}
 		if interp, _ := runtime.ElfInterp(p); interp != "" {
 			if _, err := os.Stat(interp); err != nil {
-				warns = append(warns, fmt.Sprintf("%s needs %s, which this system lacks (try `getod build`)", name, interp))
+				warns = append(warns, fmt.Sprintf("%s needs %s, which this system lacks (try `lpm build`)", name, interp))
 				return nil
 			}
 		}
@@ -368,7 +368,7 @@ func (a *App) removeProgram(key string) error {
 
 // ---------------------------------------------------------------- source builds
 
-const buildRoot = "/var/tmp/getod-build"
+const buildRoot = "/var/tmp/lpm-build"
 
 func (a *App) buildFromSource(r *forge.Ref, info *forge.Repo, rel *forge.Release) error {
 	c := a.forgeClient()
@@ -378,13 +378,13 @@ func (a *App) buildFromSource(r *forge.Ref, info *forge.Repo, rel *forge.Release
 	}
 	src := a.Cfg.Source(srcName)
 	if src == nil {
-		return fmt.Errorf("no build source (set one with `getod setup --build-source NAME`)")
+		return fmt.Errorf("no build source (set one with `lpm setup --build-source NAME`)")
 	}
 	if !src.Installable(a.Cfg.Paths.Termux) {
 		return fmt.Errorf("source %s cannot run on this machine", srcName)
 	}
 	if runtime.ChooseForScripts() == "" {
-		return errors.New("source builds need bubblewrap or proot (`getod doctor --fix` installs proot)")
+		return errors.New("source builds need bubblewrap or proot (`lpm doctor --fix` installs proot)")
 	}
 	// which revision
 	ref, version := r.Ref, r.Ref
@@ -707,7 +707,7 @@ func (a *App) upgradePrograms() {
 		}
 		asset, _ := forge.PickAsset(rel.Assets, arch.Host(), a.Cfg.Paths.Termux)
 		if asset == nil {
-			ui.Warn("%s %s has no prebuilt binary for this machine; run `getod build %s`", k, rel.Tag, k)
+			ui.Warn("%s %s has no prebuilt binary for this machine; run `lpm build %s`", k, rel.Tag, k)
 			continue
 		}
 		fmt.Printf("%-30s %s → %s\n", k, ui.Dim(pr.Version), ui.Green(rel.Tag))
@@ -743,7 +743,7 @@ func (a *App) upgradeBuilds(st *store.Store, rebuild bool) {
 			continue
 		}
 		if !rebuild {
-			ui.Info("%s: %s → %s available (run `getod upgrade --builds` or `getod build %s`)", n, inst.Pkg.Version, latest, n)
+			ui.Info("%s: %s → %s available (run `lpm upgrade --builds` or `lpm build %s`)", n, inst.Pkg.Version, latest, n)
 			continue
 		}
 		a.Opts.Bools["build"] = true
@@ -753,7 +753,7 @@ func (a *App) upgradeBuilds(st *store.Store, rebuild bool) {
 	}
 }
 
-// forgeInfo prints repository details, the release asset getod would use and,
+// forgeInfo prints repository details, the release asset lpm would use and,
 // for local directories, the detected build.
 func (a *App) forgeInfo(r *forge.Ref) error {
 	c := a.forgeClient()

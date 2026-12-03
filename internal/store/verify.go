@@ -6,7 +6,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/IgorCielniak/getod/internal/archive"
+	"github.com/IgorCielniak/lpm/internal/archive"
 )
 
 // Issue kinds reported by Verify.

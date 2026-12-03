@@ -11,7 +11,7 @@ import (
 	"net/url"
 	"sort"
 
-	"github.com/IgorCielniak/getod/internal/version"
+	"github.com/IgorCielniak/lpm/internal/version"
 )
 
 // Base is the AUR web root.

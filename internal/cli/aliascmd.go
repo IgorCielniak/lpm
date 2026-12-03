@@ -6,28 +6,28 @@ import (
 	"os"
 	"strings"
 
-	"github.com/IgorCielniak/getod/internal/db"
-	"github.com/IgorCielniak/getod/internal/export"
-	"github.com/IgorCielniak/getod/internal/runtime"
-	"github.com/IgorCielniak/getod/internal/store"
-	"github.com/IgorCielniak/getod/internal/ui"
+	"github.com/IgorCielniak/lpm/internal/db"
+	"github.com/IgorCielniak/lpm/internal/export"
+	"github.com/IgorCielniak/lpm/internal/runtime"
+	"github.com/IgorCielniak/lpm/internal/store"
+	"github.com/IgorCielniak/lpm/internal/ui"
 )
 
 func init() {
 	register(&command{name: "alias", lock: true, args: "[<name> <source:command | command>] [--force]",
 		help: `Export a store command under another name
 
-  getod alias python3.12 alpine:python3
-  getod alias py2 debian:python2.7
-  getod alias rgrep rg                    another name for an exported command
-  getod alias                             list aliases
+  lpm alias python3.12 alpine:python3
+  lpm alias py2 debian:python2.7
+  lpm alias rgrep rg                    another name for an exported command
+  lpm alias                             list aliases
 
 The alias works in every export mode (shim, symlink, alias) and goes away with its package.
-An existing export, a file getod did not create or (without --force) a host command of the
-same name is never replaced. Remove an alias with getod unalias.`,
+An existing export, a file lpm did not create or (without --force) a host command of the
+same name is never replaced. Remove an alias with lpm unalias.`,
 		run: cmdAlias})
 	register(&command{name: "unalias", lock: true, args: "<name>...",
-		help: "Remove command aliases created with getod alias", run: cmdUnalias})
+		help: "Remove command aliases created with lpm alias", run: cmdUnalias})
 }
 
 func cmdAlias(a *App) error {
@@ -44,7 +44,7 @@ func cmdAlias(a *App) error {
 		return w.Flush()
 	case 2:
 	default:
-		return errors.New("usage: getod alias <name> <source:command>")
+		return errors.New("usage: lpm alias <name> <source:command>")
 	}
 	name, spec := a.Opts.Pos[0], a.Opts.Pos[1]
 	target, err := a.aliasTarget(spec)
@@ -52,7 +52,7 @@ func cmdAlias(a *App) error {
 		return err
 	}
 	if target.Target == name && target.Path == "" {
-		return fmt.Errorf("%s would be an alias for itself; use getod export", name)
+		return fmt.Errorf("%s would be an alias for itself; use lpm export", name)
 	}
 	if err := export.Alias(a.Global, a.Cfg.Paths, a.Cfg.Settings.ExportMode, name, target, a.Opts.Bool("force", "f")); err != nil {
 		return err
@@ -68,13 +68,13 @@ func cmdAlias(a *App) error {
 }
 
 // aliasTarget resolves source:command (a command in a store) or a bare
-// command getod already exports.
+// command lpm already exports.
 func (a *App) aliasTarget(spec string) (db.Shim, error) {
 	srcName, cmd, ok := strings.Cut(spec, ":")
 	if !ok {
 		sh := a.Global.Shims[spec]
 		if sh == nil {
-			return db.Shim{}, fmt.Errorf("%s is not a command getod exports; use source:command", spec)
+			return db.Shim{}, fmt.Errorf("%s is not a command lpm exports; use source:command", spec)
 		}
 		return *sh, nil
 	}
@@ -108,7 +108,7 @@ func (a *App) aliasTarget(spec string) (db.Shim, error) {
 
 func cmdUnalias(a *App) error {
 	if len(a.Opts.Pos) == 0 {
-		return errors.New("usage: getod unalias <name>...")
+		return errors.New("usage: lpm unalias <name>...")
 	}
 	for _, n := range a.Opts.Pos {
 		if err := export.Unalias(a.Global, a.Cfg.Paths, n); err != nil {

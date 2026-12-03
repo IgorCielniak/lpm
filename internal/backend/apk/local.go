@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/IgorCielniak/getod/internal/pkg"
+	"github.com/IgorCielniak/lpm/internal/pkg"
 )
 
 // ReadPackage reads .PKGINFO from an .apk's control member.

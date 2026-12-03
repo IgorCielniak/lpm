@@ -3,7 +3,7 @@ package store
 import (
 	"sort"
 
-	"github.com/IgorCielniak/getod/internal/solver"
+	"github.com/IgorCielniak/lpm/internal/solver"
 )
 
 // DepGraph maps each installed package to the installed packages its

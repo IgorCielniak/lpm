@@ -1,4 +1,4 @@
-module github.com/IgorCielniak/getod
+module github.com/IgorCielniak/lpm
 
 go 1.25
 

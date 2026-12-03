@@ -15,39 +15,39 @@ import (
 	"sync"
 	"time"
 
-	"github.com/IgorCielniak/getod/internal/arch"
-	"github.com/IgorCielniak/getod/internal/backend"
-	"github.com/IgorCielniak/getod/internal/config"
-	"github.com/IgorCielniak/getod/internal/export"
-	"github.com/IgorCielniak/getod/internal/store"
-	"github.com/IgorCielniak/getod/internal/ui"
+	"github.com/IgorCielniak/lpm/internal/arch"
+	"github.com/IgorCielniak/lpm/internal/backend"
+	"github.com/IgorCielniak/lpm/internal/config"
+	"github.com/IgorCielniak/lpm/internal/export"
+	"github.com/IgorCielniak/lpm/internal/store"
+	"github.com/IgorCielniak/lpm/internal/ui"
 )
 
 func init() {
 	register(&command{name: "source", lock: true,
 		args: "[list | add | remove | enable | disable | priority | set] <name> ...",
-		help: `Manage package sources (edits getod.toml in place, keeping comments)
+		help: `Manage package sources (edits lpm.toml in place, keeping comments)
 
-  getod source add bookworm --from debian --suite bookworm --priority 55
+  lpm source add bookworm --from debian --suite bookworm --priority 55
         a copy of a configured or built-in source with overrides
-  getod source add myrepo --backend deb --url https://example.org/debian --suite stable \
+  lpm source add myrepo --backend deb --url https://example.org/debian --suite stable \
         [--components main,contrib] [--flavor debian] [--arch A] [--verify strict|hash|none] [--keys k.asc]
-  getod source remove <name> [--force]   refuses while the source has a store, unless --force
+  lpm source remove <name> [--force]   refuses while the source has a store, unless --force
                                        (then only the configuration is removed)
-  getod source enable|disable <name>
-  getod source priority <name> [N]       show or set the priority (higher wins)
-  getod source set <name> key=value...   url, mirrors, suite, components, arch, flavor,
+  lpm source enable|disable <name>
+  lpm source priority <name> [N]       show or set the priority (higher wins)
+  lpm source set <name> key=value...   url, mirrors, suite, components, arch, flavor,
                                        priority, runtime, verify, metalink, keys
-  getod source list                      same as getod sources
+  lpm source list                      same as lpm sources
 
 Add options: --suite, --components a,b, --priority N, --url, --flavor, --arch, --verify, --keys,
---disabled. Run getod update <name> afterwards.`,
+--disabled. Run lpm update <name> afterwards.`,
 		run: cmdSource})
 	register(&command{name: "mirrors", lock: true, args: "<source> [--rank] [--timeout 5s]",
 		help: `Measure the latency of a source's URL and mirrors
 
 Each base URL is asked for a small metadata file of the repository. --rank writes the
-order back to getod.toml, fastest first (unreachable ones last).`,
+order back to lpm.toml, fastest first (unreachable ones last).`,
 		run: cmdMirrors})
 	for _, f := range []string{"from", "verify", "timeout", "mirrors", "runtime"} {
 		valueFlags[f] = true
@@ -77,11 +77,11 @@ func cmdSource(a *App) error {
 	}
 	need := func() (*config.Source, error) {
 		if len(args) == 0 {
-			return nil, fmt.Errorf("usage: getod source %s <name>", sub)
+			return nil, fmt.Errorf("usage: lpm source %s <name>", sub)
 		}
 		s := a.Cfg.Source(args[0])
 		if s == nil {
-			return nil, fmt.Errorf("unknown source %q (see `getod sources`)", args[0])
+			return nil, fmt.Errorf("unknown source %q (see `lpm sources`)", args[0])
 		}
 		return s, nil
 	}
@@ -136,7 +136,7 @@ func cmdSource(a *App) error {
 			return err
 		}
 		if len(args) < 2 {
-			return fmt.Errorf("usage: getod source set %s key=value...", s.Name)
+			return fmt.Errorf("usage: lpm source set %s key=value...", s.Name)
 		}
 		return a.Cfg.Edit(func(e *config.Editor) error {
 			for _, kv := range args[1:] {
@@ -217,7 +217,7 @@ func oneOf(k, v string, choices ...string) (string, error) {
 
 func (a *App) sourceAdd(args []string) error {
 	if len(args) != 1 {
-		return errors.New("usage: getod source add <name> --from <source> [...] | --backend B --url U [...]")
+		return errors.New("usage: lpm source add <name> --from <source> [...] | --backend B --url U [...]")
 	}
 	name := args[0]
 	if err := validSourceName(name); err != nil {
@@ -319,14 +319,14 @@ func (a *App) sourceAdd(args []string) error {
 	if err := a.Cfg.Edit(func(e *config.Editor) error { e.AddSource(s); return nil }); err != nil {
 		return err
 	}
-	ui.Info("added %s (%s %s); run `getod update %s`", s.Name, s.Backend, s.Expand(s.URL, "{repo}"), s.Name)
+	ui.Info("added %s (%s %s); run `lpm update %s`", s.Name, s.Backend, s.Expand(s.URL, "{repo}"), s.Name)
 	return nil
 }
 
 func (a *App) sourceRemove(s *config.Source) error {
 	hasStore := store.Exists(a.Cfg.Paths, s.Name)
 	if hasStore && !a.Opts.Bool("force", "f") {
-		return fmt.Errorf("source %s has a store; run `getod destroy %s` first (or --force to remove only the configuration)", s.Name, s.Name)
+		return fmt.Errorf("source %s has a store; run `lpm destroy %s` first (or --force to remove only the configuration)", s.Name, s.Name)
 	}
 	if err := a.Cfg.Edit(func(e *config.Editor) error { return e.RemoveSource(s.Name) }); err != nil {
 		return err
@@ -344,7 +344,7 @@ func (a *App) sourceRemove(s *config.Source) error {
 			ui.Info("removed %d exported command(s) that ran in it", len(rm))
 		}
 		export.RemoveDesktop(a.Global, s.Name, "")
-		ui.Warn("its store is kept in %s; to delete it re-add the source and run `getod destroy %s`, or remove the directory",
+		ui.Warn("its store is kept in %s; to delete it re-add the source and run `lpm destroy %s`, or remove the directory",
 			a.Cfg.Paths.StoreDir(s.Name), s.Name)
 		return a.saveGlobal()
 	}
@@ -446,7 +446,7 @@ func head(ctx context.Context, client *http.Client, url string) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	req.Header.Set("User-Agent", "getod/"+Version)
+	req.Header.Set("User-Agent", "lpm/"+Version)
 	// fresh connections, so every mirror pays for its own handshake
 	req.Close = true
 	resp, err := client.Do(req)
@@ -456,7 +456,7 @@ func head(ctx context.Context, client *http.Client, url string) (int, error) {
 	resp.Body.Close()
 	if resp.StatusCode == http.StatusMethodNotAllowed || resp.StatusCode == http.StatusNotImplemented {
 		req, _ = http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-		req.Header.Set("User-Agent", "getod/"+Version)
+		req.Header.Set("User-Agent", "lpm/"+Version)
 		req.Header.Set("Range", "bytes=0-0")
 		req.Close = true
 		if resp, err = client.Do(req); err != nil {
@@ -482,11 +482,11 @@ func rankProbes(ps []probe) []probe {
 
 func cmdMirrors(a *App) error {
 	if len(a.Opts.Pos) != 1 {
-		return errors.New("usage: getod mirrors <source> [--rank]")
+		return errors.New("usage: lpm mirrors <source> [--rank]")
 	}
 	s := a.Cfg.Source(a.Opts.Pos[0])
 	if s == nil {
-		return fmt.Errorf("unknown source %q (see `getod sources`)", a.Opts.Pos[0])
+		return fmt.Errorf("unknown source %q (see `lpm sources`)", a.Opts.Pos[0])
 	}
 	if err := a.offline("measure mirrors"); err != nil {
 		return err
