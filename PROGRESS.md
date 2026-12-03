@@ -85,6 +85,22 @@ Status of the roadmap in ROADMAP.md. Updated as work lands.
 - Startup: regular expressions compile on first use.
 - Profiling: `LPM_TRACE=1` (phase timings), `LPM_CPUPROFILE=file` (pprof).
 
+- `list` and `info` read installed.tsv (with install times) instead of opening stores
+  (28M → 8M and 26M → 6M instructions); placement caches resolved parent directories
+  (half the stat calls per install).
+
+## Experimental branch (2026-12-02): 50 features
+All of docs/FEATURES.md, in five slices merged into `experimental`: insight (why, deps,
+rdeps, graph, compare, leaves/orphans, du, stats, diff, man), history (transaction log,
+history, undo, verify, check, freeze/restore, gc, mark, reinstall), configuration (config,
+source add/remove/…, mirrors, prefer, auto_update_age, offline mode, proxy/timeout/retries,
+aliases, plugins), workflows (download, local package files, extract, try, x, OCI images,
+did-you-mean, downgrade, download-only upgrades, disk deltas) and integration (--json,
+SBOM, OSV audit, licenses, transaction hooks, autoupdate timer, dynamic completion,
+doctor --fix, --color/LPM_YES, portable bundles). Not yet exercised: host-program and
+native paths of history/restore (need GitHub / a host package manager), `docker load` of
+images, zsh/fish completion scripts, `bundle --from-store`, Gentoo local packages.
+
 ## Open (priority order)
 1. Real-hardware testing: Android/Termux phone and an arm64 board.
 2. Offline end-to-end CLI tests (fixture repos via httptest).

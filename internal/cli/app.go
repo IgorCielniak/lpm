@@ -9,6 +9,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime/pprof"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -91,9 +92,11 @@ var valueFlags = map[string]bool{
 }
 
 // parseFlags parses args; stopAtFirst stops option parsing at the first
-// positional argument (used by `run`).
-func parseFlags(args []string, stopAtFirst bool) (*Flags, error) {
+// positional argument (used by `run`). switches are options that take no
+// value for this command even if valueFlags lists them for another one.
+func parseFlags(args []string, stopAtFirst bool, switches ...string) (*Flags, error) {
 	f := &Flags{Bools: map[string]bool{}, Values: map[string]string{}}
+	takesValue := func(name string) bool { return valueFlags[name] && !slices.Contains(switches, name) }
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		if a == "--" {
@@ -113,14 +116,14 @@ func parseFlags(args []string, stopAtFirst bool) (*Flags, error) {
 		if k, v, ok := strings.Cut(name, "="); ok {
 			name, val, hasVal = k, v, true
 		}
-		if !strings.HasPrefix(a, "--") && len(name) > 1 && !hasVal && !valueFlags[name] {
+		if !strings.HasPrefix(a, "--") && len(name) > 1 && !hasVal && !takesValue(name) {
 			// combined short flags: -yq
 			for _, c := range name {
 				f.Bools[string(c)] = true
 			}
 			continue
 		}
-		if valueFlags[name] {
+		if takesValue(name) {
 			if !hasVal {
 				if i+1 >= len(args) {
 					return nil, fmt.Errorf("option %s needs a value", a)
@@ -147,7 +150,10 @@ type command struct {
 	help    string
 	lock    bool
 	stop    bool // stop option parsing at first positional
-	run     func(a *App) error
+	// switches: options that are plain switches here though another
+	// command registered them as taking a value (x --keep vs gc --keep N)
+	switches []string
+	run      func(a *App) error
 }
 
 var commands []*command
@@ -177,6 +183,7 @@ func Main(args []string) int {
 		}
 	}
 	fetch.Version = Version
+	args = hoistGlobalFlags(args)
 	if len(args) == 0 {
 		usage()
 		return 0
@@ -197,10 +204,9 @@ func Main(args []string) int {
 	}
 	c := findCommand(name)
 	if c == nil {
-		ui.Error("unknown command %q (see `lpm help`)", name)
-		return 2
+		return runPlugin(name, args[1:]) // lpm-<name> on PATH
 	}
-	fl, err := parseFlags(args[1:], c.stop)
+	fl, err := parseFlags(args[1:], c.stop, c.switches...)
 	if err != nil {
 		ui.Error("%v", err)
 		return 2
@@ -253,9 +259,12 @@ func newApp(fl *Flags) (*App, error) {
 	}
 	ui.Yes = fl.Bool("y", "yes", "noconfirm")
 	ui.Quiet = fl.Bool("q", "quiet")
+	if err := applyGlobalFlags(fl); err != nil { // --color, LPM_YES, --json
+		return nil, err
+	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	_ = cancel
-	env := &backend.Env{Fetch: fetch.New(), Paths: cfg.Paths, Parallel: cfg.Settings.Parallel, Log: os.Stderr,
+	env := &backend.Env{Fetch: newFetch(cfg, fl), Paths: cfg.Paths, Parallel: cfg.Settings.Parallel, Log: os.Stderr,
 		Verbose: fl.Bool("v", "verbose")}
 	runtime.ExtraProot = filepath.Join(cfg.Paths.Data, "tools", "proot")
 	runtime.ProbeCache = filepath.Join(cfg.Paths.Cache, "bwrap-probe")
@@ -425,7 +434,42 @@ Global options:
   -y, --yes        answer yes to prompts      -q, --quiet     less output
   -v, --verbose    more output                 -n, --dry-run   show what would happen
   -s, --source S   restrict to source(s)        --no-color      disable colours
-
-Run 'lpm help <command>' for details.
+  --offline        never touch the network (cached indexes and packages only)
+  --color WHEN     auto | always | never        LPM_YES=1       like -y, for unattended use
 `)
+	printPlugins()
+	fmt.Print("\nRun 'lpm help <command>' for details.\n")
+}
+
+// hoistGlobalFlags moves global options written before the command
+// ("lpm --color=never -y install x") to just after the command name, where
+// option parsing handles them. A lone "lpm -v" still means version.
+func hoistGlobalFlags(args []string) []string {
+	var pre []string
+	for len(args) > 1 {
+		a := args[0]
+		switch {
+		case a == "--offline":
+			os.Setenv("LPM_OFFLINE", "1")
+		case a == "--no-color" || a == "-y" || a == "--yes" || a == "-q" || a == "--quiet" ||
+			a == "-v" || a == "--verbose" || a == "--json" || strings.HasPrefix(a, "--color=") ||
+			strings.HasPrefix(a, "--source="):
+			pre = append(pre, a)
+		case (a == "--color" || a == "-s" || a == "--source") && len(args) > 2:
+			pre = append(pre, a, args[1])
+			args = args[1:]
+		default:
+			goto done
+		}
+		args = args[1:]
+	}
+done:
+	if len(pre) == 0 {
+		return args
+	}
+	if len(args) == 0 { // only options: let usage() show
+		return nil
+	}
+	out := append([]string{args[0]}, pre...)
+	return append(out, args[1:]...)
 }

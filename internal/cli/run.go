@@ -15,7 +15,7 @@ import (
 )
 
 func init() {
-	register(&command{name: "run", aliases: []string{"x"}, stop: true, args: "<source:command | command> [args...]",
+	register(&command{name: "run", stop: true, args: "<source:command | command> [args...]",
 		help: "Run a command from a store\n\nWithout a source prefix the command is looked up in every store.\nOptions must come before the command: lpm run --runtime proot arch:htop",
 		run:  cmdRun})
 	register(&command{name: "shell", aliases: []string{"enter", "sh"}, args: "<source> [--root]",

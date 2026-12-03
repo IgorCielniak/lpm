@@ -39,16 +39,28 @@ type Program struct {
 	Commands  map[string]string `json:"commands"`
 	Asset     string            `json:"asset,omitempty"`
 	Installed time.Time         `json:"installed"`
+	Kind      string            `json:"kind,omitempty"`   // "" (release binary), "appimage", "flatpak"
+	Origin    string            `json:"origin,omitempty"` // appimage: github:owner/repo it updates from; flatpak: remote
+}
+
+// AURRecord remembers a package lpm built from the AUR into a store, so
+// upgrades can check the AUR for it.
+type AURRecord struct {
+	Store   string    `json:"store"`
+	Base    string    `json:"base"`
+	Version string    `json:"version"`
+	Built   time.Time `json:"built"`
 }
 
 // Global is the cross-store database.
 type Global struct {
 	Native   map[string]*NativeRecord `json:"native"`
 	Shims    map[string]*Shim         `json:"shims"`
-	Desktop  map[string]string        `json:"desktop"`  // exported file -> source:package
-	Icons    map[string]string        `json:"icons"`    // exported icon path -> source:package
-	Programs map[string]*Program      `json:"programs"` // host programs by key
-	Holds    map[string]string        `json:"holds"`    // source:package -> held version
+	Desktop  map[string]string        `json:"desktop"`       // exported file -> source:package
+	Icons    map[string]string        `json:"icons"`         // exported icon path -> source:package
+	Programs map[string]*Program      `json:"programs"`      // host programs by key
+	AUR      map[string]*AURRecord    `json:"aur,omitempty"` // packages built from the AUR, by name
+	Holds    map[string]string        `json:"holds"`         // source:package -> held version
 }
 
 // Load reads a JSON file into v; a missing file leaves v unchanged.
@@ -128,6 +140,9 @@ func LoadGlobal(path string) (*Global, error) {
 	}
 	if g.Holds == nil {
 		g.Holds = map[string]string{}
+	}
+	if g.AUR == nil {
+		g.AUR = map[string]*AURRecord{}
 	}
 	return g, nil
 }

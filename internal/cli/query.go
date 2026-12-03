@@ -33,6 +33,9 @@ func init() {
 }
 
 func cmdUpdate(a *App) error {
+	if err := a.offline("update indexes"); err != nil {
+		return err
+	}
 	srcs, err := a.sourcesFor()
 	if err != nil {
 		return err
@@ -61,6 +64,9 @@ func cmdUpdate(a *App) error {
 }
 
 func (a *App) syncSources(srcs []*config.Source) error {
+	if err := a.offline("download package indexes"); err != nil {
+		return err
+	}
 	type res struct {
 		src       *config.Source
 		n         int
@@ -228,6 +234,9 @@ func cmdSearch(a *App) error {
 	if len(a.Opts.Pos) == 0 {
 		return errors.New("usage: lpm search <query>")
 	}
+	if ok, err := a.searchExt(); ok { // --aur, --flatpak, --appimage
+		return err
+	}
 	q := strings.ToLower(strings.Join(a.Opts.Pos, " "))
 	if a.Opts.Bool("github", "gh") {
 		res, err := a.forgeClient().Search(a.Ctx, strings.Join(a.Opts.Pos, " "), a.Opts.Int(15, "limit"))
@@ -334,7 +343,7 @@ func cmdSearch(a *App) error {
 		hits = hits[:limit]
 	}
 	if a.Opts.Bool("json") {
-		var out []map[string]any
+		out := []map[string]any{}
 		for _, h := range hits {
 			out = append(out, map[string]any{"source": h.p.Source, "name": h.p.Name, "version": h.p.Version,
 				"description": h.p.Description, "installed": h.inst})
@@ -379,9 +388,16 @@ func cmdInfo(a *App) error {
 	if len(a.Opts.Pos) == 0 {
 		return errors.New("usage: lpm info <package>")
 	}
-	var all []any
+	all := []any{}
 	found := false
 	for _, arg := range a.Opts.Pos {
+		if kind, name, ok := extSpec(arg); ok && kind != "appimage-file" {
+			if err := a.infoExt(kind, name); err != nil {
+				return err
+			}
+			found = true
+			continue
+		}
 		if r, ok := forge.Parse(arg); ok {
 			if err := a.forgeInfo(r); err != nil {
 				return err
@@ -431,7 +447,7 @@ func cmdInfo(a *App) error {
 			found = true
 			inst := a.installedRow(s, p.Name)
 			if a.Opts.Bool("json") {
-				all = append(all, map[string]any{"package": p, "installed": inst != nil})
+				all = append(all, infoJSON(s, p, inst)) // stable field names (integrate.go)
 				continue
 			}
 			printInfo(p, inst, s)
@@ -443,7 +459,7 @@ func cmdInfo(a *App) error {
 		return enc.Encode(all)
 	}
 	if !found {
-		return fmt.Errorf("no package %q found in any source", strings.Join(a.Opts.Pos, " "))
+		return fmt.Errorf("no package %q found in any source%s", strings.Join(a.Opts.Pos, " "), a.posHint())
 	}
 	return nil
 }
