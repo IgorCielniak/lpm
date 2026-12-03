@@ -93,8 +93,23 @@ any more — exactly what `lpm autoremove` would remove. Both take store names o
 ## `lpm du [source...] [--top N]`
 
 Disk use of each store (allocated blocks, symbolic links not followed, hard
-links counted once) and the N biggest packages (default 10; `--top 0` hides
-them). A package's size is the sum of the files it installed.
+links counted once, also across stores: a file `lpm dedupe` shared counts in the
+first store only) and the N biggest packages (default 10; `--top 0` hides them).
+A package's size is the sum of the files it installed.
+
+## `lpm dedupe [source...] [-n] [--no-hardlinks] [--min-size BYTES]`
+
+Stores identical files of different stores (or of packages within one) once.
+Only files packages installed under `usr/`, `bin/`, `sbin/`, `lib*/` and `opt/`
+with the same content, mode and owner are candidates; configuration files and
+setuid/setgid programs are never touched, nor files under 4 KiB (`--min-size`).
+
+On filesystems with reflinks (btrfs, XFS, bcachefs) duplicates become
+copy-on-write clones: every store keeps its own file. Elsewhere they become hard
+links to one file whose write permission is removed; lpm never writes into an
+installed file (upgrades put a new file in its place), so an upgrade in one store
+leaves the others alone. `--no-hardlinks` uses reflinks only; `-n` shows what
+would be saved.
 
 ## `lpm stats`
 

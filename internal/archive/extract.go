@@ -309,6 +309,11 @@ func (x *Extractor) Add(name string, mode fs.FileMode, typ byte, linkname string
 }
 
 func copyFile(src, dst string) error {
+	// a new file, not a write into the old one: the old one may be a hard
+	// link shared with another store (lpm dedupe)
+	if fi, err := os.Lstat(dst); err == nil && !fi.IsDir() {
+		os.Remove(dst)
+	}
 	in, err := os.Open(src)
 	if err != nil {
 		return err

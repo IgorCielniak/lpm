@@ -139,7 +139,7 @@ lpm self-update [--check] [--source] [--rollback]
 More commands, each documented in `docs/features/`:
 
 ```
-insight     why  deps [--tree]  rdeps [--index]  graph  compare  leaves  orphans  du  stats  diff  man
+insight     why  deps [--tree]  rdeps [--index]  graph  compare  leaves  orphans  du  dedupe  stats  diff  man
 history     history  undo  verify  check  freeze  restore  gc  mark  reinstall
 config      config list|get|set|unset  source …  mirrors [--rank]  prefer  alias / unalias  plugins (lpm-<name>)
 workflows   download  install ./file.{deb,rpm,apk,…}  extract  try  x <cmd>  image  downgrade  upgrade --download-only
