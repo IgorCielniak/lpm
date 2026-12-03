@@ -83,3 +83,25 @@ WHO = "user"
 		t.Errorf("post step: %q", g)
 	}
 }
+
+// TestBuildOverrideTemplate: --override creates the user's file from a
+// template that parses as an empty override; without a terminal it prints
+// the path instead of opening an editor.
+func TestBuildOverrideTemplate(t *testing.T) {
+	e := newEnv(t)
+	out := e.run("build", "github:someone/tool", "--override")
+	want := filepath.Join(e.Root, "etc", "builds", "github", "someone", "tool.toml")
+	mustContain(t, out, want)
+	body, err := os.ReadFile(want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustContain(t, string(body), "# lpm build override for github:someone/tool")
+	// all commented out: a dry-run build reads it without complaint
+	os.WriteFile(want, append(body, []byte("tools = [\"perl\"]\n")...), 0o644)
+	again := e.run("build", "github:someone/tool", "--override")
+	mustLack(t, again, "created") // kept, not overwritten
+	if b, _ := os.ReadFile(want); !strings.HasSuffix(string(b), "tools = [\"perl\"]\n") {
+		t.Error("the existing file was replaced")
+	}
+}

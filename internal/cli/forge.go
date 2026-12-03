@@ -34,7 +34,7 @@ import (
 
 func init() {
 	register(&command{name: "build", lock: true,
-		args: "<github:owner/repo[@ref] | gitlab:… | codeberg:… | git+URL[@ref] | ./dir> [--in SOURCE] [--with pkg,…] [--keep-build] [-y]",
+		args: "<github:owner/repo[@ref] | gitlab:… | codeberg:… | git+URL[@ref] | ./dir> [--in SOURCE] [--with pkg,…] [--keep-build] [--override] [-y]",
 		help: `Build software from source inside a store
 
 The build system and language are detected (Cargo, Go, Meson, CMake, Autotools,
@@ -70,9 +70,18 @@ git/<host>/<path>.toml for git+URL; dir/<name>.toml for directories):
 Steps run with set -e in the source directory; they install into
 $DESTDIR$PREFIX (PREFIX=/usr/local) and can use $JOBS.
 
+--override creates your override file for the project from a commented template
+(if it does not exist) and opens it in $VISUAL/$EDITOR; nothing is built.
+
 'lpm install github:owner/repo' prefers a prebuilt release binary and falls back
 to a build; 'lpm build' always builds.`,
-		run: func(a *App) error { a.Opts.Bools["build"] = true; return cmdForge(a, a.Opts.Pos) }})
+		run: func(a *App) error {
+			if a.Opts.Bool("override") {
+				return cmdBuildOverride(a)
+			}
+			a.Opts.Bools["build"] = true
+			return cmdForge(a, a.Opts.Pos)
+		}})
 	valueFlags["in"] = true
 	valueFlags["with"] = true
 }
