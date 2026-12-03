@@ -286,6 +286,13 @@ CA-certificate, GLib schema and font-cache triggers. Users and groups declared i
 `sysusers.d` are created, Debian's essential packages are part of every Debian store.
 Config files you edited are preserved across upgrades (`.lpmnew`) and removals (`.lpmsave`).
 
+Scripts never run with real root powers over the host. As a normal user they run in a user
+namespace. When lpm itself runs as root, bwrap drops every capability; without bwrap, proot
+runs inside a helper with its own mount, PID, IPC and UTS namespaces, a fresh `/proc` with
+`/proc/sys` read-only, a `/dev` with only null/zero/full/random/urandom/tty, every mount
+except the store read-only, and only the capabilities scripts need (file ownership,
+setuid/setgid, chroot, file capabilities) with `no_new_privs` set.
+
 Every transaction creates a **generation**; `lpm rollback` restores the previous package set
 from the download cache.
 

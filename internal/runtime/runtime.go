@@ -164,6 +164,11 @@ func Command(kind Kind, s Spec) (*exec.Cmd, error) {
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Env = env
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = pick(s.Stdin, os.Stdin), pick(s.Stdout, os.Stdout), pick(s.Stderr, os.Stderr)
+	if rootSandboxed(kind, s) {
+		if err := wrapRootSandbox(cmd, s.Root); err != nil {
+			return nil, err
+		}
+	}
 	return cmd, nil
 }
 
@@ -310,6 +315,11 @@ func prootArgs(s Spec, dir string) []string {
 		a = append(a, "-0")
 	}
 	binds := []string{"/dev", "/proc", "/sys"}
+	if s.Isolate && os.Geteuid() == 0 {
+		// real root: the root sandbox helper provides a minimal /dev and a
+		// private /proc; the host's /sys stays out
+		binds = []string{"/dev", "/proc"}
+	}
 	if !s.Isolate {
 		binds = append(binds, "/tmp")
 		if home, _ := os.UserHomeDir(); home != "" {
