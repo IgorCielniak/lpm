@@ -157,10 +157,19 @@ func (c *Client) getJSON(ctx context.Context, host, u string, v any) error {
 	return json.Unmarshal(b, v)
 }
 
+// GitHubAPI is GitHub's API endpoint; LPM_GITHUB_API overrides it (GitHub
+// Enterprise, or a test server).
+var GitHubAPI = func() string {
+	if u := os.Getenv("LPM_GITHUB_API"); u != "" {
+		return strings.TrimRight(u, "/")
+	}
+	return "https://api.github.com"
+}()
+
 func (r *Ref) api() string {
 	switch r.Host {
 	case "github":
-		return "https://api.github.com/repos/" + r.Owner + "/" + r.Repo
+		return GitHubAPI + "/repos/" + r.Owner + "/" + r.Repo
 	case "gitlab":
 		return "https://gitlab.com/api/v4/projects/" + url.PathEscape(r.Owner+"/"+r.Repo)
 	case "codeberg":
@@ -408,7 +417,7 @@ type SearchResult struct {
 
 // Search finds GitHub repositories (most stars first).
 func (c *Client) Search(ctx context.Context, q string, n int) ([]SearchResult, error) {
-	u := "https://api.github.com/search/repositories?sort=stars&order=desc&per_page=" + fmt.Sprint(n) + "&q=" + url.QueryEscape(q)
+	u := GitHubAPI + "/search/repositories?sort=stars&order=desc&per_page=" + fmt.Sprint(n) + "&q=" + url.QueryEscape(q)
 	var raw struct {
 		Items []struct {
 			FullName    string `json:"full_name"`

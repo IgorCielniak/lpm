@@ -58,16 +58,26 @@ Privilege escalation uses sudo, doas, run0 or pkexec.
 
 ## Install
 
-Requires Go ≥ 1.25 to build; the result is one static binary with no runtime dependencies.
+```sh
+curl -fsSL https://github.com/IgorCielniak/lpm/releases/latest/download/install.sh | sh
+```
+
+The installer picks the binary for this machine (x86_64, aarch64, armv7, i686, riscv64;
+Android in Termux), checks the release's Ed25519 signature (with openssl 3) and the binary's
+SHA-256, and installs it to `~/.local/bin` (`/usr/local/bin` as root, `$PREFIX/bin` in
+Termux). `sh install.sh --version v0.4.1 --dir DIR` picks a release and a directory.
+
+From source (Go ≥ 1.25; the result is one static binary with no runtime dependencies):
 
 ```sh
 make            # bin/lpm
 make install    # ~/.local/bin/lpm   (PREFIX=/usr/local make install for system-wide)
 make cross      # dist/lpm-{linux-amd64,linux-arm64,linux-armv7,linux-386,linux-riscv64,android-arm64}
+make release    # cross + SHA256SUMS + SHA256SUMS.sig (signed with SIGNING_KEY) + install.sh
 ```
 
-On Android: install Termux, copy `lpm-linux-arm64` (or `lpm-android-arm64`) into
-`$PREFIX/bin/lpm`, `pkg install proot` for glibc distributions, then use it as usual.
+On Android: install Termux, run the installer there (or copy `lpm-android-arm64` into
+`$PREFIX/bin/lpm`), `pkg install proot` for glibc distributions, then use it as usual.
 
 Make sure `~/.local/bin` is in `PATH`, then:
 
@@ -79,14 +89,19 @@ lpm update      # download package indexes (takes ~15 s the first time)
 ### Updating lpm itself
 
 ```sh
-lpm self-update            # newest release from github.com/IgorCielniak/lpm (SHA256SUMS-verified)
+lpm self-update            # newest release from github.com/IgorCielniak/lpm (signature + SHA-256 checked)
 lpm self-update --check    # only report whether a newer version exists
 lpm self-update --source   # build the newest commit (host Go, or Go installed in a store)
 lpm self-update --rollback # go back to the previous binary
 ```
 
-The new binary is test-run before it atomically replaces the old one, which is kept as
-`lpm.old`. Releases are built by `.github/workflows/release.yml` when a `v*` tag is pushed.
+Releases from v0.4.1 on are signed: `SHA256SUMS.sig` is an Ed25519 signature over
+`SHA256SUMS`, made with the project's release key, whose public half is built into lpm and
+`install.sh`. A release without a valid signature is refused (`--allow-unsigned` accepts the
+unsigned v0.4.0 and older on their checksums alone). The new binary is test-run before it
+atomically replaces the old one, which is kept as `lpm.old`. Releases are built by
+`.github/workflows/release.yml` when a `v*` tag is pushed (it signs when the repository has
+an `LPM_SIGNING_KEY` secret), or locally with `make release`.
 v0.3.0 and v0.3.1 were released under the name getod; `getod self-update` brings those installs
 back to lpm, and their configuration and stores move back on the first run.
 

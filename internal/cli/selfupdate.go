@@ -3,7 +3,9 @@ package cli
 import (
 	"bufio"
 	"bytes"
+	"crypto/ed25519"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -27,22 +29,53 @@ import (
 // UpdateRepo is where lpm updates itself from (owner/repo on GitHub).
 var UpdateRepo = "IgorCielniak/lpm"
 
+// releaseKeys are the Ed25519 public keys (base64, raw 32 bytes) that sign
+// releases: SHA256SUMS.sig is a signature over SHA256SUMS. LPM_RELEASE_KEYS
+// adds keys (comma-separated), for forks and tests.
+var releaseKeys = []string{"mqpSVsvGhe4pgZmeWLLT2Vv3HlDFlVKoWgZseTCIAD4="}
+
+// verifyRelease checks sig (raw or base64) over sums against the release keys.
+func verifyRelease(sums, sig []byte) error {
+	if len(sig) != ed25519.SignatureSize {
+		d, err := base64.StdEncoding.DecodeString(strings.TrimSpace(string(sig)))
+		if err != nil || len(d) != ed25519.SignatureSize {
+			return errors.New("SHA256SUMS.sig is not an Ed25519 signature")
+		}
+		sig = d
+	}
+	keys := releaseKeys
+	if extra := os.Getenv("LPM_RELEASE_KEYS"); extra != "" {
+		keys = append(append([]string{}, keys...), strings.Split(extra, ",")...)
+	}
+	for _, k := range keys {
+		pub, err := base64.StdEncoding.DecodeString(strings.TrimSpace(k))
+		if err == nil && len(pub) == ed25519.PublicKeySize && ed25519.Verify(pub, sums, sig) {
+			return nil
+		}
+	}
+	return errors.New("SHA256SUMS.sig does not match lpm's release key: the release was not signed by the lpm project")
+}
+
 func init() {
 	register(&command{name: "self-update", aliases: []string{"selfupdate", "upgrade-self"}, lock: true,
-		args: "[--check] [--source] [--version TAG] [--rollback]",
+		args: "[--check] [--source] [--version TAG] [--rollback] [--allow-unsigned]",
 		help: `Update lpm itself from GitHub (` + UpdateRepo + `)
 
-By default the newest release's binary for this machine is downloaded, its SHA-256
-is checked against the release's SHA256SUMS (or GitHub's asset digest), the new
-binary is test-run, and it atomically replaces the running one. The previous
-binary is kept next to it as lpm.old.
+By default the newest release's binary for this machine is downloaded, the
+release's SHA256SUMS is checked against its Ed25519 signature (SHA256SUMS.sig,
+made with the lpm project's key, which is built into lpm), the binary's SHA-256
+against SHA256SUMS, the new binary is test-run, and it atomically replaces the
+running one. The previous binary is kept next to it as lpm.old.
 
   --check      only report whether an update exists
   --source     build the newest commit of the default branch instead (in a store,
                so no Go toolchain is needed on the host); used automatically when
                the project has no releases
   --version T  install release tag T (downgrades allowed)
-  --rollback   go back to lpm.old`,
+  --rollback   go back to lpm.old
+  --allow-unsigned
+               accept a release without a signature (v0.4.0 and older), checked
+               only against its published checksums`,
 		run: cmdSelfUpdate})
 }
 
@@ -95,14 +128,15 @@ func (a *App) selfUpdateRelease(exe string, rel *forge.Release) error {
 		ui.Info("lpm %s is the newest release", Version)
 		return nil
 	}
-	var asset *forge.Asset
-	var sums *forge.Asset
+	var asset, sums, sigAsset *forge.Asset
 	for i := range rel.Assets {
 		switch rel.Assets[i].Name {
 		case assetName():
 			asset = &rel.Assets[i]
 		case "SHA256SUMS", "checksums.txt", "sha256sums.txt":
 			sums = &rel.Assets[i]
+		case "SHA256SUMS.sig":
+			sigAsset = &rel.Assets[i]
 		}
 	}
 	if asset == nil {
@@ -113,14 +147,35 @@ func (a *App) selfUpdateRelease(exe string, rel *forge.Release) error {
 		return nil
 	}
 	want := asset.Digest
+	signed := false
 	if sums != nil {
 		b, err := a.Env.Fetch.Get(a.Ctx, sums.URL, nil)
 		if err != nil {
 			return err
 		}
-		if s := sumFor(b, asset.Name); s != "" {
+		if sigAsset != nil {
+			sig, err := a.Env.Fetch.Get(a.Ctx, sigAsset.URL, nil)
+			if err != nil {
+				return err
+			}
+			if err := verifyRelease(b, sig); err != nil {
+				return fmt.Errorf("release %s: %w", rel.Tag, err)
+			}
+			signed = true
+		}
+		s := sumFor(b, asset.Name)
+		if signed && s == "" {
+			return fmt.Errorf("release %s: the signed SHA256SUMS does not list %s", rel.Tag, asset.Name)
+		}
+		if s != "" {
 			want = "sha256:" + s
 		}
+	}
+	if !signed {
+		if !a.Opts.Bool("allow-unsigned") {
+			return fmt.Errorf("release %s is not signed (releases up to v0.4.0 were not); --allow-unsigned installs it checked only against its published checksum", rel.Tag)
+		}
+		ui.Warn("release %s is not signed; checking only its published checksum", rel.Tag)
 	}
 	if want == "" {
 		return fmt.Errorf("release %s publishes no checksum for %s; refusing to install an unverified binary", rel.Tag, asset.Name)
