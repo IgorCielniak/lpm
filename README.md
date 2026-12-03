@@ -304,13 +304,16 @@ from the download cache.
   scriptlets are skipped.
 - Termux packages are built for Android's bionic libc and only run on Android; on Termux
   they are installed through `pkg`.
-- Gentoo binpkg maintainer phases (pkg_postinst) are not run, and `/var/db/pkg` is not
-  written; most programs do not need either.
+- Gentoo binpkg phases run with a small portage emulation (einfo, use, has_version,
+  ver_test, …); phases calling deeper portage internals may fail (the failure is reported,
+  the install goes on). Only pkg_postinst, pkg_prerm and pkg_postrm run (pkg_preinst
+  and pkg_config do not).
 - Source builds need bubblewrap or proot, and a build-store toolchain that can build the
   project; unusual build systems need `--with` or a manual `lpm shell <store>`.
 - Upgrades refuse to move a package to an older version (a stale or tampered mirror) unless
   `--allow-downgrade` is given.
-- Stores duplicate base libraries (a Debian store with python3 is ~130 MB).
+- Stores duplicate base libraries (a Debian store with python3 is ~130 MB); `lpm dedupe`
+  shares identical files between stores of the same distribution.
 - No AUR, Flatpak, AppImage, Nix or language package managers yet.
 
 ## Development

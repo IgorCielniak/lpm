@@ -72,6 +72,12 @@ after every transaction. `runtime/` holds the merged passwd/group bound at run t
 A non-nil `pending` journal marks an interrupted transaction; the next transaction
 re-installs whatever was not recorded.
 
+Gentoo has no maintainer scripts in its packages: the gentoo backend writes each package's
+`/var/db/pkg/CATEGORY/PF` (its metadata, `CONTENTS`, `COUNTER`) as files of the package,
+and turns the ebuild's pkg_postinst/pkg_prerm/pkg_postrm into bash scripts that define a
+small portage emulation, source the saved build environment and call the phase
+(internal/backend/gentoo/vdb.go).
+
 ## GitHub and source builds
 
 `cli/forge.go`: a forge spec resolves to a release (`forge.LatestRelease`). If

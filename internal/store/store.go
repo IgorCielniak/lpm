@@ -934,6 +934,13 @@ func upgradeArgs(backendName, phase, oldVer, newVer string) []string {
 		if phase == "pre-upgrade" || phase == "post-upgrade" {
 			return []string{newVer, oldVer}
 		}
+	case "gentoo": // REPLACED_BY_VERSION, REPLACING_VERSIONS
+		switch phase {
+		case "pre-remove":
+			return []string{newVer}
+		case "post-install":
+			return []string{oldVer}
+		}
 	}
 	return nil
 }

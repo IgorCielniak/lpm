@@ -317,7 +317,8 @@ func (Backend) VerifyPackage(ctx context.Context, env *backend.Env, src *config.
 	return nil
 }
 
-// Extract unpacks the image member (stripping its "image/" prefix).
+// Extract unpacks the image member (stripping its "image/" prefix), writes
+// the package's /var/db/pkg entry and returns its ebuild phases as scripts.
 func (Backend) Extract(env *backend.Env, src *config.Source, p *pkg.Package, file, root string) (*backend.Extracted, error) {
 	x := &archive.Extractor{Root: root}
 	x.Map = func(rel string) string {
@@ -327,8 +328,17 @@ func (Backend) Extract(env *backend.Env, src *config.Source, p *pkg.Package, fil
 		return strings.TrimPrefix(rel, "image/")
 	}
 	found := false
+	var md map[string][]byte
 	err := walk(file, func(name string, r io.Reader) error {
-		if !strings.HasPrefix(name, "image.tar") || strings.HasSuffix(name, ".sig") {
+		if strings.HasSuffix(name, ".sig") {
+			return nil
+		}
+		if strings.HasPrefix(name, "metadata.tar") {
+			var err error
+			md, err = archive.ReadTarFiles(r, func(n string) bool { return strings.HasPrefix(n, "metadata/") })
+			return err
+		}
+		if !strings.HasPrefix(name, "image.tar") {
 			return nil
 		}
 		found = true
@@ -340,5 +350,14 @@ func (Backend) Extract(env *backend.Env, src *config.Source, p *pkg.Package, fil
 	if !found {
 		return nil, fmt.Errorf("%s: no image in package", p.NV())
 	}
-	return &backend.Extracted{Entries: x.Entries, Skipped: x.Skipped}, nil
+	ex := &backend.Extracted{Entries: x.Entries, Skipped: x.Skipped}
+	if md != nil {
+		vdb, err := writeVDB(root, md, x.Entries)
+		if err != nil {
+			return nil, fmt.Errorf("%s: /var/db/pkg: %w", p.NV(), err)
+		}
+		ex.Entries = append(ex.Entries, vdb...)
+		ex.Scripts = ebuildScripts(md)
+	}
+	return ex, nil
 }
