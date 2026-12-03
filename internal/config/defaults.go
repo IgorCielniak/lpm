@@ -1,6 +1,6 @@
 package config
 
-import "github.com/IgorCielniak/lpm/internal/arch"
+import "github.com/IgorCielniak/getod/internal/arch"
 
 // DefaultSources returns the built-in source list for the given host.
 // Sources whose distro does not build for the host arch are disabled.

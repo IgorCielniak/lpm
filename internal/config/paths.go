@@ -6,9 +6,9 @@ import (
 	"strings"
 )
 
-// Paths holds every filesystem location lpm uses.
+// Paths holds every filesystem location getod uses.
 type Paths struct {
-	Config       string // directory with lpm.toml
+	Config       string // directory with getod.toml
 	Data         string // stores, db
 	Cache        string // downloads, parsed indexes
 	Bin          string // shim directory
@@ -19,9 +19,9 @@ type Paths struct {
 	TermuxPrefix string
 }
 
-// IsTermux reports whether lpm runs inside Termux on Android.
+// IsTermux reports whether getod runs inside Termux on Android.
 func IsTermux() bool {
-	if os.Getenv("LPM_FAKE_TERMUX") == "1" {
+	if os.Getenv("GETOD_FAKE_TERMUX") == "1" {
 		return true
 	}
 	if os.Getenv("TERMUX_VERSION") != "" {
@@ -33,11 +33,14 @@ func IsTermux() bool {
 // TermuxPrefix is Termux's usr prefix.
 const TermuxPrefix = "/data/data/com.termux/files/usr"
 
-// DefaultPaths resolves paths for the current environment. LPM_ROOT puts
+// DefaultPaths resolves paths for the current environment. GETOD_ROOT puts
 // everything under a single directory (used by tests and portable installs).
-func DefaultPaths() Paths {
+func DefaultPaths() Paths { return pathsFor("getod") }
+
+// pathsFor resolves the default locations for a program called name.
+func pathsFor(name string) Paths {
 	home, _ := os.UserHomeDir()
-	if r := os.Getenv("LPM_ROOT"); r != "" {
+	if r := os.Getenv("GETOD_ROOT"); r != "" {
 		r, _ = filepath.Abs(r)
 		return Paths{
 			Config: filepath.Join(r, "etc"), Data: filepath.Join(r, "data"), Cache: filepath.Join(r, "cache"),
@@ -48,22 +51,22 @@ func DefaultPaths() Paths {
 	if IsTermux() {
 		p := termuxPrefix()
 		return Paths{
-			Config: filepath.Join(p, "etc/lpm"), Data: filepath.Join(p, "var/lib/lpm"), Cache: filepath.Join(p, "var/cache/lpm"),
+			Config: filepath.Join(p, "etc", name), Data: filepath.Join(p, "var/lib", name), Cache: filepath.Join(p, "var/cache", name),
 			Bin: filepath.Join(p, "bin"), Apps: filepath.Join(p, "share/applications"), Icons: filepath.Join(p, "share/icons"),
 			Termux: true, TermuxPrefix: p,
 		}
 	}
-	if os.Geteuid() == 0 && os.Getenv("LPM_USER_MODE") == "" {
+	if os.Geteuid() == 0 && os.Getenv("GETOD_USER_MODE") == "" {
 		return Paths{
-			Config: "/etc/lpm", Data: "/var/lib/lpm", Cache: "/var/cache/lpm",
+			Config: "/etc/" + name, Data: "/var/lib/" + name, Cache: "/var/cache/" + name,
 			Bin: "/usr/local/bin", Apps: "/usr/local/share/applications", Icons: "/usr/local/share/icons",
 			Root: true,
 		}
 	}
 	return Paths{
-		Config: xdg("XDG_CONFIG_HOME", filepath.Join(home, ".config"), "lpm"),
-		Data:   xdg("XDG_DATA_HOME", filepath.Join(home, ".local/share"), "lpm"),
-		Cache:  xdg("XDG_CACHE_HOME", filepath.Join(home, ".cache"), "lpm"),
+		Config: xdg("XDG_CONFIG_HOME", filepath.Join(home, ".config"), name),
+		Data:   xdg("XDG_DATA_HOME", filepath.Join(home, ".local/share"), name),
+		Cache:  xdg("XDG_CACHE_HOME", filepath.Join(home, ".cache"), name),
 		Bin:    filepath.Join(home, ".local/bin"),
 		Apps:   xdg("XDG_DATA_HOME", filepath.Join(home, ".local/share"), "applications"),
 		Icons:  xdg("XDG_DATA_HOME", filepath.Join(home, ".local/share"), "icons"),
@@ -94,7 +97,7 @@ func (p Paths) Ensure() error {
 	return nil
 }
 
-func (p Paths) ConfigFile() string         { return filepath.Join(p.Config, "lpm.toml") }
+func (p Paths) ConfigFile() string         { return filepath.Join(p.Config, "getod.toml") }
 func (p Paths) StoresDir() string          { return filepath.Join(p.Data, "stores") }
 func (p Paths) StoreDir(src string) string { return filepath.Join(p.Data, "stores", src) }
 func (p Paths) DBFile() string             { return filepath.Join(p.Data, "db.json") }

@@ -10,26 +10,27 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/IgorCielniak/lpm/internal/export"
-	"github.com/IgorCielniak/lpm/internal/native"
-	"github.com/IgorCielniak/lpm/internal/ui"
+	"github.com/IgorCielniak/getod/internal/config"
+	"github.com/IgorCielniak/getod/internal/export"
+	"github.com/IgorCielniak/getod/internal/native"
+	"github.com/IgorCielniak/getod/internal/ui"
 )
 
 func init() {
 	register(&command{name: "setup", aliases: []string{"configure"}, lock: true,
 		args: "[--home DIR] [--bin DIR] [--export shim|symlink|alias] [--build-source SOURCE] [--command-not-found]",
-		help: `Change where lpm keeps things and how commands are exported
+		help: `Change where getod keeps things and how commands are exported
 
-  --home DIR       stores, cache and programs live under DIR (e.g. /opt/lpm). The directory
+  --home DIR       stores, cache and programs live under DIR (e.g. /opt/getod). The directory
                    is created (with sudo if needed) and owned by you; existing data is moved.
   --bin DIR        where exported commands go (default ~/.local/bin)
   --export MODE    shim    small scripts in the bin directory (default; works everywhere)
-                   symlink links to the lpm binary (or to a program), lpm dispatches on the name
+                   symlink links to the getod binary (or to a program), getod dispatches on the name
                    alias   shell aliases in a file sourced from ~/.bashrc, ~/.zshrc and fish
                            (interactive shells only; scripts will not see them)
   --build-source   store used for source builds (default: fedora, else alpine)
   --command-not-found
-                   suggest lpm packages when a command is missing (bash, zsh, fish)
+                   suggest getod packages when a command is missing (bash, zsh, fish)
 
 Without options it prints the current setup.`,
 		run: cmdSetup})
@@ -45,8 +46,10 @@ func init() {
 // MainArgv is the program entry: when invoked through a symlink with another
 // name (export_mode = symlink), it runs that exported command.
 func MainArgv(argv []string) int {
+	config.LegacyEnv()
 	base := filepath.Base(argv[0])
-	if base != "lpm" && !strings.HasPrefix(base, "lpm") && base != "main" && !strings.HasSuffix(base, ".test") {
+	// "lpm…": a binary installed before the rename and updated in place
+	if !strings.HasPrefix(base, "getod") && !strings.HasPrefix(base, "lpm") && base != "main" && !strings.HasSuffix(base, ".test") {
 		return multicall(base, argv[1:])
 	}
 	return Main(argv[1:])
@@ -61,7 +64,7 @@ func multicall(name string, args []string) int {
 	}
 	sh := a.Global.Shims[name]
 	if sh == nil {
-		ui.Error("lpm: %q is not a command lpm exported (see `lpm list`)", name)
+		ui.Error("getod: %q is not a command getod exported (see `getod list`)", name)
 		return 127
 	}
 	if sh.Path != "" {
@@ -130,7 +133,7 @@ func cmdSetup(a *App) error {
 				return err
 			}
 			for _, f := range files {
-				ui.Info("added a line to %s that loads lpm's aliases", f)
+				ui.Info("added a line to %s that loads getod's aliases", f)
 			}
 			sh, _ := export.AliasFiles(a.Cfg.Paths)
 			ui.Info("open a new shell (or `. %s`) to use them; aliases are not visible to scripts", sh)
@@ -213,7 +216,7 @@ func ensureOwnedDir(dir string) error {
 }
 
 func unixWritable(dir string) bool {
-	f, err := os.CreateTemp(dir, ".lpm-write-test")
+	f, err := os.CreateTemp(dir, ".getod-write-test")
 	if err != nil {
 		return false
 	}
@@ -228,8 +231,8 @@ func (a *App) moveHome(h string) error {
 	if err != nil {
 		return err
 	}
-	if os.Getenv("LPM_ROOT") != "" {
-		return errors.New("LPM_ROOT is set; unset it to configure a home directory")
+	if os.Getenv("GETOD_ROOT") != "" {
+		return errors.New("GETOD_ROOT is set; unset it to configure a home directory")
 	}
 	old := a.Cfg.Paths
 	if filepath.Clean(dst) == filepath.Clean(old.Data) {
@@ -271,7 +274,7 @@ func (a *App) moveHome(h string) error {
 	if _, err := os.Stat(filepath.Join(dst, "tools", "proot")); err == nil {
 		os.Remove(filepath.Join(dst, "tools", "proot"))
 		if err := a.ensureProot(); err != nil {
-			ui.Warn("proot wrapper: %v (run `lpm doctor --fix`)", err)
+			ui.Warn("proot wrapper: %v (run `getod doctor --fix`)", err)
 		}
 	}
 	export.RewriteShims(a.Global, a.Cfg.Paths)

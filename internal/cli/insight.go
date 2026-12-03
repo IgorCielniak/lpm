@@ -15,16 +15,16 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/IgorCielniak/lpm/internal/archive"
-	"github.com/IgorCielniak/lpm/internal/backend"
-	"github.com/IgorCielniak/lpm/internal/config"
-	"github.com/IgorCielniak/lpm/internal/fetch"
-	"github.com/IgorCielniak/lpm/internal/hostindex"
-	"github.com/IgorCielniak/lpm/internal/pkg"
-	"github.com/IgorCielniak/lpm/internal/solver"
-	"github.com/IgorCielniak/lpm/internal/store"
-	"github.com/IgorCielniak/lpm/internal/ui"
-	"github.com/IgorCielniak/lpm/internal/version"
+	"github.com/IgorCielniak/getod/internal/archive"
+	"github.com/IgorCielniak/getod/internal/backend"
+	"github.com/IgorCielniak/getod/internal/config"
+	"github.com/IgorCielniak/getod/internal/fetch"
+	"github.com/IgorCielniak/getod/internal/hostindex"
+	"github.com/IgorCielniak/getod/internal/pkg"
+	"github.com/IgorCielniak/getod/internal/solver"
+	"github.com/IgorCielniak/getod/internal/store"
+	"github.com/IgorCielniak/getod/internal/ui"
+	"github.com/IgorCielniak/getod/internal/version"
 )
 
 func init() {
@@ -42,7 +42,7 @@ func init() {
 		help: "Show a package's dependencies from the repository index (it need not be installed)\n\nFlat list of direct dependencies by default; --depth N follows them N levels (0 = all).\n--tree prints the whole tree; packages already shown are marked (*).",
 		run:  cmdDeps})
 	register(&command{name: "graph", args: "<[source:]package | source> [-o file.dot]",
-		help: "Print a Graphviz dependency graph of an installed package (or of a whole store)\n\nRender with e.g.  lpm graph jq | dot -Tsvg > jq.svg",
+		help: "Print a Graphviz dependency graph of an installed package (or of a whole store)\n\nRender with e.g.  getod graph jq | dot -Tsvg > jq.svg",
 		run:  cmdGraph})
 	register(&command{name: "compare", args: "<name>",
 		help: "Show a package's newest version in every synced source and on the host, side by side",
@@ -55,7 +55,7 @@ func init() {
 		help: "Show the disk usage of stores and their biggest packages", run: cmdDu})
 	register(&command{name: "stats", help: "Show counts, disk use and index ages", run: cmdStats})
 	register(&command{name: "diff", args: "<source> <generation> [generation]",
-		help: "Show packages added, removed and changed between two generations of a store\n\nThe second generation defaults to the current state (see `lpm generations <source>`).",
+		help: "Show packages added, removed and changed between two generations of a store\n\nThe second generation defaults to the current state (see `getod generations <source>`).",
 		run:  cmdDiff})
 	register(&command{name: "man", args: "[section] <command|package> [-w]",
 		help: "Show a man page shipped inside a store\n\nExported commands are looked up in their own store first. -w prints the page's path instead.",
@@ -109,7 +109,7 @@ func (a *App) findInstalled(sp Spec) ([]instHit, error) {
 
 func (a *App) oneArgSpec(usage string) (Spec, error) {
 	if len(a.Opts.Pos) != 1 {
-		return Spec{}, errors.New("usage: lpm " + usage)
+		return Spec{}, errors.New("usage: getod " + usage)
 	}
 	return a.spec(a.Opts.Pos[0])
 }
@@ -148,7 +148,7 @@ func cmdWhy(a *App) error {
 		}
 		chains := h.st.WhyChains(h.name)
 		if len(chains) == 0 {
-			fmt.Printf("%s is not needed by any explicitly installed package (an orphan: `lpm autoremove` removes it)\n", h.name)
+			fmt.Printf("%s is not needed by any explicitly installed package (an orphan: `getod autoremove` removes it)\n", h.name)
 			continue
 		}
 		limit := len(chains)
@@ -306,7 +306,7 @@ func (a *App) indexPackage(sp Spec) (*config.Source, *pkg.Package, error) {
 		if a.Cfg.Source(sp.Source) == nil {
 			return nil, nil, fmt.Errorf("unknown source %q", sp.Source)
 		}
-		return nil, nil, fmt.Errorf("no index for %s; run `lpm update %s`", sp.Source, sp.Source)
+		return nil, nil, fmt.Errorf("no index for %s; run `getod update %s`", sp.Source, sp.Source)
 	}
 	if sp.Source == "" {
 		// prefer the store the package is installed in
@@ -488,7 +488,7 @@ func printDepTree(w io.Writer, ix *pkg.Index, sch version.Scheme, p *pkg.Package
 
 func cmdGraph(a *App) error {
 	if len(a.Opts.Pos) != 1 {
-		return errors.New("usage: lpm graph <[source:]package | source> [-o file.dot]")
+		return errors.New("usage: getod graph <[source:]package | source> [-o file.dot]")
 	}
 	arg := a.Opts.Pos[0]
 	var st *store.Store
@@ -582,7 +582,7 @@ func writeDot(w io.Writer, st *store.Store, root string) (nodes, edges int) {
 
 func cmdCompare(a *App) error {
 	if len(a.Opts.Pos) != 1 {
-		return errors.New("usage: lpm compare <name>")
+		return errors.New("usage: getod compare <name>")
 	}
 	name := a.Opts.Pos[0]
 	srcs, err := a.syncedSources()
@@ -909,7 +909,7 @@ func diffStates(a, b map[string]*store.Installed) (added, removed, changed []gen
 
 func cmdDiff(a *App) error {
 	if len(a.Opts.Pos) < 2 || len(a.Opts.Pos) > 3 {
-		return errors.New("usage: lpm diff <source> <generation> [generation]")
+		return errors.New("usage: getod diff <source> <generation> [generation]")
 	}
 	s := a.Cfg.Source(a.Opts.Pos[0])
 	if s == nil || !store.Exists(a.Cfg.Paths, s.Name) {
@@ -925,11 +925,11 @@ func cmdDiff(a *App) error {
 		}
 		n, err := strconv.Atoi(arg)
 		if err != nil {
-			return nil, "", fmt.Errorf("invalid generation %q (see `lpm generations %s`)", arg, s.Name)
+			return nil, "", fmt.Errorf("invalid generation %q (see `getod generations %s`)", arg, s.Name)
 		}
 		gs, err := st.LoadGeneration(n)
 		if err != nil {
-			return nil, "", fmt.Errorf("%v (see `lpm generations %s`)", err, s.Name)
+			return nil, "", fmt.Errorf("%v (see `getod generations %s`)", err, s.Name)
 		}
 		return gs, strconv.Itoa(n), nil
 	}
@@ -1167,7 +1167,7 @@ func cmdMan(a *App) error {
 		section, pos = pos[0], pos[1:]
 	}
 	if len(pos) != 1 {
-		return errors.New("usage: lpm man [section] <command|package>")
+		return errors.New("usage: getod man [section] <command|package>")
 	}
 	sp, err := a.spec(pos[0])
 	if err != nil {
@@ -1256,7 +1256,7 @@ func cmdMan(a *App) error {
 // (through $PAGER on a terminal) when man is missing.
 func showManPage(name string, text []byte) error {
 	if manBin, err := exec.LookPath("man"); err == nil {
-		f, err := os.CreateTemp("", "lpm-man-*."+strings.NewReplacer("/", "_").Replace(name))
+		f, err := os.CreateTemp("", "getod-man-*."+strings.NewReplacer("/", "_").Replace(name))
 		if err != nil {
 			return err
 		}

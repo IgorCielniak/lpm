@@ -8,8 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/IgorCielniak/lpm/internal/archive"
-	"github.com/IgorCielniak/lpm/internal/pkg"
+	"github.com/IgorCielniak/getod/internal/archive"
+	"github.com/IgorCielniak/getod/internal/pkg"
 )
 
 var errStop = errors.New("stop")

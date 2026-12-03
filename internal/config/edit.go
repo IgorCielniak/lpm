@@ -8,7 +8,7 @@ import (
 	"strings"
 )
 
-// Editor changes lpm.toml as text so that the user's comments, ordering and
+// Editor changes getod.toml as text so that the user's comments, ordering and
 // layout survive: a changed key is rewritten in place (keeping its trailing
 // comment), a new key is added at the end of its table, and a removed source
 // takes only its own lines with it.

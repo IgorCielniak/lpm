@@ -11,7 +11,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/IgorCielniak/lpm/internal/version"
+	"github.com/IgorCielniak/getod/internal/version"
 )
 
 // Dep is a disjunction: any one alternative satisfies it.
@@ -30,7 +30,7 @@ type Package struct {
 	Name          string               `json:",omitempty"`
 	Version       string               `json:",omitempty"`
 	Arch          string               `json:",omitempty"`
-	Source        string               `json:",omitempty"` // lpm source name
+	Source        string               `json:",omitempty"` // getod source name
 	Repo          string               `json:",omitempty"` // component / repo inside the source
 	Description   string               `json:",omitempty"`
 	URL           string               `json:",omitempty"`
@@ -204,7 +204,7 @@ func LoadIndex(path string) (*Index, error) {
 	defer f.Close()
 	var ix Index
 	if err := gob.NewDecoder(f).Decode(&ix); err != nil {
-		return nil, fmt.Errorf("corrupt index %s: %w (run lpm update)", path, err)
+		return nil, fmt.Errorf("corrupt index %s: %w (run getod update)", path, err)
 	}
 	ix.Build()
 	return &ix, nil

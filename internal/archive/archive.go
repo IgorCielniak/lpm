@@ -198,10 +198,10 @@ var (
 )
 
 // externalXZ decompresses through the system's xz (liblzma is ~3x faster
-// than the pure-Go decoder) when it is installed. LPM_PURE_GO=1 disables it.
+// than the pure-Go decoder) when it is installed. GETOD_PURE_GO=1 disables it.
 func externalXZ(r io.Reader) (io.ReadCloser, bool) {
 	xzOnce.Do(func() {
-		if os.Getenv("LPM_PURE_GO") != "" {
+		if os.Getenv("GETOD_PURE_GO") != "" {
 			return
 		}
 		for _, n := range []string{"xz", "unxz"} {

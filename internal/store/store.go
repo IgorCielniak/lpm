@@ -17,16 +17,16 @@ import (
 	"sync"
 	"time"
 
-	"github.com/IgorCielniak/lpm/internal/archive"
-	"github.com/IgorCielniak/lpm/internal/backend"
-	"github.com/IgorCielniak/lpm/internal/config"
-	"github.com/IgorCielniak/lpm/internal/db"
-	"github.com/IgorCielniak/lpm/internal/fetch"
-	"github.com/IgorCielniak/lpm/internal/pkg"
-	"github.com/IgorCielniak/lpm/internal/runtime"
-	"github.com/IgorCielniak/lpm/internal/solver"
-	"github.com/IgorCielniak/lpm/internal/trace"
-	"github.com/IgorCielniak/lpm/internal/version"
+	"github.com/IgorCielniak/getod/internal/archive"
+	"github.com/IgorCielniak/getod/internal/backend"
+	"github.com/IgorCielniak/getod/internal/config"
+	"github.com/IgorCielniak/getod/internal/db"
+	"github.com/IgorCielniak/getod/internal/fetch"
+	"github.com/IgorCielniak/getod/internal/pkg"
+	"github.com/IgorCielniak/getod/internal/runtime"
+	"github.com/IgorCielniak/getod/internal/solver"
+	"github.com/IgorCielniak/getod/internal/trace"
+	"github.com/IgorCielniak/getod/internal/version"
 )
 
 // Installed is the record of one package in a store.
@@ -95,7 +95,7 @@ func Open(env *backend.Env, src *config.Source) (*Store, error) {
 		st.Packages = map[string]*Installed{}
 	}
 	s.State = st
-	// a state written by older lpm versions carries the file lists inline:
+	// a state written by older getod versions carries the file lists inline:
 	// keep them and move them to details.gob on the next save
 	for _, i := range st.Packages {
 		if i.Files != nil || i.Dirs != nil || i.Scripts != nil {
@@ -751,8 +751,8 @@ func (s *Store) restoreConffiles(saved map[string][]byte, newConf []string) {
 			continue
 		}
 		if _, err := os.Stat(p); err == nil {
-			os.Rename(p, p+".lpmnew")
-			s.Env.Warnf("%s: kept your modified %s; new version saved as %s.lpmnew", s.Src.Name, "/"+c, "/"+c)
+			os.Rename(p, p+".getodnew")
+			s.Env.Warnf("%s: kept your modified %s; new version saved as %s.getodnew", s.Src.Name, "/"+c, "/"+c)
 		}
 		os.WriteFile(p, b, 0o644)
 	}
@@ -815,7 +815,7 @@ func (s *Store) removeOne(name string, o ApplyOpts) error {
 		if h, ok := inst.Conffiles[f]; ok {
 			if p, err := archive.Resolve(s.Root, f); err == nil {
 				if cur := hashFile(p); cur != "" && cur != h {
-					os.Rename(p, p+".lpmsave")
+					os.Rename(p, p+".getodsave")
 					continue
 				}
 			}
@@ -859,7 +859,7 @@ func (s *Store) pruneDirs(dirs []string, self string, keep []string) {
 	}
 }
 
-// restoreSaved brings back config files saved as .lpmsave when the package
+// restoreSaved brings back config files saved as .getodsave when the package
 // was removed (dpkg keeps conffiles across remove/reinstall).
 func (s *Store) restoreSaved(conf []string) {
 	for _, c := range conf {
@@ -867,12 +867,12 @@ func (s *Store) restoreSaved(conf []string) {
 		if err != nil {
 			continue
 		}
-		if _, err := os.Stat(p + ".lpmsave"); err != nil {
+		if _, err := os.Stat(p + ".getodsave"); err != nil {
 			continue
 		}
-		os.Rename(p, p+".lpmnew")
-		os.Rename(p+".lpmsave", p)
-		s.Env.Warnf("%s: restored your saved /%s; the packaged version is /%s.lpmnew", s.Src.Name, c, c)
+		os.Rename(p, p+".getodnew")
+		os.Rename(p+".getodsave", p)
+		s.Env.Warnf("%s: restored your saved /%s; the packaged version is /%s.getodnew", s.Src.Name, c, c)
 	}
 }
 
@@ -950,7 +950,7 @@ func (s *Store) runScripts(scripts []backend.Script, phase string, args []string
 				continue
 			}
 		}
-		dir := filepath.Join(s.Root, "var/lib/lpm/scripts")
+		dir := filepath.Join(s.Root, "var/lib/getod/scripts")
 		os.MkdirAll(dir, 0o755)
 		name := fmt.Sprintf("%s.%d", phase, time.Now().UnixNano())
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o755); err != nil {
@@ -963,7 +963,7 @@ func (s *Store) runScripts(scripts []backend.Script, phase string, args []string
 			scArgs = append([]string{}, sc.Args...)
 			scArgs[3] = "yes"
 		}
-		argv := append([]string{"/var/lib/lpm/scripts/" + name}, scArgs...)
+		argv := append([]string{"/var/lib/getod/scripts/" + name}, scArgs...)
 		argv = append(argv, extra...)
 		var out strings.Builder
 		pw := newPipeWriter(&out)
@@ -1037,8 +1037,8 @@ func (s *Store) ensureLocales(run func(argv ...string)) {
 		}
 	}
 	// localedef needs gzip for compressed charmaps; stores may lack it, so
-	// lpm decompresses the charmap itself
-	charmap := "/var/tmp/lpm-charmap-UTF-8"
+	// getod decompresses the charmap itself
+	charmap := "/var/tmp/getod-charmap-UTF-8"
 	host := filepath.Join(s.Root, strings.TrimPrefix(charmap, "/"))
 	for dir, src := range want {
 		if fileExists(filepath.Join(s.Root, "usr/lib/locale", dir, "LC_CTYPE")) || !fileExists(filepath.Join(s.Root, "usr/share/i18n/locales", src[0])) {

@@ -8,19 +8,19 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/IgorCielniak/lpm/internal/backend"
-	"github.com/IgorCielniak/lpm/internal/config"
-	"github.com/IgorCielniak/lpm/internal/fetch"
+	"github.com/IgorCielniak/getod/internal/backend"
+	"github.com/IgorCielniak/getod/internal/config"
+	"github.com/IgorCielniak/getod/internal/fetch"
 )
 
 // TestSignaturesInCache verifies every cached package of the stores in
-// $LPM_SIGROOT, and that a tampered copy is rejected.
+// $GETOD_SIGROOT, and that a tampered copy is rejected.
 func TestSignaturesInCache(t *testing.T) {
-	root := os.Getenv("LPM_SIGROOT")
+	root := os.Getenv("GETOD_SIGROOT")
 	if root == "" {
-		t.Skip("set LPM_SIGROOT to an LPM_ROOT with cached packages")
+		t.Skip("set GETOD_SIGROOT to a GETOD_ROOT with cached packages")
 	}
-	t.Setenv("LPM_ROOT", root)
+	t.Setenv("GETOD_ROOT", root)
 	cfg, err := config.Load()
 	if err != nil {
 		t.Fatal(err)

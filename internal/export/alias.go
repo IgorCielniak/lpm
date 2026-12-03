@@ -7,24 +7,24 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/IgorCielniak/lpm/internal/config"
-	"github.com/IgorCielniak/lpm/internal/db"
+	"github.com/IgorCielniak/getod/internal/config"
+	"github.com/IgorCielniak/getod/internal/db"
 )
 
 // IsAlias reports whether an export runs a command under another name
-// (`lpm alias`).
+// (`getod alias`).
 func IsAlias(s *db.Shim) bool { return s.Name != s.Target }
 
 // Alias exports target (a store command, or a host program when target.Path
 // is set) as name, in the given export mode. It refuses to replace another
-// export, a file lpm did not create or (without force) a host command.
+// export, a file getod did not create or (without force) a host command.
 // The alias belongs to target's package: removing that package removes it.
 func Alias(g *db.Global, p config.Paths, mode, name string, target db.Shim, force bool) error {
 	if name == "" || name == "." || name == ".." || filepath.Base(name) != name {
 		return fmt.Errorf("invalid command name %q", name)
 	}
-	if strings.HasPrefix(name, "lpm") { // the multicall binary treats lpm* as itself
-		return fmt.Errorf("alias names cannot start with \"lpm\"")
+	if strings.HasPrefix(name, "getod") || strings.HasPrefix(name, "lpm") { // the multicall binary treats these as itself
+		return fmt.Errorf("alias names cannot start with \"getod\" or \"lpm\"")
 	}
 	mode = Mode(mode)
 	path := filepath.Join(p.Bin, name)
@@ -36,7 +36,7 @@ func Alias(g *db.Global, p config.Paths, mode, name string, target db.Shim, forc
 		return fmt.Errorf("%s is already exported from %s:%s (use --force to replace it)", name, old.Source, old.Package)
 	}
 	if _, err := os.Lstat(path); err == nil && !owned(g, name, path) {
-		return fmt.Errorf("%s exists and was not created by lpm", path)
+		return fmt.Errorf("%s exists and was not created by getod", path)
 	}
 	if !force {
 		if host := hostCommand(name, p.Bin); host != "" {
@@ -65,7 +65,7 @@ func Unalias(g *db.Global, p config.Paths, name string) error {
 	sh := g.Shims[name]
 	if sh == nil || !IsAlias(sh) {
 		if sh != nil {
-			return fmt.Errorf("%s is not an alias but a command exported from %s:%s (see `lpm unexport`)", name, sh.Source, sh.Package)
+			return fmt.Errorf("%s is not an alias but a command exported from %s:%s (see `getod unexport`)", name, sh.Source, sh.Package)
 		}
 		return fmt.Errorf("no alias %q", name)
 	}

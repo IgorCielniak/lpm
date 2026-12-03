@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/IgorCielniak/lpm/internal/config"
+	"github.com/IgorCielniak/getod/internal/config"
 )
 
 func TestInstalledList(t *testing.T) {

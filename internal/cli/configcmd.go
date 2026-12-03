@@ -11,35 +11,35 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/IgorCielniak/lpm/internal/backend"
-	"github.com/IgorCielniak/lpm/internal/config"
-	"github.com/IgorCielniak/lpm/internal/export"
-	"github.com/IgorCielniak/lpm/internal/fetch"
-	"github.com/IgorCielniak/lpm/internal/store"
-	"github.com/IgorCielniak/lpm/internal/ui"
+	"github.com/IgorCielniak/getod/internal/backend"
+	"github.com/IgorCielniak/getod/internal/config"
+	"github.com/IgorCielniak/getod/internal/export"
+	"github.com/IgorCielniak/getod/internal/fetch"
+	"github.com/IgorCielniak/getod/internal/store"
+	"github.com/IgorCielniak/getod/internal/ui"
 )
 
 func init() {
 	register(&command{name: "config", lock: true, args: "[list | get <key> | set <key> <value> | unset <key> | path]",
-		help: `Show or change settings in lpm.toml without opening the file
+		help: `Show or change settings in getod.toml without opening the file
 
-  lpm config                    every setting with its effective value
-  lpm config get parallel
-  lpm config set parallel 8
-  lpm config set auto_update_age 7d
-  lpm config unset proxy        back to the default
+  getod config                    every setting with its effective value
+  getod config get parallel
+  getod config set parallel 8
+  getod config set auto_update_age 7d
+  getod config unset proxy        back to the default
 
 Values are checked before the file is written; comments and the rest of the file are kept.
-home, bin_dir and export_mode are better changed with ` + "`lpm setup`" + `, which also moves
+home, bin_dir and export_mode are better changed with ` + "`getod setup`" + `, which also moves
 existing data (set them here with --force).`,
 		run: cmdConfig})
 	register(&command{name: "prefer", lock: true, args: "[<package> <source|native> | --clear <package>]",
 		help: `Pin a package to a source when it is installed by bare name
 
-  lpm prefer python3 debian     lpm install python3 now means debian:python3
-  lpm prefer htop native        always use the host package manager for htop
-  lpm prefer --clear python3
-  lpm prefer                    list preferences
+  getod prefer python3 debian     getod install python3 now means debian:python3
+  getod prefer htop native        always use the host package manager for htop
+  getod prefer --clear python3
+  getod prefer                    list preferences
 
 An explicit source:name, -s, --native or --foreign on the command line still wins.`,
 		run: cmdPrefer})
@@ -54,11 +54,11 @@ func cmdConfig(a *App) error {
 	}
 	def := func() (*config.SettingDef, error) {
 		if len(args) == 0 {
-			return nil, fmt.Errorf("usage: lpm config %s <key>", sub)
+			return nil, fmt.Errorf("usage: getod config %s <key>", sub)
 		}
 		d := config.LookupSetting(args[0])
 		if d == nil {
-			return nil, fmt.Errorf("unknown setting %q (see `lpm config list`)", args[0])
+			return nil, fmt.Errorf("unknown setting %q (see `getod config list`)", args[0])
 		}
 		return d, nil
 	}
@@ -96,7 +96,7 @@ func cmdConfig(a *App) error {
 			return err
 		}
 		if len(args) != 2 {
-			return fmt.Errorf("usage: lpm config set %s <value>", d.Key)
+			return fmt.Errorf("usage: getod config set %s <value>", d.Key)
 		}
 		lit, err := d.Literal(args[1])
 		if err != nil {
@@ -147,11 +147,11 @@ func (a *App) checkSetting(key, val string) error {
 	case "home", "bin_dir":
 		if !force {
 			flag := map[string]string{"home": "--home", "bin_dir": "--bin"}[key]
-			return fmt.Errorf("use `lpm setup %s DIR`, which also moves existing data (or --force to only change the setting)", flag)
+			return fmt.Errorf("use `getod setup %s DIR`, which also moves existing data (or --force to only change the setting)", flag)
 		}
 	case "export_mode":
 		if !force && len(a.Global.Shims) > 0 {
-			return errors.New("use `lpm setup --export MODE`, which also converts existing exports (or --force to only change the setting)")
+			return errors.New("use `getod setup --export MODE`, which also converts existing exports (or --force to only change the setting)")
 		}
 	case "build_source":
 		if val != "" && a.Cfg.Source(val) == nil {
@@ -170,7 +170,7 @@ func cmdPrefer(a *App) error {
 			names = append([]string{c}, names...)
 		}
 		if len(names) == 0 {
-			return errors.New("usage: lpm prefer --clear <package>")
+			return errors.New("usage: getod prefer --clear <package>")
 		}
 		return a.Cfg.Edit(func(e *config.Editor) error {
 			for _, n := range names {
@@ -201,7 +201,7 @@ func cmdPrefer(a *App) error {
 		if src != "native" {
 			s := a.Cfg.Source(src)
 			if s == nil {
-				return fmt.Errorf("unknown source %q (see `lpm sources`)", src)
+				return fmt.Errorf("unknown source %q (see `getod sources`)", src)
 			}
 			if ix, err := a.Index(src); err == nil && !ix.HasName(name) && len(ix.Providers(name)) == 0 {
 				ui.Warn("%s has no package %s (yet)", src, name)
@@ -210,13 +210,13 @@ func cmdPrefer(a *App) error {
 		if err := a.Cfg.Edit(func(e *config.Editor) error { e.Set("prefer", name, config.Literal(src)); return nil }); err != nil {
 			return err
 		}
-		ui.Info("lpm install %s → %s:%s", name, src, name)
+		ui.Info("getod install %s → %s:%s", name, src, name)
 		return nil
 	}
-	return errors.New("usage: lpm prefer <package> <source|native> | --clear <package>")
+	return errors.New("usage: getod prefer <package> <source|native> | --clear <package>")
 }
 
-// applyPrefer routes a bare name to its preferred source (`lpm prefer`).
+// applyPrefer routes a bare name to its preferred source (`getod prefer`).
 // Explicit choices on the command line win.
 func (a *App) applyPrefer(sp *Spec, forceNative bool) {
 	if sp.Source != "" || forceNative || a.Opts.Value("s", "source") != "" {
@@ -227,7 +227,7 @@ func (a *App) applyPrefer(sp *Spec, forceNative bool) {
 		return
 	}
 	if p != "native" && a.Cfg.Source(p) == nil {
-		ui.Warn("preferred source %q of %s does not exist; ignoring (lpm prefer --clear %s)", p, sp.Name, sp.Name)
+		ui.Warn("preferred source %q of %s does not exist; ignoring (getod prefer --clear %s)", p, sp.Name, sp.Name)
 		return
 	}
 	sp.Source = p
@@ -236,12 +236,12 @@ func (a *App) applyPrefer(sp *Spec, forceNative bool) {
 // ---------------------------------------------------------------- network
 
 // newFetch builds the download client from the network settings, --offline
-// and LPM_OFFLINE=1.
+// and GETOD_OFFLINE=1.
 func newFetch(cfg *config.Config, fl *Flags) *fetch.Client {
 	f := fetch.New()
 	s := &cfg.Settings
 	f.Retries = s.Retries
-	f.Offline = s.Offline || fl.Bool("offline") || os.Getenv("LPM_OFFLINE") == "1"
+	f.Offline = s.Offline || fl.Bool("offline") || os.Getenv("GETOD_OFFLINE") == "1"
 	if s.Proxy != "" {
 		if err := f.SetProxy(s.Proxy); err != nil {
 			ui.Warn("%v", err)
@@ -315,35 +315,35 @@ func (a *App) refreshStaleStores() {
 
 // ---------------------------------------------------------------- plugins
 
-// runPlugin runs `lpm-<name>` from PATH (git style) in place of lpm.
+// runPlugin runs `getod-<name>` from PATH (git style) in place of getod.
 func runPlugin(name string, args []string) int {
 	if name == "" || strings.HasPrefix(name, "-") || strings.ContainsAny(name, "/\\") {
-		ui.Error("unknown command %q (see `lpm help`)", name)
+		ui.Error("unknown command %q (see `getod help`)", name)
 		return 2
 	}
-	path, err := exec.LookPath("lpm-" + name)
+	path, err := exec.LookPath("getod-" + name)
 	if err != nil {
-		ui.Error("unknown command %q (see `lpm help`)", name)
+		ui.Error("unknown command %q (see `getod help`)", name)
 		return 2
 	}
 	env := os.Environ()
 	set := func(k, v string) { env = append(env, k+"="+v) }
-	set("LPM_BIN", export.Exe())
-	set("LPM_VERSION", Version)
+	set("GETOD_BIN", export.Exe())
+	set("GETOD_VERSION", Version)
 	if cfg, err := config.Load(); err == nil {
-		set("LPM_CONFIG", cfg.Paths.ConfigFile())
-		set("LPM_DATA", cfg.Paths.Data)
-		set("LPM_CACHE", cfg.Paths.Cache)
-		set("LPM_BIN_DIR", cfg.Paths.Bin)
+		set("GETOD_CONFIG", cfg.Paths.ConfigFile())
+		set("GETOD_DATA", cfg.Paths.Data)
+		set("GETOD_CACHE", cfg.Paths.Cache)
+		set("GETOD_BIN_DIR", cfg.Paths.Bin)
 	}
-	if err := syscall.Exec(path, append([]string{"lpm-" + name}, args...), env); err != nil {
+	if err := syscall.Exec(path, append([]string{"getod-" + name}, args...), env); err != nil {
 		ui.Error("%s: %v", path, err)
 		return 126
 	}
 	return 0
 }
 
-// plugins lists the lpm-* commands on PATH (name → path).
+// plugins lists the getod-* commands on PATH (name → path).
 func plugins() map[string]string {
 	out := map[string]string{}
 	for _, d := range filepath.SplitList(os.Getenv("PATH")) {
@@ -353,12 +353,13 @@ func plugins() map[string]string {
 		}
 		for _, e := range ents {
 			n := e.Name()
-			if !strings.HasPrefix(n, "lpm-") || len(n) == 4 || out[n[4:]] != "" || findCommand(n[4:]) != nil {
+			sub, ok := strings.CutPrefix(n, "getod-")
+			if !ok || sub == "" || out[sub] != "" || findCommand(sub) != nil {
 				continue
 			}
 			p := filepath.Join(d, n)
 			if fi, err := os.Stat(p); err == nil && !fi.IsDir() && fi.Mode()&0o111 != 0 {
-				out[n[4:]] = p
+				out[sub] = p
 			}
 		}
 	}
@@ -375,7 +376,7 @@ func printPlugins() {
 		names = append(names, n)
 	}
 	sort.Strings(names)
-	fmt.Print("\nPlugins (lpm-* on PATH):\n")
+	fmt.Print("\nPlugins (getod-* on PATH):\n")
 	for _, n := range names {
 		fmt.Printf("  %-12s %s\n", n, ui.Dim(ps[n]))
 	}

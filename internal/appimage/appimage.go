@@ -1,5 +1,5 @@
 // Package appimage installs AppImages: single-file applications made of an
-// ELF runtime followed by a squashfs image. lpm keeps the file (mounted with
+// ELF runtime followed by a squashfs image. getod keeps the file (mounted with
 // FUSE when run) or, when FUSE cannot work, unpacks it once and runs AppRun
 // directly, which also starts faster.
 package appimage

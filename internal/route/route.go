@@ -7,7 +7,7 @@ import (
 	"path"
 	"strings"
 
-	"github.com/IgorCielniak/lpm/internal/pkg"
+	"github.com/IgorCielniak/getod/internal/pkg"
 )
 
 // Decision explains a routing choice.

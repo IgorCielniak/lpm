@@ -11,12 +11,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/IgorCielniak/lpm/internal/archive"
-	"github.com/IgorCielniak/lpm/internal/backend"
-	"github.com/IgorCielniak/lpm/internal/config"
-	"github.com/IgorCielniak/lpm/internal/fetch"
-	"github.com/IgorCielniak/lpm/internal/pkg"
-	"github.com/IgorCielniak/lpm/internal/version"
+	"github.com/IgorCielniak/getod/internal/archive"
+	"github.com/IgorCielniak/getod/internal/backend"
+	"github.com/IgorCielniak/getod/internal/config"
+	"github.com/IgorCielniak/getod/internal/fetch"
+	"github.com/IgorCielniak/getod/internal/pkg"
+	"github.com/IgorCielniak/getod/internal/version"
 )
 
 // fake backend: packages are plain tars; a member "CONFFILES" lists conffiles.
@@ -56,7 +56,7 @@ type fixture struct {
 }
 
 func newFixture(t *testing.T) *fixture {
-	t.Setenv("LPM_ROOT", t.TempDir())
+	t.Setenv("GETOD_ROOT", t.TempDir())
 	p := config.DefaultPaths()
 	p.Ensure()
 	fc := fetch.New()
@@ -167,8 +167,8 @@ func TestStoreLifecycle(t *testing.T) {
 	if v, _ := f.read(st, "etc/app.conf"); v != "mine" {
 		t.Errorf("user conffile overwritten: %q", v)
 	}
-	if v, _ := f.read(st, "etc/app.conf.lpmnew"); v != "default2" {
-		t.Errorf("new conffile not saved as .lpmnew: %q", v)
+	if v, _ := f.read(st, "etc/app.conf.getodnew"); v != "default2" {
+		t.Errorf("new conffile not saved as .getodnew: %q", v)
 	}
 	if len(st.State.Packages["app"].Files) == 0 || st.State.Generation != 2 {
 		t.Fatalf("state: %+v gen %d", st.State.Packages["app"], st.State.Generation)
@@ -202,8 +202,8 @@ func TestStoreLifecycle(t *testing.T) {
 	if v, _ := f.read(st, "usr/bin/shared"); v != "from-other" {
 		t.Errorf("file owned by another package was removed: %q", v)
 	}
-	if v, _ := f.read(st, "etc/app.conf.lpmsave"); v != "mine" {
-		t.Errorf("modified conffile not kept as .lpmsave: %q", v)
+	if v, _ := f.read(st, "etc/app.conf.getodsave"); v != "mine" {
+		t.Errorf("modified conffile not kept as .getodsave: %q", v)
 	}
 	if _, err := os.Stat(filepath.Join(st.Root, "usr/share/app")); err == nil {
 		t.Error("empty directory not removed")

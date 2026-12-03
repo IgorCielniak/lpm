@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/IgorCielniak/lpm/internal/archive"
+	"github.com/IgorCielniak/getod/internal/archive"
 )
 
 const primary = `<?xml version="1.0" encoding="UTF-8"?>

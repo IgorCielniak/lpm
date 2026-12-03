@@ -5,12 +5,12 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/IgorCielniak/lpm/internal/arch"
+	"github.com/IgorCielniak/getod/internal/arch"
 )
 
 func TestRoundTrip(t *testing.T) {
 	dir := t.TempDir()
-	t.Setenv("LPM_ROOT", dir)
+	t.Setenv("GETOD_ROOT", dir)
 	c, err := Load()
 	if err != nil {
 		t.Fatal(err)
@@ -100,7 +100,7 @@ func TestPortableURLs(t *testing.T) {
 		{arch.AArch64, "http://ports.ubuntu.com/ubuntu-ports", "https://repo-default.voidlinux.org/current/aarch64",
 			"https://distfiles.gentoo.org/releases/arm64/binpackages/23.0/arm64", "https://download.opensuse.org/ports/aarch64/tumbleweed/repo/oss"},
 	} {
-		t.Setenv("LPM_ARCH", string(c.a))
+		t.Setenv("GETOD_ARCH", string(c.a))
 		got := map[string]string{}
 		for _, s := range DefaultSources(c.a, false) {
 			got[s.Name] = s.Expand(s.URL, "")

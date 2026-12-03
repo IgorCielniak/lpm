@@ -9,7 +9,7 @@ import (
 	"strings"
 )
 
-// Arch is lpm's canonical architecture name.
+// Arch is getod's canonical architecture name.
 type Arch string
 
 const (
@@ -70,9 +70,9 @@ func Parse(s string) Arch {
 	return Unknown
 }
 
-// Host returns the architecture of the running machine. LPM_ARCH overrides it.
+// Host returns the architecture of the running machine. GETOD_ARCH overrides it.
 func Host() Arch {
-	if v := os.Getenv("LPM_ARCH"); v != "" {
+	if v := os.Getenv("GETOD_ARCH"); v != "" {
 		return Parse(v)
 	}
 	switch runtime.GOARCH {

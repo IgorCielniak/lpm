@@ -7,13 +7,13 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/IgorCielniak/lpm/internal/config"
-	"github.com/IgorCielniak/lpm/internal/export"
-	"github.com/IgorCielniak/lpm/internal/fetch"
-	"github.com/IgorCielniak/lpm/internal/forge"
-	"github.com/IgorCielniak/lpm/internal/store"
-	"github.com/IgorCielniak/lpm/internal/ui"
-	"github.com/IgorCielniak/lpm/internal/version"
+	"github.com/IgorCielniak/getod/internal/config"
+	"github.com/IgorCielniak/getod/internal/export"
+	"github.com/IgorCielniak/getod/internal/fetch"
+	"github.com/IgorCielniak/getod/internal/forge"
+	"github.com/IgorCielniak/getod/internal/store"
+	"github.com/IgorCielniak/getod/internal/ui"
+	"github.com/IgorCielniak/getod/internal/version"
 )
 
 func init() {
@@ -24,7 +24,7 @@ func init() {
 	register(&command{name: "autoremove", lock: true, args: "[-s source]",
 		help: "Remove dependencies no explicitly installed package needs", run: cmdAutoremove})
 	register(&command{name: "upgrade", aliases: []string{"up", "u"}, lock: true, args: "[source...] [--no-native] [--native-only] [--download-only] [-n] [-y]",
-		help: "Upgrade packages in every store and (with --native or by default) the host system\n\nRun `lpm update` first to fetch new indexes; --refresh does both.",
+		help: "Upgrade packages in every store and (with --native or by default) the host system\n\nRun `getod update` first to fetch new indexes; --refresh does both.",
 		run:  cmdUpgrade})
 }
 
@@ -64,7 +64,7 @@ func (a *App) storeOf(sp Spec) (*store.Store, error) {
 
 func cmdRemove(a *App) error {
 	if len(a.Opts.Pos) == 0 {
-		return errors.New("usage: lpm remove <package...>")
+		return errors.New("usage: getod remove <package...>")
 	}
 	byStore := map[string][]string{}
 	stores := map[string]*store.Store{}
@@ -74,7 +74,7 @@ func cmdRemove(a *App) error {
 			if kind == "aur" {
 				rec := a.Global.AUR[name]
 				if rec == nil {
-					return fmt.Errorf("%s was not built from the AUR by lpm", name)
+					return fmt.Errorf("%s was not built from the AUR by getod", name)
 				}
 				arg = rec.Store + ":" + name // an AUR package lives in its Arch store
 			} else if key := a.extProgramKey(kind, name); key != "" {
@@ -112,8 +112,8 @@ func cmdRemove(a *App) error {
 				continue
 			}
 			if d := a.Native(); d.Manager != nil && d.Manager.IsInstalled(sp.Name) {
-				// lpm did not install it: touching the host system needs an explicit request
-				return fmt.Errorf("%s was not installed by lpm (it belongs to %s); remove it with `lpm remove native:%s` if you really mean to", sp.Name, d.Manager.Name, sp.Name)
+				// getod did not install it: touching the host system needs an explicit request
+				return fmt.Errorf("%s was not installed by getod (it belongs to %s); remove it with `getod remove native:%s` if you really mean to", sp.Name, d.Manager.Name, sp.Name)
 			}
 			return fmt.Errorf("%s is not installed", sp.Name)
 		}
@@ -168,7 +168,7 @@ func cmdRemove(a *App) error {
 			return err
 		}
 		if len(t.st.State.Packages) > 0 && onlyBase(t.st) && !ui.Quiet {
-			ui.Info("%s store only holds base packages now; `lpm destroy %s` frees the space", t.st.Src.Name, t.st.Src.Name)
+			ui.Info("%s store only holds base packages now; `getod destroy %s` frees the space", t.st.Src.Name, t.st.Src.Name)
 		}
 	}
 	if err := a.saveGlobal(); err != nil {
@@ -345,7 +345,7 @@ func cmdUpgrade(a *App) error {
 				return fmt.Errorf("%s: %w", st.Src.Name, err)
 			}
 			if a.Opts.Bool("download-only") {
-				ui.Info("%s: downloaded %d packages; `lpm upgrade` installs them from the cache", st.Src.Name, len(plan.Install))
+				ui.Info("%s: downloaded %d packages; `getod upgrade` installs them from the cache", st.Src.Name, len(plan.Install))
 				continue
 			}
 			// refresh exports (new commands may appear)

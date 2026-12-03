@@ -6,14 +6,14 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/IgorCielniak/lpm/internal/config"
-	"github.com/IgorCielniak/lpm/internal/db"
+	"github.com/IgorCielniak/getod/internal/config"
+	"github.com/IgorCielniak/getod/internal/db"
 )
 
 func TestRewriteDesktop(t *testing.T) {
 	in := "[Desktop Entry]\nName=Foot\nExec=foot --server\nTryExec=foot\nDBusActivatable=true\n"
-	out := rewriteDesktop(in, "/opt/my apps/lpm", "alpine")
-	if !strings.Contains(out, `Exec="/opt/my apps/lpm" __exec alpine foot --server`) {
+	out := rewriteDesktop(in, "/opt/my apps/getod", "alpine")
+	if !strings.Contains(out, `Exec="/opt/my apps/getod" __exec alpine foot --server`) {
 		t.Errorf("exec not rewritten/quoted:\n%s", out)
 	}
 	if strings.Contains(out, "TryExec") || !strings.Contains(out, "Name=Foot (alpine)") || !strings.Contains(out, "DBusActivatable=false") {
@@ -29,8 +29,8 @@ func TestCommands(t *testing.T) {
 }
 
 func TestShimScript(t *testing.T) {
-	s := ShimScript("/a b/lpm", "arch", "jq", "it's")
-	if !strings.Contains(s, `exec '/a b/lpm' __exec 'arch' 'it'\''s' "$@"`) {
+	s := ShimScript("/a b/getod", "arch", "jq", "it's")
+	if !strings.Contains(s, `exec '/a b/getod' __exec 'arch' 'it'\''s' "$@"`) {
 		t.Fatalf("%s", s)
 	}
 }

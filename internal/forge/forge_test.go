@@ -3,7 +3,7 @@ package forge
 import (
 	"testing"
 
-	"github.com/IgorCielniak/lpm/internal/arch"
+	"github.com/IgorCielniak/getod/internal/arch"
 )
 
 func TestParse(t *testing.T) {

@@ -9,12 +9,12 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/IgorCielniak/lpm/internal/archive"
-	"github.com/IgorCielniak/lpm/internal/export"
-	"github.com/IgorCielniak/lpm/internal/fetch"
-	"github.com/IgorCielniak/lpm/internal/solver"
-	"github.com/IgorCielniak/lpm/internal/store"
-	"github.com/IgorCielniak/lpm/internal/ui"
+	"github.com/IgorCielniak/getod/internal/archive"
+	"github.com/IgorCielniak/getod/internal/export"
+	"github.com/IgorCielniak/getod/internal/fetch"
+	"github.com/IgorCielniak/getod/internal/solver"
+	"github.com/IgorCielniak/getod/internal/store"
+	"github.com/IgorCielniak/getod/internal/ui"
 )
 
 func init() {
@@ -51,7 +51,7 @@ it a dependency that autoremove deletes once nothing needs it.`,
 
 The package files come from the cache or are downloaded again; maintainer
 scripts run as for an upgrade to the same version. Modified config files are
-kept (the packaged copy is saved as .lpmnew).`,
+kept (the packaged copy is saved as .getodnew).`,
 		run: cmdReinstall})
 	valueFlags["keep"] = true
 }
@@ -199,7 +199,7 @@ func cmdVerify(a *App) error {
 			fmt.Printf("%s:%s\t%s\t/%s\n", t.st.Src.Name, is.Package, kind, is.Path)
 		}
 		if t.st.State.Pending != nil {
-			ui.Warn("%s: a transaction was interrupted; run `lpm repair %s`", t.st.Src.Name, t.st.Src.Name)
+			ui.Warn("%s: a transaction was interrupted; run `getod repair %s`", t.st.Src.Name, t.st.Src.Name)
 		}
 	}
 	summary := fmt.Sprintf("checked %s (%d paths) in %s", nOf(pkgs, "package"), paths, nOf(len(ts), "store"))
@@ -223,9 +223,9 @@ func cmdVerify(a *App) error {
 	}
 	ui.Info("%s: %s in %s", summary, nOf(serious, "problem"), nOf(n, "package"))
 	if len(specs) > 8 {
-		ui.Info("restore them with `lpm repair %s`", strings.Join(sortedKeys(broken), " | "))
+		ui.Info("restore them with `getod repair %s`", strings.Join(sortedKeys(broken), " | "))
 	} else {
-		ui.Info("restore them with `lpm reinstall %s`", strings.Join(specs, " "))
+		ui.Info("restore them with `getod reinstall %s`", strings.Join(specs, " "))
 	}
 	return &exitError{code: 1}
 }
@@ -259,11 +259,11 @@ func cmdCheck(a *App) error {
 		}
 		problems += len(unmet) + len(conflicts)
 		if st.State.Pending != nil {
-			ui.Warn("%s: a transaction was interrupted; run `lpm repair %s`", st.Src.Name, st.Src.Name)
+			ui.Warn("%s: a transaction was interrupted; run `getod repair %s`", st.Src.Name, st.Src.Name)
 		}
 	}
 	if problems > 0 {
-		ui.Info("%s in %s; `lpm install SOURCE:PKG` adds a missing dependency, `lpm upgrade SOURCE` re-resolves the store", nOf(problems, "problem"), nOf(len(stores), "store"))
+		ui.Info("%s in %s; `getod install SOURCE:PKG` adds a missing dependency, `getod upgrade SOURCE` re-resolves the store", nOf(problems, "problem"), nOf(len(stores), "store"))
 		return &exitError{code: 1}
 	}
 	ui.Info("%s consistent", nOf(len(stores), "store"))
@@ -423,7 +423,7 @@ func genRanges(l []int) string {
 func cmdMark(a *App) error {
 	exp, dep := a.Opts.Bool("explicit"), a.Opts.Bool("dep", "dependency", "auto")
 	if len(a.Opts.Pos) == 0 || exp == dep {
-		return errors.New("usage: lpm mark <package...> --explicit|--dep")
+		return errors.New("usage: getod mark <package...> --explicit|--dep")
 	}
 	ts, err := a.packageTargets(a.Opts.Pos)
 	if err != nil {
@@ -444,7 +444,7 @@ func cmdMark(a *App) error {
 		}
 	}
 	if dep {
-		ui.Info("`lpm autoremove` deletes dependencies nothing needs any more")
+		ui.Info("`getod autoremove` deletes dependencies nothing needs any more")
 	}
 	return nil
 }
@@ -460,7 +460,7 @@ func hasString(l []string, s string) bool {
 
 func cmdReinstall(a *App) error {
 	if len(a.Opts.Pos) == 0 {
-		return errors.New("usage: lpm reinstall <package...>")
+		return errors.New("usage: getod reinstall <package...>")
 	}
 	ts, err := a.packageTargets(a.Opts.Pos)
 	if err != nil {

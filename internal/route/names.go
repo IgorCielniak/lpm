@@ -1,7 +1,7 @@
 package route
 
 import (
-	"github.com/IgorCielniak/lpm/internal/lazyre"
+	"github.com/IgorCielniak/getod/internal/lazyre"
 	"strings"
 )
 

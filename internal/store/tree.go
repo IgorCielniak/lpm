@@ -8,12 +8,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/IgorCielniak/lpm/internal/archive"
-	"github.com/IgorCielniak/lpm/internal/pkg"
+	"github.com/IgorCielniak/getod/internal/archive"
+	"github.com/IgorCielniak/getod/internal/pkg"
 )
 
-// BuildSection marks packages lpm built from source (not from a repository).
-const BuildSection = "lpm-build"
+// BuildSection marks packages getod built from source (not from a repository).
+const BuildSection = "getod-build"
 
 // IsBuilt reports whether an installed package was built from source.
 func (i *Installed) IsBuilt() bool { return i.Pkg.Section == BuildSection }
@@ -118,7 +118,8 @@ func (s *Store) installTreeTx(stage string, p *pkg.Package) (*Installed, error) 
 // localLibPath makes the dynamic loader search /usr/local (where source
 // builds install); some distributions (Fedora) leave it out.
 func (s *Store) localLibPath() {
-	conf := filepath.Join(s.Root, "etc/ld.so.conf.d/lpm-local.conf")
+	conf := filepath.Join(s.Root, "etc/ld.so.conf.d/getod-local.conf")
+	os.Rename(filepath.Join(s.Root, "etc/ld.so.conf.d/lpm-local.conf"), conf) // written before the rename
 	if _, err := os.Stat(conf); err == nil {
 		return
 	}

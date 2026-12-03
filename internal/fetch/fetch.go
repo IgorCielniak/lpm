@@ -17,7 +17,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/IgorCielniak/lpm/internal/verify"
+	"github.com/IgorCielniak/getod/internal/verify"
 )
 
 // Version is sent in the User-Agent.
@@ -188,7 +188,7 @@ func (c *Client) fetchOne(ctx context.Context, url, dest string, o Opts) (change
 	if err != nil {
 		return false, err
 	}
-	req.Header.Set("User-Agent", "lpm/"+Version)
+	req.Header.Set("User-Agent", "getod/"+Version)
 	metaPath := dest + ".meta"
 	if o.Conditional {
 		if _, err := os.Stat(dest); err == nil {
@@ -302,7 +302,7 @@ func (c *Client) GetBytes(ctx context.Context, urls []string) ([]byte, error) {
 			}
 			return nil, err
 		}
-		req.Header.Set("User-Agent", "lpm/"+Version)
+		req.Header.Set("User-Agent", "getod/"+Version)
 		resp, err := c.HTTP.Do(req)
 		if err != nil {
 			if wd != nil {
@@ -492,7 +492,7 @@ func (c *Client) Get(ctx context.Context, url string, headers map[string]string)
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("User-Agent", "lpm/"+Version)
+	req.Header.Set("User-Agent", "getod/"+Version)
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}

@@ -1,5 +1,5 @@
 // Package sbom writes software bills of materials (SPDX 2.3 and
-// CycloneDX 1.5, JSON) for packages installed in lpm stores, and reads
+// CycloneDX 1.5, JSON) for packages installed in getod stores, and reads
 // license information from Debian machine-readable copyright files.
 package sbom
 
@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/IgorCielniak/lpm/internal/lazyre"
+	"github.com/IgorCielniak/getod/internal/lazyre"
 )
 
 // Component is one installed package.
@@ -27,20 +27,20 @@ type Component struct {
 	LicenseText bool
 	Supplier    string // e.g. "Debian"
 	PURL        string
-	Store       string // lpm store it is installed in
+	Store       string // getod store it is installed in
 }
 
 // Doc is the input of a bill of materials.
 type Doc struct {
-	Name       string // document name, e.g. "lpm-debian"
-	Tool       string // e.g. "lpm-0.1.0"
+	Name       string // document name, e.g. "getod-debian"
+	Tool       string // e.g. "getod-0.1.0"
 	Created    time.Time
 	Components []Component
 }
 
 // ---------------------------------------------------------------- purl
 
-// PURLType maps an lpm backend to its package-url type
+// PURLType maps a getod backend to its package-url type
 // (https://github.com/package-url/purl-spec); "" when the spec has none.
 func PURLType(backend string) string {
 	switch backend {
@@ -291,7 +291,7 @@ func SPDX(d Doc) ([]byte, error) {
 		Relationships []rel  `json:"relationships"`
 	}{SPDXVersion: "SPDX-2.3", DataLicense: "CC0-1.0", SPDXID: "SPDXRef-DOCUMENT", Name: d.Name,
 		Packages: []pkgT{}, Relationships: []rel{}}
-	doc.DocumentNamespace = "https://lpm.invalid/spdx/" + esc(d.Name) + "-" + uuid()
+	doc.DocumentNamespace = "https://getod.invalid/spdx/" + esc(d.Name) + "-" + uuid()
 	doc.CreationInfo.Created = created(d).Format(time.RFC3339)
 	doc.CreationInfo.Creators = []string{"Tool: " + d.Tool}
 	used := map[string]int{}
@@ -316,7 +316,7 @@ func SPDX(d Doc) ([]byte, error) {
 			}
 		}
 		if c.Store != "" {
-			p.Comment = "installed in lpm store " + c.Store
+			p.Comment = "installed in getod store " + c.Store
 		}
 		if c.PURL != "" {
 			p.ExternalRefs = []ref{{"PACKAGE-MANAGER", "purl", c.PURL}}
@@ -398,7 +398,7 @@ func CycloneDX(d Doc) ([]byte, error) {
 			}
 		}
 		if c.Store != "" {
-			x.Properties = append(x.Properties, prop{"lpm:store", c.Store})
+			x.Properties = append(x.Properties, prop{"getod:store", c.Store})
 		}
 		doc.Components = append(doc.Components, x)
 	}

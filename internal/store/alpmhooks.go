@@ -12,7 +12,7 @@ import (
 
 // Arch packages leave cache regeneration (CA bundle, MIME database, GIO
 // modules, pixbuf loaders, schemas, …) to pacman's transaction hooks in
-// usr/share/libalpm/hooks. lpm runs the matching PostTransaction hooks of a
+// usr/share/libalpm/hooks. getod runs the matching PostTransaction hooks of a
 // pacman store after the package scripts, like pacman does.
 
 type alpmTrigger struct {
@@ -123,7 +123,7 @@ func (h *alpmHook) matches(changes []hookChange) []string {
 }
 
 // skipHook: hooks that act on the host (services, udev, kernel modules) or
-// that lpm already runs itself (linker cache, fonts, schemas, locales,
+// that getod already runs itself (linker cache, fonts, schemas, locales,
 // sysusers).
 func skipHook(exec string) bool {
 	for _, s := range []string{"systemd-hook", "systemctl", "udevadm", "depmod", "mkinitcpio", "dracut", "grub",

@@ -10,8 +10,8 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/IgorCielniak/lpm/internal/fetch"
-	"github.com/IgorCielniak/lpm/internal/version"
+	"github.com/IgorCielniak/getod/internal/fetch"
+	"github.com/IgorCielniak/getod/internal/version"
 )
 
 const rec1 = `{"id":"DEBIAN-CVE-2025-1","modified":"m1","details":"A heap overflow in jq. More text here.",

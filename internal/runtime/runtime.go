@@ -14,7 +14,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/IgorCielniak/lpm/internal/archive"
+	"github.com/IgorCielniak/getod/internal/archive"
 )
 
 // Kind is a runtime implementation.
@@ -50,7 +50,7 @@ var (
 	prootPath  string
 )
 
-// ExtraProot can point at a proot binary lpm installed itself.
+// ExtraProot can point at a proot binary getod installed itself.
 var ExtraProot string
 
 // ProbeCache is a file remembering whether bwrap works (set by the CLI);
@@ -118,7 +118,7 @@ func ChooseForScripts() Kind {
 	return ""
 }
 
-// Info describes detected runtimes (for `lpm doctor`).
+// Info describes detected runtimes (for `getod doctor`).
 func Info() map[string]string {
 	detect()
 	m := map[string]string{}
@@ -188,7 +188,7 @@ func baseEnv(s Spec) []string {
 		}
 	} else {
 		env = append(env, "HOME=/root", "TERM=dumb", "LANG=C.UTF-8")
-		env = append(env, "DEBIAN_FRONTEND=noninteractive", "DPKG_MAINTSCRIPT_NAME=lpm")
+		env = append(env, "DEBIAN_FRONTEND=noninteractive", "DPKG_MAINTSCRIPT_NAME=getod")
 	}
 	env = fixLocale(s.Root, env)
 	if os.Getenv("TZ") == "" {
@@ -198,7 +198,7 @@ func baseEnv(s Spec) []string {
 			}
 		}
 	}
-	env = append(env, "PATH="+storePath, "LPM_STORE=1")
+	env = append(env, "PATH="+storePath, "GETOD_STORE=1")
 	return mergeEnv(env, s.Env)
 }
 
@@ -227,7 +227,7 @@ func exists(p string) bool { _, err := os.Stat(p); return err == nil }
 func bwrapArgs(s Spec, dir string) []string {
 	a := []string{bwrapPath, "--bind", s.Root, "/", "--proc", "/proc", "--ro-bind", "/sys", "/sys", "--die-with-parent"}
 	if s.Isolate {
-		// maintainer scripts: private minimal /dev and namespaces; when lpm
+		// maintainer scripts: private minimal /dev and namespaces; when getod
 		// itself runs as root, also drop every capability so a foreign
 		// package's script cannot touch host devices or the kernel
 		a = append(a, "--dev", "/dev", "--unshare-pid", "--unshare-ipc", "--unshare-uts")

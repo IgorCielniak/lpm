@@ -18,24 +18,24 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/IgorCielniak/lpm/internal/fetch"
-	"github.com/IgorCielniak/lpm/internal/store"
-	"github.com/IgorCielniak/lpm/internal/ui"
+	"github.com/IgorCielniak/getod/internal/fetch"
+	"github.com/IgorCielniak/getod/internal/store"
+	"github.com/IgorCielniak/getod/internal/ui"
 )
 
 func init() {
 	register(&command{name: "image", lock: true, args: "<source> -o image.tar [--tag name:tag] [--cmd 'command args']",
 		help: `Export a store as a container image
 
-  lpm image alpine -o alpine.tar --tag mytools:1 --cmd htop
+  getod image alpine -o alpine.tar --tag mytools:1 --cmd htop
   docker load -i alpine.tar     (or: podman load -i alpine.tar)
   docker run -it --rm mytools:1
 
 The archive is a single-layer image in the format 'docker save' writes (an
 OCI image layout plus Docker's manifest.json), so both docker and podman
-load it. Files are owned by root in the image; lpm's own runtime files
+load it. Files are owned by root in the image; getod's own runtime files
 (copied resolv.conf/hosts, script staging, temporary files) are left out.
-The tag defaults to lpm-<source>:latest, the command to the store's shell.`,
+The tag defaults to getod-<source>:latest, the command to the store's shell.`,
 		run: cmdImage})
 }
 
@@ -49,17 +49,17 @@ type imageConfig struct {
 	Comment string // history entry
 }
 
-// imageSkip reports whether a root-relative path is lpm runtime state that
+// imageSkip reports whether a root-relative path is getod runtime state that
 // does not belong in an image (the tmp, var/tmp and run directories are
 // kept, empty).
 func imageSkip(rel string) bool {
 	switch rel {
-	case "etc/resolv.conf", "etc/hosts": // copies of the host's, written by lpm
+	case "etc/resolv.conf", "etc/hosts": // copies of the host's, written by getod
 		return true
-	case "var/lib/lpm": // maintainer script staging
+	case "var/lib/getod": // maintainer script staging
 		return true
 	}
-	if strings.HasSuffix(rel, ".lpmtmp") {
+	if strings.HasSuffix(rel, ".getodtmp") {
 		return true
 	}
 	for _, d := range []string{"tmp/", "var/tmp/", "run/"} {
@@ -72,7 +72,7 @@ func imageSkip(rel string) bool {
 
 func cmdImage(a *App) error {
 	if len(a.Opts.Pos) != 1 {
-		return errors.New("usage: lpm image <source> -o image.tar [--tag name:tag] [--cmd 'command args']")
+		return errors.New("usage: getod image <source> -o image.tar [--tag name:tag] [--cmd 'command args']")
 	}
 	src := a.Cfg.Source(a.Opts.Pos[0])
 	if src == nil {
@@ -83,11 +83,11 @@ func cmdImage(a *App) error {
 	}
 	out := a.Opts.Value("o", "output")
 	if out == "" {
-		return errors.New("lpm image needs an output file: -o image.tar")
+		return errors.New("getod image needs an output file: -o image.tar")
 	}
 	tag := a.Opts.Value("tag")
 	if tag == "" {
-		tag = "lpm-" + strings.ToLower(src.Name) + ":latest"
+		tag = "getod-" + strings.ToLower(src.Name) + ":latest"
 	}
 	if !strings.Contains(tag[strings.LastIndexByte(tag, '/')+1:], ":") {
 		tag += ":latest"
@@ -105,7 +105,7 @@ func cmdImage(a *App) error {
 	}
 	cfg := imageConfig{Tag: tag, Cmd: cmd, Arch: goruntime.GOARCH, Created: time.Now().UTC(),
 		Env:     []string{"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "LANG=C.UTF-8"},
-		Comment: "lpm image " + src.Name}
+		Comment: "getod image " + src.Name}
 	ui.Info("Writing %s from the %s store (%d packages)", out, src.Name, len(st.State.Packages))
 	n, skipped, err := writeImage(out, st.Root, cfg)
 	if err != nil {
@@ -245,7 +245,7 @@ func sha256hex(b []byte) string {
 func writeImage(out, root string, cfg imageConfig) (int64, []string, error) {
 	// the layer goes to a temporary file first: its digest is needed for
 	// the config and its size for the tar header
-	lf, err := os.CreateTemp(filepath.Dir(out), ".lpm-layer-*")
+	lf, err := os.CreateTemp(filepath.Dir(out), ".getod-layer-*")
 	if err != nil {
 		return 0, nil, err
 	}

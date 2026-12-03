@@ -12,9 +12,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/IgorCielniak/lpm/internal/backend"
-	"github.com/IgorCielniak/lpm/internal/config"
-	"github.com/IgorCielniak/lpm/internal/db"
+	"github.com/IgorCielniak/getod/internal/backend"
+	"github.com/IgorCielniak/getod/internal/config"
+	"github.com/IgorCielniak/getod/internal/db"
 )
 
 // details are the bulky parts of installed packages, kept out of state.json
@@ -28,7 +28,7 @@ type details struct {
 func (s *Store) detailsPath() string { return filepath.Join(s.Dir, "details.gob") }
 
 // NeedsMigration reports whether state.json still carries the file lists
-// (written by an older lpm); Save moves them to details.gob.
+// (written by an older getod); Save moves them to details.gob.
 func (s *Store) NeedsMigration() bool { return s.detailsDirty }
 
 // LoadDetails reads file lists and scripts (once).

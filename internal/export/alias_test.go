@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/IgorCielniak/lpm/internal/config"
-	"github.com/IgorCielniak/lpm/internal/db"
+	"github.com/IgorCielniak/getod/internal/config"
+	"github.com/IgorCielniak/getod/internal/db"
 )
 
 func TestAliasModes(t *testing.T) {
@@ -30,8 +30,8 @@ func TestAliasModes(t *testing.T) {
 	if err := Alias(g, p, "shim", "py", target, false); err == nil {
 		t.Fatal("replaced an alias without force")
 	}
-	if err := Alias(g, p, "shim", "lpmx", target, false); err == nil {
-		t.Fatal("lpm-prefixed alias accepted")
+	if err := Alias(g, p, "shim", "getodx", target, false); err == nil {
+		t.Fatal("getod-prefixed alias accepted")
 	}
 	os.WriteFile(filepath.Join(p.Bin, "mine"), []byte("#!/bin/sh\n"), 0o755)
 	if err := Alias(g, p, "shim", "mine", target, true); err == nil {
