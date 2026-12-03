@@ -25,6 +25,7 @@ import (
 	"github.com/IgorCielniak/lpm/internal/export"
 	"github.com/IgorCielniak/lpm/internal/fetch"
 	"github.com/IgorCielniak/lpm/internal/forge"
+	"github.com/IgorCielniak/lpm/internal/lang"
 	"github.com/IgorCielniak/lpm/internal/pkg"
 	"github.com/IgorCielniak/lpm/internal/runtime"
 	"github.com/IgorCielniak/lpm/internal/store"
@@ -555,11 +556,7 @@ func (a *App) buildFromSource(r *forge.Ref, info *forge.Repo, rel *forge.Release
 	}
 	// 4. build
 	stage := filepath.Join(work, "stage")
-	env := []string{"PREFIX=/usr/local", "DESTDIR=" + stage, fmt.Sprintf("JOBS=%d", goruntime.NumCPU()),
-		fmt.Sprintf("MAKEFLAGS=-j%d", goruntime.NumCPU()), "HOME=/root", "CARGO_HOME=/root/.cargo",
-		"GOPATH=/root/go", "GOCACHE=/root/.cache/go-build", "GOTOOLCHAIN=local", "npm_config_cache=/root/.npm",
-		"PIP_DISABLE_PIP_VERSION_CHECK=1", "PYTHONDONTWRITEBYTECODE=1", "CMAKE_BUILD_PARALLEL_LEVEL=" + fmt.Sprint(goruntime.NumCPU())}
-	env = append(env, ov.Environ()...)
+	env := append(buildEnv(stage), ov.Environ()...)
 	ui.Info("building %s with %s", r.Key(), plan.System)
 	start := time.Now()
 	code, err := a.runInStore(st, filepath.Join(work, "src", ov.Subdir), "set -e\n"+plan.Steps, env)
@@ -589,6 +586,14 @@ func (a *App) buildFromSource(r *forge.Ref, info *forge.Repo, rel *forge.Release
 	ui.Info("built and installed %s %s in %s (%d files)", r.Key(), version, time.Since(start).Round(time.Second), len(inst.Files))
 	a.exportPackage(st, inst, a.Opts.Bool("force-export"))
 	return a.saveGlobal()
+}
+
+// buildEnv is the environment of build steps that install into stage.
+func buildEnv(stage string) []string {
+	return []string{"PREFIX=/usr/local", "DESTDIR=" + stage, fmt.Sprintf("JOBS=%d", goruntime.NumCPU()),
+		fmt.Sprintf("MAKEFLAGS=-j%d", goruntime.NumCPU()), "HOME=/root", "CARGO_HOME=/root/.cargo",
+		"GOPATH=/root/go", "GOCACHE=/root/.cache/go-build", "GOTOOLCHAIN=local", "npm_config_cache=/root/.npm",
+		"PIP_DISABLE_PIP_VERSION_CHECK=1", "PYTHONDONTWRITEBYTECODE=1", "CMAKE_BUILD_PARALLEL_LEVEL=" + fmt.Sprint(goruntime.NumCPU())}
 }
 
 func sourceSlice(s *config.Source) []*config.Source { return []*config.Source{s} }
@@ -772,6 +777,10 @@ func (a *App) upgradeBuilds(st *store.Store, rebuild bool) {
 	for _, n := range st.Names() {
 		inst := st.State.Packages[n]
 		if !inst.IsBuilt() {
+			continue
+		}
+		if _, _, _, ok := lang.Parse(inst.Pkg.Origin); ok {
+			a.upgradeLang(st, inst, rebuild)
 			continue
 		}
 		r, ok := forge.Parse(inst.Pkg.Origin)

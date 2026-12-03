@@ -12,6 +12,7 @@ import (
 	"github.com/IgorCielniak/lpm/internal/arch"
 	"github.com/IgorCielniak/lpm/internal/db"
 	"github.com/IgorCielniak/lpm/internal/forge"
+	"github.com/IgorCielniak/lpm/internal/lang"
 	"github.com/IgorCielniak/lpm/internal/pkg"
 	"github.com/IgorCielniak/lpm/internal/store"
 	"github.com/IgorCielniak/lpm/internal/ui"
@@ -323,6 +324,12 @@ func cmdRestore(a *App) error {
 				}
 			}
 			for _, b := range builds {
+				if kind, name, _, ok := lang.Parse(b.key); ok {
+					if err := a.installLang(kind, name, b.ref, b.src); err != nil {
+						problems = append(problems, err.Error())
+					}
+					continue
+				}
 				a.Opts.Values["in"] = b.src
 				a.Opts.Bools["build"] = true
 				if err := cmdForge(a, []string{b.key + "@" + b.ref}); err != nil {

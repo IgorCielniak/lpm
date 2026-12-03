@@ -117,6 +117,7 @@ lpm install github:owner/repo       prebuilt release binary (or AppImage), else 
 lpm install aur:<pkg> [--review]    build from the AUR inside an Arch store
 lpm install flatpak:<app>           Flatpak app (host flatpak, or one lpm keeps in a store)
 lpm install appimage:<app>|./x.AppImage   AppImage from AppImageHub or a local file
+lpm install pip:<pkg> npm:<pkg> cargo:<crate>   from PyPI, npm or crates.io, inside a store
 lpm build <github:…|./dir>          build from source in a store (language + build system detected)
 lpm remove <pkg...> [--cascade]     remove, together with dependencies nobody needs
 lpm upgrade [--refresh] [--builds]  upgrade stores, programs, (source builds), then the host
@@ -251,6 +252,19 @@ CFLAGS = "-O2 -fcommon"
 opens it in `$EDITOR`; `lpm help build` lists every key, and a failed build prints the path
 of the file to create.
 
+## Python, Node and Rust packages
+
+`lpm install pip:httpie`, `npm:prettier` and `cargo:ripgrep` install from PyPI, npm and
+crates.io with the ecosystem's own tool, run inside a store (`--in SOURCE`, default the build
+store) with its python, node or cargo, never the host's. A pip package gets its own virtual
+environment (`/opt/lpm-lang/pip/<name>-<version>` in the store); npm and cargo install under
+`/usr/local`. The result is a package of that store named `pip:httpie` (`lpm files`,
+`remove`, `rollback`, `freeze`/`restore` and `lpm run` work as for any package) and its
+commands are exported. `pip:black@24.1.0` pins a version; `lpm upgrade` reports newer
+releases and `lpm upgrade --builds` installs them. Packages that compile native code take
+extra libraries from `--with` or an override file: `lpm build pip:<name> --override` opens
+`~/.config/lpm/builds/pip/<name>.toml` (deps, tools, env, pre, steps and post apply).
+
 ## Install location and how commands appear
 
 ```sh
@@ -338,7 +352,10 @@ from the download cache.
   `--allow-downgrade` is given.
 - Stores duplicate base libraries (a Debian store with python3 is ~130 MB); `lpm dedupe`
   shares identical files between stores of the same distribution.
-- No Nix or language package managers (pip, npm, cargo) as sources yet.
+- No Nix. pip, npm and cargo packages are installed per package, not resolved together:
+  two pip packages each get their own virtual environment, and a pip environment needs
+  reinstalling (`lpm install pip:<name> --reinstall`) after the store's Python changes
+  minor version.
 
 ## Development
 

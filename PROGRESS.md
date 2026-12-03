@@ -129,9 +129,25 @@ v0.3.x and went back to lpm in v0.4.0.
 - Source build override files (`.lpm-build.toml` in the project,
   `~/.config/lpm/builds/<host>/<owner>/<repo>.toml` from the user).
 
+## Since v0.4.1 (2026-12-03)
+- Gentoo against the real binhost (28+ packages): the builder's locale is dropped from
+  the saved environment, get_libdir exists, the base set has sed/gawk/findutils/grep;
+  pkg_preinst runs late against a hard-link image of the package (xdg eclass hand-off
+  checked with xterm + desktop-file-utils); `lpm reconfigure` runs pkg_config (checked with
+  timezone-data); USE-conditional blockers no longer block (timezone-data vs glibc), with
+  a parser revision so cached indexes are parsed again.
+- dedupe recognises reflinked files (FIEMAP) and does not clone them again.
+- `lpm build <spec> --override` writes a commented template and opens it.
+- `pip:`, `npm:` and `cargo:` packages: installed with pip (one venv each), npm or cargo
+  inside a store, recorded as built packages; info, remove, upgrade (--builds), pinning,
+  freeze/restore and override files work. Checked with pip:cowsay, npm:http-server,
+  cargo:hexyl in an Alpine store.
+
 ## Open (priority order)
 1. Real-hardware testing: Android/Termux phone and an arm64 board.
-2. Gentoo phases against real binhost packages (only fixture-tested), and pkg_preinst /
-   pkg_config.
-3. Reflink dedupe on btrfs/XFS.
+2. Reflink dedupe on a real btrfs/XFS filesystem (needs root to mount one here).
+3. Run CI with act (`sudo docker pull catthehacker/ubuntu:act-latest` first) and, once
+   the GitHub account's billing lock is lifted, on GitHub.
+4. A rare e2e flake: TestOffline once saw "data hash mismatch" during a full `go test
+   ./...` (about 1 in 30 runs, not reproduced since).
 Ideas are tracked in the "lpm — open work and ideas" doc.

@@ -11,6 +11,7 @@ import (
 	"github.com/IgorCielniak/lpm/internal/export"
 	"github.com/IgorCielniak/lpm/internal/fetch"
 	"github.com/IgorCielniak/lpm/internal/forge"
+	"github.com/IgorCielniak/lpm/internal/lang"
 	"github.com/IgorCielniak/lpm/internal/store"
 	"github.com/IgorCielniak/lpm/internal/ui"
 	"github.com/IgorCielniak/lpm/internal/version"
@@ -70,6 +71,9 @@ func cmdRemove(a *App) error {
 	stores := map[string]*store.Store{}
 	var natives []string
 	for _, arg := range a.Opts.Pos {
+		if kind, name, _, ok := lang.Parse(arg); ok {
+			arg = lang.Key(kind, name) // lives in a store under its key
+		}
 		if kind, name, ok := extSpec(arg); ok {
 			if kind == "aur" {
 				rec := a.Global.AUR[name]
