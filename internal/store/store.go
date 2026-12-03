@@ -39,6 +39,10 @@ type Installed struct {
 	Dirs      []string          `json:"dirs"`
 	Conffiles map[string]string `json:"conffiles,omitempty"`
 	Scripts   []backend.Script  `json:"scripts,omitempty"`
+	// TakenFrom records files this package took over from another one
+	// (path → previous owner); when this package lets such a file go, the
+	// previous owner gets its own version back.
+	TakenFrom map[string]string `json:"taken_from,omitempty"`
 }
 
 // Journal records an in-progress transaction for crash recovery.
@@ -76,6 +80,7 @@ type Store struct {
 	// AllowDowngrade lets a plan replace a package with an older version.
 	AllowDowngrade bool
 	warnedScripts  bool
+	released       map[string]string // this transaction: path → owner before a takeover
 }
 
 // Open loads (or initialises) the store for src.
@@ -436,6 +441,7 @@ func (s *Store) applyFilesTx(plan *Plan, files map[string]string, o ApplyOpts) e
 		j.Install = append(j.Install, p.Name)
 	}
 	s.State.Pending = j
+	s.released = nil
 	if err := s.Save(); err != nil {
 		return err
 	}
@@ -507,6 +513,15 @@ func (s *Store) applyFilesTx(plan *Plan, files map[string]string, o ApplyOpts) e
 					if oi := s.State.Packages[o]; oi != nil {
 						oi.Files = without(oi.Files, e.Path)
 					}
+					if inst.TakenFrom == nil {
+						inst.TakenFrom = map[string]string{}
+					}
+					inst.TakenFrom[e.Path] = o
+				} else if old != nil && old.TakenFrom[e.Path] != "" {
+					if inst.TakenFrom == nil {
+						inst.TakenFrom = map[string]string{}
+					}
+					inst.TakenFrom[e.Path] = old.TakenFrom[e.Path] // still ours
 				}
 				owners[e.Path] = p.Name
 			}
@@ -516,6 +531,7 @@ func (s *Store) applyFilesTx(plan *Plan, files map[string]string, o ApplyOpts) e
 				if !newSet[f] && owners[f] == p.Name {
 					s.removePath(f)
 					delete(owners, f)
+					s.release(f, old.TakenFrom[f])
 				}
 			}
 			s.pruneDirs(old.Dirs, p.Name, inst.Dirs)
@@ -539,6 +555,7 @@ func (s *Store) applyFilesTx(plan *Plan, files map[string]string, o ApplyOpts) e
 		post = append(post, postItem{inst, phase, oldVer})
 	}
 	endExtract()
+	s.giveBack()
 	defer trace.Span("post-install (db, scripts, triggers)")()
 	s.writeHostFiles()
 	s.seedAccounts()
@@ -777,6 +794,7 @@ func (s *Store) removeTx(plan *Plan, o ApplyOpts) error {
 		return err
 	}
 	s.State.Pending = &Journal{Started: time.Now(), Remove: plan.Remove}
+	s.released = nil
 	if err := s.Save(); err != nil {
 		return err
 	}
@@ -789,6 +807,7 @@ func (s *Store) removeTx(plan *Plan, o ApplyOpts) error {
 			return err
 		}
 	}
+	s.giveBack()
 	s.runBatch(s.alpmHookRuns(changes))
 	s.writeNativeDB(nil)
 	s.State.Pending = nil
@@ -812,6 +831,7 @@ func (s *Store) removeOne(name string, o ApplyOpts) error {
 		if owners[f] != name {
 			continue
 		}
+		s.release(f, inst.TakenFrom[f])
 		if h, ok := inst.Conffiles[f]; ok {
 			if p, err := archive.Resolve(s.Root, f); err == nil {
 				if cur := hashFile(p); cur != "" && cur != h {
