@@ -140,7 +140,7 @@ More commands, each documented in `docs/features/`:
 
 ```
 insight     why  deps [--tree]  rdeps [--index]  graph  compare  leaves  orphans  du  dedupe  stats  diff  man
-history     history  undo  verify  check  freeze  restore  gc  mark  reinstall
+history     history  undo  verify  check  freeze  restore  gc  mark  reinstall  reconfigure
 config      config list|get|set|unset  source …  mirrors [--rank]  prefer  alias / unalias  plugins (lpm-<name>)
 workflows   download  install ./file.{deb,rpm,apk,…}  extract  try  x <cmd>  image  downgrade  upgrade --download-only
 integration --json  sbom  audit  licenses  hooks  autoupdate  __complete  doctor --fix  bundle
@@ -326,9 +326,10 @@ from the download cache.
 - Termux packages are built for Android's bionic libc and only run on Android; on Termux
   they are installed through `pkg`.
 - Gentoo binpkg phases run with a small portage emulation (einfo, use, has_version,
-  ver_test, …); phases calling deeper portage internals may fail (the failure is reported,
-  the install goes on). Only pkg_postinst, pkg_prerm and pkg_postrm run (pkg_preinst
-  and pkg_config do not).
+  ver_test, get_libdir, …); phases calling deeper portage internals may fail (the failure
+  is reported, the install goes on). pkg_preinst runs late, right before pkg_postinst,
+  against an image of the installed files; pkg_config runs with `lpm reconfigure <pkg>`.
+  Blockers with USE dependencies (`!sys-libs/glibc[vanilla]`) are ignored.
 - Source builds need bubblewrap or proot, and a build-store toolchain that can build the
   project; unusual build systems need an override file with their steps.
 - Upgrades refuse to move a package to an older version (a stale or tampered mirror) unless

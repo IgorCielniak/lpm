@@ -76,7 +76,13 @@ Gentoo has no maintainer scripts in its packages: the gentoo backend writes each
 `/var/db/pkg/CATEGORY/PF` (its metadata, `CONTENTS`, `COUNTER`) as files of the package,
 and turns the ebuild's pkg_postinst/pkg_prerm/pkg_postrm into bash scripts that define a
 small portage emulation, source the saved build environment and call the phase
-(internal/backend/gentoo/vdb.go).
+(internal/backend/gentoo/vdb.go). pkg_preinst runs in the post-install script just
+before pkg_postinst (an image of the package's files, made from CONTENTS, stands in for
+${ED}); pkg_config is kept as a "config" script for `lpm reconfigure`.
+
+A backend whose parsing changes so that cached indexes are wrong implements
+`backend.Revisioned`; `lpm update` re-parses an index stored with an older revision even
+when the repository did not change.
 
 ## GitHub and source builds
 

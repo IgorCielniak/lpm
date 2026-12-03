@@ -209,13 +209,23 @@ func (s *Store) runBatch(runs []scriptRun) {
 			}
 		}
 		rc, _ := os.ReadFile(filepath.Join(dir, id+".rc"))
-		if c := strings.TrimSpace(string(rc)); c != "0" {
-			log, _ := os.ReadFile(filepath.Join(dir, id+".log"))
-			msg := strings.TrimSpace(string(log))
-			if len(msg) > 600 {
-				msg = "…" + msg[len(msg)-600:]
-			}
-			s.Env.Logf("%s: %s exited %s: %s", s.Src.Name, r.label, c, msg)
+		c := strings.TrimSpace(string(rc))
+		if c == "0" && !s.Env.Verbose {
+			continue
+		}
+		log, _ := os.ReadFile(filepath.Join(dir, id+".log"))
+		msg := strings.TrimSpace(string(log))
+		if len(msg) > 600 {
+			msg = "…" + msg[len(msg)-600:]
+		}
+		what := r.label
+		if r.pkg != "" {
+			what = r.pkg + " " + r.label
+		}
+		if c != "0" {
+			s.Env.Logf("%s: %s exited %s: %s", s.Src.Name, what, c, msg)
+		} else if msg != "" { // -v: what successful scripts said
+			s.Env.Logf("%s: %s:\n%s", s.Src.Name, what, msg)
 		}
 	}
 }

@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync/atomic"
 
@@ -118,6 +119,37 @@ func Names() []string {
 	}
 	sort.Strings(n)
 	return n
+}
+
+// Revisioned is implemented by backends whose parsing changed in a way that
+// makes indexes parsed by an older lpm wrong: when the revision stored with
+// an index is older, the next update parses it again even if the
+// repository did not change.
+type Revisioned interface{ ParserRevision() int }
+
+func revisionPath(p config.Paths, src string) string {
+	return filepath.Join(p.IndexDir(), src+".rev")
+}
+
+// IndexOutdated reports whether src's cached index was parsed by an older
+// revision of b's parser.
+func IndexOutdated(p config.Paths, src string, b Backend) bool {
+	r, ok := b.(Revisioned)
+	if !ok {
+		return false
+	}
+	raw, _ := os.ReadFile(revisionPath(p, src))
+	have, _ := strconv.Atoi(strings.TrimSpace(string(raw)))
+	return have < r.ParserRevision()
+}
+
+// SaveIndexRevision records b's parser revision for src's index.
+func SaveIndexRevision(p config.Paths, src string, b Backend) error {
+	r, ok := b.(Revisioned)
+	if !ok {
+		return nil
+	}
+	return os.WriteFile(revisionPath(p, src), []byte(strconv.Itoa(r.ParserRevision())+"\n"), 0o644)
 }
 
 // IndexPath is where a source's parsed index is cached.
