@@ -23,7 +23,6 @@ import (
 	"github.com/IgorCielniak/lpm/internal/db"
 	"github.com/IgorCielniak/lpm/internal/fetch"
 	"github.com/IgorCielniak/lpm/internal/pkg"
-	"github.com/IgorCielniak/lpm/internal/runtime"
 	"github.com/IgorCielniak/lpm/internal/solver"
 	"github.com/IgorCielniak/lpm/internal/trace"
 	"github.com/IgorCielniak/lpm/internal/version"
@@ -824,7 +823,7 @@ func (s *Store) removeOne(name string, o ApplyOpts) error {
 		return nil
 	}
 	if !o.NoScripts {
-		s.runScripts(inst.Scripts, "pre-remove", nil)
+		s.runBatch(s.scriptsFor(name, inst.Scripts, "pre-remove", nil))
 	}
 	owners := s.owners()
 	for _, f := range inst.Files {
@@ -844,7 +843,7 @@ func (s *Store) removeOne(name string, o ApplyOpts) error {
 	}
 	s.pruneDirs(inst.Dirs, name, nil)
 	if !o.NoScripts {
-		s.runScripts(inst.Scripts, "post-remove", nil)
+		s.runBatch(s.scriptsFor(name, inst.Scripts, "post-remove", nil))
 	}
 	delete(s.State.Packages, name)
 	return nil
@@ -908,7 +907,6 @@ func (s *Store) removePath(rel string) {
 
 // ---------------------------------------------------------------- scripts
 
-// runScripts runs the scripts of the given phase; returns whether any ran.
 // upgradeArgs returns the arguments each format passes to maintainer
 // scripts during an upgrade (nil when the stored arguments apply).
 func upgradeArgs(backendName, phase, oldVer, newVer string) []string {
@@ -943,74 +941,6 @@ func upgradeArgs(backendName, phase, oldVer, newVer string) []string {
 		}
 	}
 	return nil
-}
-
-// runScripts runs the scripts of phase. args, when non-nil, replaces the
-// arguments stored with each script (upgrades); xbps scripts get their
-// "update" flag set instead.
-func (s *Store) runScripts(scripts []backend.Script, phase string, args []string) bool {
-	extra := []string(nil)
-	ran := false
-	for _, sc := range scripts {
-		if sc.Phase != phase {
-			continue
-		}
-		ran = true
-		if s.Src.Flavor == "termux" && !s.Termux {
-			continue // Termux scripts only work on Android
-		}
-		kind := runtime.ChooseForScripts()
-		if kind == "" {
-			if !s.warnedScripts {
-				s.Env.Warnf("no bwrap/proot available: skipping maintainer scripts")
-				s.warnedScripts = true
-			}
-			return ran
-		}
-		body := sc.Body
-		if !strings.HasPrefix(body, "#!") {
-			body = "#!/bin/sh\n" + body
-		}
-		if interp := strings.Fields(strings.SplitN(body[2:], "\n", 2)[0]); len(interp) > 0 {
-			if p, err := archive.ResolveAll(s.Root, strings.TrimPrefix(interp[0], "/")); err != nil || !fileExists(p) {
-				s.Env.Logf("%s: interpreter %s missing, skipping %s script", s.Src.Name, interp[0], phase)
-				continue
-			}
-		}
-		dir := filepath.Join(s.Root, "var/lib/lpm/scripts")
-		os.MkdirAll(dir, 0o755)
-		name := fmt.Sprintf("%s.%d", phase, time.Now().UnixNano())
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o755); err != nil {
-			continue
-		}
-		scArgs := sc.Args
-		if args != nil {
-			scArgs = args
-		} else if s.Src.Backend == "xbps" && len(sc.Args) >= 4 && (phase == "post-upgrade" || phase == "pre-remove") {
-			scArgs = append([]string{}, sc.Args...)
-			scArgs[3] = "yes"
-		}
-		argv := append([]string{"/var/lib/lpm/scripts/" + name}, scArgs...)
-		argv = append(argv, extra...)
-		var out strings.Builder
-		pw := newPipeWriter(&out)
-		null := devNull()
-		code, err := runtime.Run(kind, runtime.Spec{Root: s.Root, Argv: argv, AsRoot: true, Isolate: true,
-			Termux: s.Termux, Stdout: pw.f, Stderr: pw.f, Stdin: null, Timeout: ScriptTimeout})
-		pw.close()
-		if null != nil {
-			null.Close()
-		}
-		os.Remove(filepath.Join(dir, name))
-		if err != nil || code != 0 {
-			msg := strings.TrimSpace(out.String())
-			if len(msg) > 600 {
-				msg = "…" + msg[len(msg)-600:]
-			}
-			s.Env.Logf("%s: %s script exited %d: %v %s", s.Src.Name, phase, code, err, msg)
-		}
-	}
-	return ran
 }
 
 // ScriptTimeout bounds each maintainer script and trigger.

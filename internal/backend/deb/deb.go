@@ -2,12 +2,14 @@
 package deb
 
 import (
+	"archive/tar"
 	"bufio"
 	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"strconv"
 	"strings"
@@ -277,6 +279,18 @@ func stanzaToPkg(s Stanza) *pkg.Package {
 	return p
 }
 
+// infoFiles are the control members dpkg keeps in /var/lib/dpkg/info.
+var infoFiles = []string{"preinst", "postinst", "prerm", "postrm", "config", "templates", "triggers", "shlibs", "symbols"}
+
+// InfoName is the name dpkg gives a package's files in /var/lib/dpkg/info:
+// the package name, with ":arch" for Multi-Arch: same packages.
+func InfoName(p *pkg.Package) string {
+	if p.MultiArch == "same" && p.Arch != "" {
+		return p.Name + ":" + p.Arch
+	}
+	return p.Name
+}
+
 // Extract unpacks a .deb into root.
 func (Backend) Extract(env *backend.Env, src *config.Source, p *pkg.Package, file, root string) (*backend.Extracted, error) {
 	f, err := os.Open(file)
@@ -309,6 +323,22 @@ func (Backend) Extract(env *backend.Env, src *config.Source, p *pkg.Package, fil
 	}
 	if !gotData {
 		return nil, fmt.Errorf("%s: no data member", p.NV())
+	}
+	// Keep the control files dpkg keeps in /var/lib/dpkg/info: debconf finds a
+	// package's templates and config script next to its postinst there, and
+	// maintainer scripts run from there (see store.debInfoScript).
+	for _, name := range infoFiles {
+		b, ok := ctrl[name]
+		if !ok {
+			continue
+		}
+		mode := fs.FileMode(0o644)
+		if name != "templates" && name != "triggers" && name != "shlibs" && name != "symbols" {
+			mode = 0o755
+		}
+		if err := x.Add("var/lib/dpkg/info/"+InfoName(p)+"."+name, mode, tar.TypeReg, "", bytes.NewReader(b)); err != nil {
+			return nil, fmt.Errorf("%s: %s: %w", p.NV(), name, err)
+		}
 	}
 	ex.Entries, ex.Skipped = x.Entries, x.Skipped
 	scripts := []struct {
