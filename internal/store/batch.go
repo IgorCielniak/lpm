@@ -69,8 +69,10 @@ type scriptRun struct {
 	argv  []string // arguments (body set) or the command line (body empty)
 }
 
-// scriptsFor prepares the maintainer scripts of a phase (see runScripts for
-// the argument rules).
+// scriptsFor prepares the maintainer scripts of a phase for runBatch. args,
+// when non-nil, replaces the arguments stored with each script (upgrades);
+// xbps scripts get their "update" flag set instead. Debian scripts run from
+// /var/lib/dpkg/info when the package's control files are there.
 func (s *Store) scriptsFor(pkgName string, scripts []backend.Script, phase string, args []string) []scriptRun {
 	var out []scriptRun
 	for _, sc := range scripts {
@@ -96,6 +98,11 @@ func (s *Store) scriptsFor(pkgName string, scripts []backend.Script, phase strin
 		} else if s.Src.Backend == "xbps" && len(sc.Args) >= 4 && (phase == "post-upgrade" || phase == "pre-remove") {
 			a = append([]string{}, sc.Args...)
 			a[3] = "yes"
+		}
+		if path := s.debInfoScript(pkgName, phase); path != "" {
+			// run it where dpkg would, so debconf finds the templates and config
+			out = append(out, scriptRun{pkg: pkgName, label: phase, argv: append([]string{path}, a...)})
+			continue
 		}
 		out = append(out, scriptRun{pkg: pkgName, label: phase, body: body, argv: a})
 	}
@@ -238,4 +245,26 @@ func (s *Store) ensureLocalesBatch() {
 	})
 	s.runBatch(runs)
 	os.Remove(filepath.Join(s.Root, "var/tmp/lpm-charmap-UTF-8"))
+}
+
+// debInfoScript returns the store path ("/var/lib/dpkg/info/<pkg>.postinst")
+// of a Debian package's maintainer script for phase, or "" when the store is
+// not a deb store or the file is not there (packages extracted by an older
+// lpm, or a package already removed).
+func (s *Store) debInfoScript(pkgName, phase string) string {
+	file := map[string]string{"pre-install": "preinst", "post-install": "postinst", "pre-remove": "prerm", "post-remove": "postrm"}[phase]
+	if file == "" || pkgName == "" || s.Src == nil || s.Src.Backend != "deb" {
+		return ""
+	}
+	dir := filepath.Join(s.Root, "var/lib/dpkg/info")
+	cands := []string{filepath.Join(dir, pkgName+"."+file)}
+	if m, _ := filepath.Glob(filepath.Join(dir, pkgName+":*."+file)); len(m) > 0 {
+		cands = append(cands, m...)
+	}
+	for _, c := range cands {
+		if fi, err := os.Lstat(c); err == nil && fi.Mode().IsRegular() {
+			return "/var/lib/dpkg/info/" + filepath.Base(c)
+		}
+	}
+	return ""
 }
