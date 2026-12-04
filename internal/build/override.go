@@ -29,6 +29,9 @@ const TreeOverrideFile = ".lpm-build.toml"
 //	steps = """..."""         # replaces the detected steps
 //	post = """..."""          # run after them (still in the build directory)
 //
+//	package = "foo"           # lpm build --native: the package name (default: the repository's)
+//	depends = ["xauth"]       # lpm build --native: runtime packages beyond the detected libraries
+//
 //	[distro-deps]             # extra packages by backend or flavor
 //	deb = ["libfoo-dev"]
 //	alpine = ["foo-dev"]
@@ -46,6 +49,8 @@ type Override struct {
 	Post       string
 	DistroDeps map[string][]string
 	Env        map[string]string
+	Package    string   // native package name (lpm build --native)
+	Depends    []string // native runtime dependencies (lpm build --native)
 	Files      []string // the files read
 }
 
@@ -140,8 +145,8 @@ func (o *Override) merge(src string) error {
 	}
 	for k, v := range tabs[""] {
 		switch k {
-		case "system", "subdir", "pre", "steps", "post":
-		case "deps", "tools", "pkgconfig":
+		case "system", "subdir", "pre", "steps", "post", "package":
+		case "deps", "tools", "pkgconfig", "depends":
 			l, err := list(v, k)
 			if err != nil {
 				return err
@@ -153,6 +158,8 @@ func (o *Override) merge(src string) error {
 				o.Tools = l
 			case "pkgconfig":
 				o.PkgConfig = l
+			case "depends":
+				o.Depends = l
 			}
 		default:
 			return fmt.Errorf("unknown key %q", k)
@@ -161,7 +168,7 @@ func (o *Override) merge(src string) error {
 	for _, f := range []struct {
 		k string
 		p *string
-	}{{"system", &o.System}, {"subdir", &o.Subdir}, {"pre", &o.Pre}, {"steps", &o.Steps}, {"post", &o.Post}} {
+	}{{"system", &o.System}, {"subdir", &o.Subdir}, {"pre", &o.Pre}, {"steps", &o.Steps}, {"post", &o.Post}, {"package", &o.Package}} {
 		if err := str(f.k, f.p); err != nil {
 			return err
 		}

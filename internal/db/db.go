@@ -18,6 +18,17 @@ type NativeRecord struct {
 	Manager   string    `json:"manager"`
 	Requested string    `json:"requested,omitempty"` // what the user asked for, if mapped
 	Time      time.Time `json:"time"`
+	// Build is set for packages lpm built from source and installed natively
+	// (lpm build --native), so upgrades can rebuild them.
+	Build *NativeBuild `json:"build,omitempty"`
+}
+
+// NativeBuild records where a natively installed source build came from.
+type NativeBuild struct {
+	Origin  string `json:"origin"`  // github:owner/repo, codeberg:…, …
+	Ref     string `json:"ref"`     // tag or branch@sha it was built from
+	Version string `json:"version"` // the package version installed
+	Store   string `json:"store"`   // build store (matches the host)
 }
 
 // Shim is an exported command.

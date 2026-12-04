@@ -13,12 +13,20 @@ import (
 // OSRelease holds the fields of /etc/os-release lpm cares about.
 type OSRelease struct {
 	ID, IDLike, Name, VersionID, PrettyName, Variant string
+	Codename                                         string // VERSION_CODENAME (or UBUNTU_CODENAME)
 }
 
 // ReadOSRelease parses /etc/os-release (or /usr/lib/os-release).
 func ReadOSRelease(root string) OSRelease {
+	return readOSRelease(root+"/etc/os-release", root+"/usr/lib/os-release")
+}
+
+// ReadOSReleaseFile parses one os-release file.
+func ReadOSReleaseFile(path string) OSRelease { return readOSRelease(path) }
+
+func readOSRelease(paths ...string) OSRelease {
 	var r OSRelease
-	for _, p := range []string{root + "/etc/os-release", root + "/usr/lib/os-release"} {
+	for _, p := range paths {
 		f, err := os.Open(p)
 		if err != nil {
 			continue
@@ -43,6 +51,12 @@ func ReadOSRelease(root string) OSRelease {
 				r.PrettyName = v
 			case "VARIANT_ID":
 				r.Variant = v
+			case "VERSION_CODENAME":
+				r.Codename = v
+			case "UBUNTU_CODENAME":
+				if r.Codename == "" {
+					r.Codename = v
+				}
 			}
 		}
 		f.Close()
