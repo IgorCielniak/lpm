@@ -370,6 +370,9 @@ func cmdUpgrade(a *App) error {
 	if !a.Opts.Bool("native-only") && len(a.Opts.Pos) == 0 && a.Opts.Value("s", "source") == "" && len(a.Global.AUR) > 0 && !a.Opts.Bool("no-aur") {
 		a.upgradeAUR(a.Opts.Bool("dry-run", "n"))
 	}
+	if !a.Opts.Bool("native-only") && len(a.Opts.Pos) == 0 && a.Opts.Value("s", "source") == "" && a.hasNativeBuilds() {
+		a.upgradeNativeBuilds(a.Opts.Bool("builds") && !a.Opts.Bool("dry-run", "n"))
+	}
 	if !a.Opts.Bool("no-native") && len(a.Opts.Pos) == 0 && a.Opts.Value("s", "source") == "" {
 		r, err := a.nativeRunner()
 		if err != nil {

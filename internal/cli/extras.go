@@ -30,6 +30,9 @@ func init() {
 
 // holdKey returns the db key for a hold spec and the version to pin.
 func (a *App) holdKey(arg string) (key, ver string, err error) {
+	if rec := a.Global.Native[strings.TrimPrefix(arg, "native:")]; rec != nil && rec.Build != nil {
+		return "native:" + rec.Name, rec.Build.Ref, nil
+	}
 	if r, ok := forge.Parse(arg); ok {
 		if pr := a.Global.Programs[r.Key()]; pr != nil {
 			return r.Key(), pr.Version, nil
@@ -212,6 +215,9 @@ func cmdOutdated(a *App) error {
 	}
 	for _, st := range stores {
 		a.upgradeBuilds(st, false)
+	}
+	if a.hasNativeBuilds() {
+		a.upgradeNativeBuilds(false)
 	}
 	if n == 0 {
 		ui.Info("everything is up to date")

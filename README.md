@@ -119,6 +119,7 @@ lpm install flatpak:<app>           Flatpak app (host flatpak, or one lpm keeps 
 lpm install appimage:<app>|./x.AppImage   AppImage from AppImageHub or a local file
 lpm install pip:<pkg> npm:<pkg> cargo:<crate>   from PyPI, npm or crates.io, inside a store
 lpm build <github:…|./dir>          build from source in a store (language + build system detected)
+lpm build <github:…> --native       build for the host: a .deb installed with apt (display managers, services)
 lpm remove <pkg...> [--cascade]     remove, together with dependencies nobody needs
 lpm upgrade [--refresh] [--builds]  upgrade stores, programs, (source builds), then the host
 lpm outdated                        what upgrade would change
@@ -251,6 +252,29 @@ CFLAGS = "-O2 -fcommon"
 `lpm build github:owner/repo --override` creates your file from a commented template and
 opens it in `$EDITOR`; `lpm help build` lists every key, and a failed build prints the path
 of the file to create.
+
+**Native builds.** Some software cannot run from a store — display managers, services, PAM
+modules — and some is simply missing from your distribution. `lpm build <repo> --native`
+builds it in the store of **the host's own distribution and release** (on Ubuntu 26.04: a
+deb source with flavor `ubuntu` and suite `resolute`, which you enable once with
+`lpm source enable ubuntu`), so the binaries link against exactly the libraries the host
+has, while compilers and `-dev` packages stay in the store. The result is installed with
+`PREFIX=/usr`, packaged for the host's package manager and installed through it:
+
+```sh
+lpm build codeberg:fairyglade/ly --native        # build, package, install with apt
+lpm build github:owner/tool --native --no-install  # only write the .deb, print its path
+lpm remove ly                                    # removed through apt (apt remove works too)
+lpm upgrade --builds                             # rebuild when upstream releases
+```
+
+On apt hosts the package is a `.deb`: every file under `/etc` is a conffile (your edits
+survive upgrades), the shared libraries the binaries link against become `Depends`
+(mapped to the packages of the build store, i.e. the host's package names), packages
+that ship systemd units or libraries reload systemd / run ldconfig, and services are
+never enabled for you. Two override keys are for native builds: `package = "name"`
+(default: the repository name) and `depends = [...]` for runtime packages the binaries
+do not link against. lpm refuses to replace a package of the same name it did not build.
 
 ## Python, Node and Rust packages
 

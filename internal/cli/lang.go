@@ -177,7 +177,7 @@ func (a *App) installLang(kind, name, ver, srcName string) error {
 	if ov.Post != "" {
 		steps += "\n" + ov.Post
 	}
-	env := append(buildEnv(stage), ov.Environ()...)
+	env := append(buildEnv(stage, "/usr/local"), ov.Environ()...)
 	env = append(env, "LPM_LANG_NAME="+name, "LPM_LANG_VERSION="+ver)
 	ui.Info("installing %s %s with %s", key, ver, kind)
 	start := time.Now()

@@ -143,11 +143,29 @@ v0.3.x and went back to lpm in v0.4.0.
   freeze/restore and override files work. Checked with pip:cowsay, npm:http-server,
   cargo:hexyl in an Alpine store.
 
+## Since v0.4.2 (2026-12-04): native builds
+- `lpm build <repo> --native`: builds in the store matching the host's distribution and release
+  (os-release ID + VERSION_CODENAME against a source's flavor + suite), installs into
+  PREFIX=/usr, packages the tree as a .deb (internal/debpkg: ar + control/data tar.gz written
+  directly, root ownership, /etc conffiles, md5sums, ldconfig / systemd daemon-reload scripts),
+  derives Depends from the ELF DT_NEEDED sonames via the build store's file lists, installs it
+  with apt and records it (`lpm remove`, `lpm hold`, `lpm outdated`, `lpm upgrade --builds`).
+  `--no-install` only writes the package. Override keys `package` and `depends`.
+  Real-world test: ly 1.5.0 from Codeberg (Zig 0.17 fetched in the override) built in the
+  ubuntu/resolute store, linked against the host's libpam/libxcb, installed with apt.
+- deb stores: control files dpkg keeps in /var/lib/dpkg/info (scripts, debconf templates and
+  config, triggers, shlibs, symbols) are written there, and maintainer scripts run from there,
+  so debconf finds a package's templates. Before, every postinst using debconf failed (e.g.
+  ca-certificates exited 10 and left no CA bundle, so curl had no TLS in Debian/Ubuntu
+  stores). Existing stores: `lpm reinstall <source>:<pkg>` (or `lpm repair <source>`).
+
 ## Open (priority order)
 1. Real-hardware testing: Android/Termux phone and an arm64 board.
 2. Reflink dedupe on a real btrfs/XFS filesystem (needs root to mount one here).
 3. Run CI with act (`sudo docker pull catthehacker/ubuntu:act-latest` first) and, once
    the GitHub account's billing lock is lifted, on GitHub.
-4. A rare e2e flake: TestOffline once saw "data hash mismatch" during a full `go test
+4. Live test: Alpine `jq-1.8.2-r0.apk` fails with "control checksum mismatch" (also on v0.4.2,
+   so not caused by the native-build work); look at the apk control hash handling.
+5. A rare e2e flake: TestOffline once saw "data hash mismatch" during a full `go test
    ./...` (about 1 in 30 runs, not reproduced since).
 Ideas are tracked in the "lpm — open work and ideas" doc.

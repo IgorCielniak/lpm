@@ -12,30 +12,7 @@ import (
 // .lpm-build.toml and the user's override file, in a store whose only
 // package is a static busybox.
 func TestBuildOverride(t *testing.T) {
-	sandbox := exec.Command("bwrap", "--ro-bind", "/", "/", "true").Run() == nil
-	if _, err := exec.LookPath("proot"); err == nil {
-		sandbox = true
-	}
-	if !sandbox {
-		t.Skip("builds need a working bubblewrap or proot")
-	}
-	bb, err := exec.LookPath("busybox")
-	if err != nil {
-		t.Skip("needs a static busybox for the build store")
-	}
-	if out, err := exec.Command("file", "-L", bb).Output(); err != nil || !strings.Contains(string(out), "statically linked") {
-		t.Skip("busybox is not static")
-	}
-	body, err := os.ReadFile(bb)
-	if err != nil {
-		t.Fatal(err)
-	}
-	files := []file{{Name: "bin/"}, {Name: "bin/busybox", Body: body, Mode: 0o755}}
-	for _, app := range []string{"sh", "mkdir", "cat", "chmod", "cp", "echo", "printf"} {
-		files = append(files, file{Name: "bin/" + app, Link: "busybox"})
-	}
-	r := newAPKRepo(t, apkArch())
-	r.Publish(apkPkg{Name: "busybox", Version: "1.0-r0", Files: files})
+	r := busyboxRepo(t)
 	e := setup(t, r)
 	e.run("update", "fix")
 
@@ -82,6 +59,38 @@ WHO = "user"
 	if g, _ := os.ReadFile(filepath.Join(root, "usr/local/share/proj/greeting")); string(g) != "hi from proj\n" {
 		t.Errorf("post step: %q", g)
 	}
+}
+
+// busyboxRepo is a fixture repository whose only package is a static busybox
+// (enough of a toolchain for shell build steps); it skips the test without a
+// sandbox or a static busybox.
+func busyboxRepo(t *testing.T) *apkRepo {
+	t.Helper()
+	sandbox := exec.Command("bwrap", "--ro-bind", "/", "/", "true").Run() == nil
+	if _, err := exec.LookPath("proot"); err == nil {
+		sandbox = true
+	}
+	if !sandbox {
+		t.Skip("builds need a working bubblewrap or proot")
+	}
+	bb, err := exec.LookPath("busybox")
+	if err != nil {
+		t.Skip("needs a static busybox for the build store")
+	}
+	if out, err := exec.Command("file", "-L", bb).Output(); err != nil || !strings.Contains(string(out), "statically linked") {
+		t.Skip("busybox is not static")
+	}
+	body, err := os.ReadFile(bb)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := []file{{Name: "bin/"}, {Name: "bin/busybox", Body: body, Mode: 0o755}}
+	for _, app := range []string{"sh", "mkdir", "cat", "chmod", "cp", "echo", "printf"} {
+		files = append(files, file{Name: "bin/" + app, Link: "busybox"})
+	}
+	r := newAPKRepo(t, apkArch())
+	r.Publish(apkPkg{Name: "busybox", Version: "1.0-r0", Files: files})
+	return r
 }
 
 // TestBuildOverrideTemplate: --override creates the user's file from a

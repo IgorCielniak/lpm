@@ -35,7 +35,7 @@ import (
 
 func init() {
 	register(&command{name: "build", lock: true,
-		args: "<github:owner/repo[@ref] | gitlab:… | codeberg:… | git+URL[@ref] | ./dir> [--in SOURCE] [--with pkg,…] [--keep-build] [--override] [-y]",
+		args: "<github:owner/repo[@ref] | gitlab:… | codeberg:… | git+URL[@ref] | ./dir> [--in SOURCE] [--native [--no-install]] [--with pkg,…] [--keep-build] [--override] [-y]",
 		help: `Build software from source inside a store
 
 The build system and language are detected (Cargo, Go, Meson, CMake, Autotools,
@@ -70,6 +70,18 @@ git/<host>/<path>.toml for git+URL; dir/<name>.toml for directories):
 
 Steps run with set -e in the source directory; they install into
 $DESTDIR$PREFIX (PREFIX=/usr/local) and can use $JOBS.
+
+--native installs the result on the host instead, for software that cannot run
+from a store (display managers, services, PAM modules) or that your package
+manager does not carry. The build runs in the store of the host's own
+distribution and release (e.g. the ubuntu source with suite resolute on Ubuntu
+26.04), so the binaries link against the host's libraries; build tools stay in
+the store. The result (PREFIX=/usr) becomes a package for the host's package
+manager (a .deb on apt systems): files under /etc are conffiles, the libraries
+the binaries link against become dependencies (add others with depends = [...]
+in the override; package = "name" renames it), and it is installed with apt, so
+'lpm remove NAME' and apt both remove it. 'lpm upgrade --builds' rebuilds it
+when upstream releases. --no-install only writes the package and prints its path.
 
 --override creates your override file for the project from a commented template
 (if it does not exist) and opens it in $VISUAL/$EDITOR; nothing is built.
@@ -132,7 +144,7 @@ func (a *App) installForge(r *forge.Ref) error {
 		if err != nil {
 			a.Env.Logf("releases: %v", err)
 		}
-		if !a.Opts.Bool("build") && rel != nil {
+		if !a.Opts.Bool("build") && !a.Opts.Bool("native") && rel != nil {
 			asset, why := forge.PickAsset(rel.Assets, arch.Host(), a.Cfg.Paths.Termux)
 			a.Env.Logf("assets: %s", strings.Join(why, ", "))
 			if asset != nil {
@@ -409,9 +421,17 @@ const buildRoot = "/var/tmp/lpm-build"
 
 func (a *App) buildFromSource(r *forge.Ref, info *forge.Repo, rel *forge.Release) error {
 	c := a.forgeClient()
+	nativeBuild := a.Opts.Bool("native")
 	srcName := a.Opts.Value("in")
 	if srcName == "" {
 		srcName = a.buildSourceName()
+	}
+	if nativeBuild {
+		s, err := a.nativeBuildSource()
+		if err != nil {
+			return err
+		}
+		srcName = s.Name
 	}
 	src := a.Cfg.Source(srcName)
 	if src == nil {
@@ -513,6 +533,15 @@ func (a *App) buildFromSource(r *forge.Ref, info *forge.Repo, rel *forge.Release
 	if info != nil && info.MainLanguage() != "" {
 		plan.Language = info.MainLanguage()
 	}
+	nativeName := ""
+	if nativeBuild {
+		if nativeName, err = nativePackageName(r, ov); err != nil {
+			return err
+		}
+		if err := a.checkNativeTarget(nativeName); err != nil {
+			return err
+		}
+	}
 	// 3. dependencies
 	tools := build.ToolPackages(src.Backend, plan.Tools)
 	libs, unresolved := a.resolvePkgConfig(src, ix, plan.PkgConfig)
@@ -542,12 +571,25 @@ func (a *App) buildFromSource(r *forge.Ref, info *forge.Repo, rel *forge.Release
 		if len(unresolved) > 0 {
 			ui.Warn("no %s package found for pkg-config module(s) %s; add them with --with if the build fails", srcName, strings.Join(unresolved, ", "))
 		}
+		if nativeBuild {
+			target := "host package " + nativeName
+			if d := a.Native(); d.Manager != nil && !a.Opts.Bool("no-install") {
+				target += " (installed with " + d.Manager.Name + ")"
+			} else {
+				target += " (written, not installed)"
+			}
+			fmt.Printf("  native        %s\n", target)
+		}
 	}
 	if a.Opts.Bool("dry-run", "n") {
 		os.RemoveAll(hostWork)
 		return nil
 	}
-	if !ui.Confirm("Build and install?") {
+	question := "Build and install?"
+	if nativeBuild && !a.Opts.Bool("no-install") {
+		question = "Build and install on the host system?"
+	}
+	if !ui.Confirm(question) {
 		os.RemoveAll(hostWork)
 		return &exitError{code: 1}
 	}
@@ -556,7 +598,11 @@ func (a *App) buildFromSource(r *forge.Ref, info *forge.Repo, rel *forge.Release
 	}
 	// 4. build
 	stage := filepath.Join(work, "stage")
-	env := append(buildEnv(stage), ov.Environ()...)
+	prefix := "/usr/local"
+	if nativeBuild {
+		prefix = "/usr"
+	}
+	env := append(buildEnv(stage, prefix), ov.Environ()...)
 	ui.Info("building %s with %s", r.Key(), plan.System)
 	start := time.Now()
 	code, err := a.runInStore(st, filepath.Join(work, "src", ov.Subdir), "set -e\n"+plan.Steps, env)
@@ -568,7 +614,17 @@ func (a *App) buildFromSource(r *forge.Ref, info *forge.Repo, rel *forge.Release
 	if empty(hostStage) {
 		return fmt.Errorf("the build installed nothing (tree kept at %s)", filepath.Join(hostWork, "src"))
 	}
-	// 5. install into the store
+	// 5. install natively, or into the store
+	if nativeBuild {
+		err := a.installNativeBuild(st, r, info, version, nativeName, ov, hostStage)
+		if err == nil && !a.Opts.Bool("keep-build") {
+			os.RemoveAll(hostWork)
+		}
+		if err == nil {
+			ui.Info("built %s %s in %s", r.Key(), version, time.Since(start).Round(time.Second))
+		}
+		return err
+	}
 	p := &pkg.Package{Name: r.Key(), Version: version, Origin: r.Key(), Arch: src.ArchName()}
 	if info != nil {
 		p.Description, p.License = info.Description, info.License
@@ -589,8 +645,8 @@ func (a *App) buildFromSource(r *forge.Ref, info *forge.Repo, rel *forge.Release
 }
 
 // buildEnv is the environment of build steps that install into stage.
-func buildEnv(stage string) []string {
-	return []string{"PREFIX=/usr/local", "DESTDIR=" + stage, fmt.Sprintf("JOBS=%d", goruntime.NumCPU()),
+func buildEnv(stage, prefix string) []string {
+	return []string{"PREFIX=" + prefix, "DESTDIR=" + stage, fmt.Sprintf("JOBS=%d", goruntime.NumCPU()),
 		fmt.Sprintf("MAKEFLAGS=-j%d", goruntime.NumCPU()), "HOME=/root", "CARGO_HOME=/root/.cargo",
 		"GOPATH=/root/go", "GOCACHE=/root/.cache/go-build", "GOTOOLCHAIN=local", "npm_config_cache=/root/.npm",
 		"PIP_DISABLE_PIP_VERSION_CHECK=1", "PYTHONDONTWRITEBYTECODE=1", "CMAKE_BUILD_PARALLEL_LEVEL=" + fmt.Sprint(goruntime.NumCPU())}

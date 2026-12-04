@@ -25,13 +25,17 @@ const overrideTemplate = `# lpm build override for %s
 # pkgconfig = []          # extra pkg-config modules
 
 # Shell steps run with set -e in the build directory. Install into
-# $DESTDIR$PREFIX (PREFIX=/usr/local); $JOBS is the number of CPUs.
+# $DESTDIR$PREFIX (PREFIX=/usr/local, /usr with --native); $JOBS is the number of CPUs.
 # pre = "./bootstrap.sh"
 # steps = """
 # make -j"$JOBS" PREFIX="$PREFIX"
 # make install DESTDIR="$DESTDIR" PREFIX="$PREFIX"
 # """
 # post = 'install -Dm644 doc/tool.1 "$DESTDIR$PREFIX/share/man/man1/tool.1"'
+
+# Only for lpm build --native (a host package):
+# package = "tool"        # package name (default: the repository's name)
+# depends = []            # runtime packages beyond the libraries the binaries link
 
 # [distro-deps]           # extra packages by backend (deb rpm apk pacman xbps gentoo) or flavor
 # deb = ["libfoo-dev"]
