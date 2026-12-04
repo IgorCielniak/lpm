@@ -159,6 +159,13 @@ v0.3.x and went back to lpm in v0.4.0.
   ca-certificates exited 10 and left no CA bundle, so curl had no TLS in Debian/Ubuntu
   stores). Existing stores: `lpm reinstall <source>:<pkg>` (or `lpm repair <source>`).
 
+## Since v0.5.0 (2026-12-04)
+- Native builds: apt gets the package from a world-readable place. apt reads local packages as
+  the unprivileged _apt user; under a private home (~/.cache, mode 750) it could not, and fell
+  back to root with "Download is performed unsandboxed as root". lpm now installs from a 0644
+  copy in a fresh 0755 temporary directory when the cached package is not reachable, and
+  removes it afterwards. The e2e stand-in for apt-get checks the whole path.
+
 ## Open (priority order)
 1. Real-hardware testing: Android/Termux phone and an arm64 board.
 2. Reflink dedupe on a real btrfs/XFS filesystem (needs root to mount one here).

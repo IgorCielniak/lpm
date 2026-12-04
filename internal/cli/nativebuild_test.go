@@ -175,3 +175,52 @@ func TestNativeDepends(t *testing.T) {
 		}
 	}
 }
+
+// TestReadableCopy: a package under a private directory is handed to apt as
+// a world-readable copy that cleanup removes; a readable one is used as is.
+func TestReadableCopy(t *testing.T) {
+	base, err := os.MkdirTemp("/tmp", "lpm-test-")
+	if err != nil {
+		t.Skip("no /tmp")
+	}
+	t.Cleanup(func() { os.RemoveAll(base) })
+	os.Chmod(base, 0o755)
+	t.Setenv("TMPDIR", base)
+	if !worldReadable(base) {
+		t.Skip("the temporary directory is not reachable by other users here")
+	}
+	priv := filepath.Join(base, "home")
+	os.MkdirAll(priv, 0o750)
+	deb := filepath.Join(priv, "x_1_amd64.deb")
+	os.WriteFile(deb, []byte("pkg"), 0o600)
+	if worldReadable(deb) {
+		t.Fatal("a 0600 file under a 0750 directory counted as world-readable")
+	}
+	p, cleanup, err := readableCopy(deb)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p == deb || !worldReadable(p) || filepath.Base(p) != "x_1_amd64.deb" {
+		t.Fatalf("copy %s (readable %v)", p, worldReadable(p))
+	}
+	if b, _ := os.ReadFile(p); string(b) != "pkg" {
+		t.Errorf("copy holds %q", b)
+	}
+	cleanup()
+	if _, err := os.Stat(filepath.Dir(p)); !os.IsNotExist(err) {
+		t.Errorf("cleanup left %s", filepath.Dir(p))
+	}
+
+	pub := filepath.Join(base, "pub")
+	os.MkdirAll(pub, 0o755)
+	deb2 := filepath.Join(pub, "y.deb")
+	os.WriteFile(deb2, []byte("pkg"), 0o644)
+	if p, cleanup, _ := readableCopy(deb2); p != deb2 {
+		t.Errorf("readable package copied to %s", p)
+	} else {
+		cleanup()
+	}
+	if _, err := os.Stat(deb2); err != nil {
+		t.Error("cleanup removed the original package")
+	}
+}

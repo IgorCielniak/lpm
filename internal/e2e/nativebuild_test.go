@@ -100,13 +100,25 @@ alpine = ["busybox"]
 	os.MkdirAll(bin, 0o755)
 	log := filepath.Join(e.Root, "apt.log")
 	os.WriteFile(filepath.Join(bin, "sudo"), []byte("#!/bin/sh\nexec \"$@\"\n"), 0o755)
-	os.WriteFile(filepath.Join(bin, "apt-get"), []byte("#!/bin/sh\necho \"apt-get $*\" >> "+log+"\n"), 0o755)
+	// the stand-in also records the package's permissions: apt reads local
+	// packages as the unprivileged _apt user, so lpm must hand it a file
+	// every user can reach (the lpm root here is a private test directory)
+	os.WriteFile(filepath.Join(bin, "apt-get"), []byte("#!/bin/sh\necho \"apt-get $*\" >> "+log+
+		`
+for a; do case $a in *.deb)
+  ok=yes; [ -n "$(find "$a" -perm -o=r)" ] || ok=no
+  d=$(dirname "$a")
+  while [ "$d" != / ]; do [ -n "$(find "$d" -maxdepth 0 -perm -o=x)" ] || ok=no; d=$(dirname "$d"); done
+  echo "world-readable $ok" >> `+log+`;;
+esac; done
+`), 0o755)
 	out = e.run("build", proj, "--native", "-y")
 	mustContain(t, out, "installed with apt")
 	got, _ := os.ReadFile(log)
 	if !strings.Contains(string(got), "apt-get install -y ") || !strings.Contains(string(got), "proj-tool_") {
 		t.Fatalf("apt-get calls:\n%s\nlpm:\n%s", got, out)
 	}
+	mustContain(t, string(got), "world-readable yes")
 	mustContain(t, e.run("history"), "native")
 
 	// lpm remembers it and removes it through apt
