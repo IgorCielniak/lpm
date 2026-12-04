@@ -264,7 +264,13 @@ func (a *App) installNativeBuild(st *store.Store, r *forge.Ref, info *forge.Repo
 	}
 	runner.Yes = true
 	ui.Info("installing %s with %s", filepath.Base(out), runner.M.Name)
-	if err := runner.Run("install", out); err != nil {
+	pkgPath, cleanup, err := readableCopy(out)
+	if err != nil {
+		return err
+	}
+	err = runner.Run("install", pkgPath)
+	cleanup()
+	if err != nil {
 		return fmt.Errorf("%w\n(the package is kept at %s)", err, out)
 	}
 	a.Global.Native[name] = &db.NativeRecord{Name: name, Manager: runner.M.Name, Requested: r.Key(), Time: time.Now(),
@@ -274,6 +280,71 @@ func (a *App) installNativeBuild(st *store.Store, r *forge.Ref, info *forge.Repo
 		ui.Info("%s ships systemd units; enabling them is up to you (systemctl enable …)", name)
 	}
 	return a.saveGlobal()
+}
+
+// readableCopy returns a path to the package that every user can read. apt
+// downloads local packages as the unprivileged _apt user and falls back to
+// doing it as root (with a warning) when it cannot reach the file, which is
+// the case under a private home directory such as ~/.cache. When needed the
+// package is copied into a fresh world-readable directory; cleanup removes it.
+func readableCopy(pkg string) (string, func(), error) {
+	if worldReadable(pkg) {
+		return pkg, func() {}, nil
+	}
+	for _, base := range []string{os.TempDir(), "/tmp", "/var/tmp"} {
+		if !worldReadable(base) {
+			continue
+		}
+		dir, err := os.MkdirTemp(base, "lpm-native-")
+		if err != nil {
+			continue
+		}
+		if err := os.Chmod(dir, 0o755); err != nil {
+			os.RemoveAll(dir)
+			continue
+		}
+		dst := filepath.Join(dir, filepath.Base(pkg))
+		err = copyFile(pkg, dst)
+		if err == nil {
+			err = os.Chmod(dst, 0o644) // umask may have masked bits off
+		}
+		if err != nil {
+			os.RemoveAll(dir)
+			return "", nil, err
+		}
+		return dst, func() { os.RemoveAll(dir) }, nil
+	}
+	return pkg, func() {}, nil // nothing better: apt still installs it, as root
+}
+
+// worldReadable reports whether any user can reach path: every directory
+// above it searchable by others, and path itself readable (or, for a
+// directory, searchable) by others.
+func worldReadable(p string) bool {
+	abs, err := filepath.Abs(p)
+	if err != nil {
+		return false
+	}
+	fi, err := os.Stat(abs)
+	if err != nil {
+		return false
+	}
+	want := fs.FileMode(0o004)
+	if fi.IsDir() {
+		want = 0o001
+	}
+	if fi.Mode().Perm()&want == 0 {
+		return false
+	}
+	for d := filepath.Dir(abs); ; d = filepath.Dir(d) {
+		di, err := os.Stat(d)
+		if err != nil || di.Mode().Perm()&0o001 == 0 {
+			return false
+		}
+		if d == filepath.Dir(d) {
+			return true
+		}
+	}
 }
 
 // upgradeNativeBuilds reports (or, with rebuild, rebuilds) native builds
