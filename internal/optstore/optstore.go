@@ -246,8 +246,12 @@ func (l *Layout) plan(real string) ([]Link, error) {
 	for _, f := range glob(real, "share/man/man*/*") {
 		add(rel(f), filepath.Join(l.Local, rel(f)))
 	}
+	// shared data directories other programs search in /usr/local/share: polkit's actions and
+	// rules (polkitd reads /usr/local/share/polkit-1), gettext's ITS rules (msgfmt, building
+	// packages that translate .policy/.metainfo files), freedesktop thumbnailers (tumbler)
 	for _, d := range []string{"applications", "pixmaps", "metainfo", "bash-completion/completions",
-		"zsh/site-functions", "fish/vendor_completions.d"} {
+		"zsh/site-functions", "fish/vendor_completions.d", "polkit-1/actions", "polkit-1/rules.d",
+		"gettext/its", "thumbnailers"} {
 		for _, f := range glob(real, "share/"+d+"/*") {
 			add(rel(f), filepath.Join(l.Local, "share", d, filepath.Base(f)))
 		}
