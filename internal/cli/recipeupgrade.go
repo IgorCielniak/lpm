@@ -212,7 +212,8 @@ func (a *App) upgradeArchiveRecipe(name, cur string, rec *recipe.Recipe, rebuild
 	}
 	latest, src, err := a.latestRecipeRelease(name, rec)
 	if err != nil {
-		a.Env.Logf("%s: no release information from %s: %v", name, src, err)
+		// said, not only logged: a report that skips what it could not check looks like "all current"
+		ui.Warn("%s: could not check for new releases (%s: %v)", name, src, err)
 		return
 	}
 	if latest == "" || (version.Dpkg{}).Compare(latest, cur) <= 0 {
@@ -322,7 +323,7 @@ func (a *App) mozillaRelease(prod string) (string, string, error) {
 // Manifest: the file Gentoo lists for the recipe's current source (same SHA512
 // and size, under Gentoo's name for it) is the pattern, and the other files
 // of that pattern are its other versions. Pre-releases (rc, alpha, beta, pre,
-// dev, git, snapshot) are left out.
+// dev, git, snapshot, 3.3.0b1) are left out.
 func (a *App) gentooRelease(atom string, rec *recipe.Recipe) (string, string, error) {
 	where := "Gentoo (" + atom + ")"
 	local := rec.Archive.Cache
@@ -364,4 +365,5 @@ func (a *App) gentooRelease(atom string, rec *recipe.Recipe) (string, string, er
 	return best, where, nil
 }
 
-var gentooPreRE = regexp.MustCompile(`(?i)(rc|alpha|beta|pre|dev|git|snap)`)
+// pre-releases: rc, alpha, beta, pre, dev, git, snapshot, and Python-style 3.3.0b1 / 1.0a2
+var gentooPreRE = regexp.MustCompile(`(?i)(rc|alpha|beta|pre|dev|git|snap|[0-9](a|b)[0-9])`)
