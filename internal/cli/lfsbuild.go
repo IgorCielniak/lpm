@@ -383,9 +383,13 @@ func (a *App) buildOnLFS(r *forge.Ref, info *forge.Repo, rel *forge.Release) err
 	ver := optVersion(version)
 	l := a.optLayout()
 	prefix := filepath.Join(l.Opt, name, ver)
+	rebuild := false
 	if _, err := os.Lstat(prefix); err == nil {
-		cleanup()
-		return fmt.Errorf("%s is already installed (lpm opt switch %s %s makes it current)", prefix, name, ver)
+		if !a.Opts.Bool("rebuild") {
+			cleanup()
+			return fmt.Errorf("%s is already installed (lpm opt switch %s %s makes it current; --rebuild builds it again and replaces it)", prefix, name, ver)
+		}
+		rebuild = true
 	}
 	pcPath, libPath := lfsSearchPaths()
 	tools := plan.Tools
@@ -497,11 +501,23 @@ func (a *App) buildOnLFS(r *forge.Ref, info *forge.Repo, rel *forge.Release) err
 		return err
 	}
 	// 5. install into /opt
-	res, err := l.Install(name, ver, staged, bu.drop)
-	if err != nil {
-		return fmt.Errorf("%w\n(tree kept at %s)", err, work)
+	if rebuild {
+		res, err := l.Reinstall(name, ver, staged, bu.drop)
+		if err != nil {
+			return fmt.Errorf("%w\n(tree kept at %s)", err, work)
+		}
+		if res != nil {
+			reportLink(name, res)
+		} else {
+			ui.Info("%s: replaced %s (not the current version: nothing to link)", name, prefix)
+		}
+	} else {
+		res, err := l.Install(name, ver, staged, bu.drop)
+		if err != nil {
+			return fmt.Errorf("%w\n(tree kept at %s)", err, work)
+		}
+		reportLink(name, res)
 	}
-	reportLink(name, res)
 	installed, kept, err := installSystemFiles(stage)
 	for _, f := range installed {
 		ui.Info("installed %s", f)

@@ -458,3 +458,28 @@ func TestSharedHeaderDirs(t *testing.T) {
 		}
 	}
 }
+
+// TestExchange: both ways of swapping two directories (renameat2 where the
+// filesystem has it, three renames elsewhere) swap the contents and leave
+// nothing behind.
+func TestExchange(t *testing.T) {
+	for name, swap := range map[string]func(a, b string) error{"exchange": exchange, "exchangeByRename": exchangeByRename} {
+		dir := t.TempDir()
+		a, b := filepath.Join(dir, "a"), filepath.Join(dir, "b")
+		os.MkdirAll(a, 0o755)
+		os.MkdirAll(b, 0o755)
+		os.WriteFile(filepath.Join(a, "f"), []byte("A"), 0o644)
+		os.WriteFile(filepath.Join(b, "f"), []byte("B"), 0o644)
+		if err := swap(a, b); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		ga, _ := os.ReadFile(filepath.Join(a, "f"))
+		gb, _ := os.ReadFile(filepath.Join(b, "f"))
+		if string(ga) != "B" || string(gb) != "A" {
+			t.Fatalf("%s: a has %q, b has %q", name, ga, gb)
+		}
+		if ents, _ := os.ReadDir(dir); len(ents) != 2 {
+			t.Fatalf("%s: left %d entries in %s", name, len(ents), dir)
+		}
+	}
+}

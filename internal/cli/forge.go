@@ -35,7 +35,7 @@ import (
 
 func init() {
 	register(&command{name: "build", lock: true,
-		args: "<github:owner/repo[@ref] | gitlab:… | codeberg:… | git+URL[@ref] | ./dir | gentoo:CAT/PN[@VER] | recipe:NAME> [--in SOURCE] [--native [--no-install]] [--with pkg,…] [--keep-build] [--override] [-y]",
+		args: "<github:owner/repo[@ref] | gitlab:… | codeberg:… | git+URL[@ref] | ./dir | gentoo:CAT/PN[@VER] | recipe:NAME> [--in SOURCE] [--native [--no-install] [--rebuild]] [--with pkg,…] [--keep-build] [--override] [-y]",
 		help: `Build software from source inside a store
 
 The build system and language are detected (Cargo, Go, Meson, CMake, Autotools,
@@ -93,6 +93,9 @@ also search /usr/local and /usr/lib64, and the result is installed into the /opt
 layout and linked into /usr/local (see 'lpm help opt'). Run it as root; under sudo
 the build itself runs as you. Files the build puts in /etc or /var are installed
 when they do not exist yet; anything else outside PREFIX stops the install.
+A version that is already installed is refused; --rebuild builds it again and
+swaps the new tree in for the old one (atomically on btrfs), relinking it when it
+is the current version (new files linked, links to files it no longer has removed).
 
 --override creates your override file for the project from a commented template
 (if it does not exist) and opens it in $VISUAL/$EDITOR; nothing is built.
