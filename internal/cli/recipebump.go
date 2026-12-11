@@ -123,6 +123,11 @@ func (a *App) applyBump(rec *recipe.Recipe, next string) (string, error) {
 	if !strings.Contains(rec.Archive.URL, rec.Version) {
 		return "", fmt.Errorf("%s: the source URL does not contain the version %s", rec.Name, rec.Version)
 	}
+	for _, x := range rec.Extra {
+		if strings.Contains(x.URL, rec.Version) {
+			return "", fmt.Errorf("%s: the extra archive %s has the version in its URL too (a release of several archives): move them together by hand", rec.Name, x.Name)
+		}
+	}
 	newURL, dest := a.bumpTargets(rec, next)
 	if err := checkWritable(filepath.Join(rec.Dir, "recipe.toml")); err != nil {
 		return "", err

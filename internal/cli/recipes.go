@@ -52,7 +52,8 @@ func init() {
 			"New releases (archive recipes): lpm upgrade asks where the source URL comes from\n" +
 			"(github.com, gitlab.com, codeberg.org) for the latest release, or upstream =\n" +
 			"\"github:OWNER/REPO\" (gitlab:, codeberg:), \"blfs:ID\" (the BLFS book) or\n" +
-			"\"mozilla:firefox\" (-esr, -beta, -devedition, -nightly: Mozilla's release list) for\n" +
+			"\"mozilla:firefox\" (-esr, -beta, -devedition, -nightly: Mozilla's release list) or\n" +
+			"\"gentoo:CATEGORY/PACKAGE\" (the newest version Gentoo's Manifest lists of the same file) for\n" +
 			"other sources, and reports one newer than the installed version (1.6.12-bt, a\n" +
 			"local revision, counts as newer than 1.6.12). sudo lpm upgrade --builds [NAME] then moves\n" +
 			"the recipe to it and builds it (as lpm recipes bump + lpm build; a failed build puts\n" +
