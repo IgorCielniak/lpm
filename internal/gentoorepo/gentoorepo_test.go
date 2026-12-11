@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 
@@ -22,7 +23,13 @@ func snapshot(t *testing.T, files map[string]string) string {
 	p := filepath.Join(t.TempDir(), "snap.tar")
 	f, _ := os.Create(p)
 	tw := tar.NewWriter(f)
-	for name, body := range files {
+	names := make([]string, 0, len(files))
+	for n := range files {
+		names = append(names, n)
+	}
+	sort.Strings(names) // like a real snapshot: a directory's files are together
+	for _, name := range names {
+		body := files[name]
 		tw.WriteHeader(&tar.Header{Name: "gentoo-20261210/" + name, Typeflag: tar.TypeReg, Mode: 0o644, Size: int64(len(body))})
 		tw.Write([]byte(body))
 	}
