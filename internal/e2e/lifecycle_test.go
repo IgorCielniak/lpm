@@ -24,7 +24,9 @@ func TestLifecycle(t *testing.T) {
 	mustContain(t, out, "greet")
 	out = e.run("list")
 	mustContain(t, out, "hello")
-	mustContain(t, out, "greet (dep)")
+	mustLack(t, out, "greet")
+	mustContain(t, out, "1 dependency not shown")
+	mustContain(t, e.run("list", "--all"), "greet (dep)")
 
 	shim := filepath.Join(e.Root, "bin", "hello")
 	out, err := e.exec(shim)
@@ -64,11 +66,11 @@ func TestLifecycle(t *testing.T) {
 	if _, err := os.Lstat(shim); err == nil {
 		t.Fatal("the hello shim survived removal")
 	}
-	out = e.run("list")
+	out = e.run("list", "--all")
 	mustLack(t, out, "hello")
 	if strings.Contains(out, "greet") {
 		e.run("autoremove", "-y")
-		mustLack(t, e.run("list"), "greet")
+		mustLack(t, e.run("list", "--all"), "greet")
 	}
 }
 

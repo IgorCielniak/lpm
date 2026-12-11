@@ -23,8 +23,10 @@ import (
 )
 
 func init() {
-	register(&command{name: "list", aliases: []string{"ls", "l"}, args: "[-s source] [--explicit] [--native] [--json]",
-		help: "List installed packages (stores, plus packages lpm installed natively)", run: cmdList})
+	register(&command{name: "list", aliases: []string{"ls", "l"}, args: "[-s source] [--all] [--native] [--json]",
+		help: "List installed packages (stores, plus packages lpm installed natively, plus /opt on Linux From Scratch)\n\n" +
+			"Only the packages you installed are shown; -a/--all (or --deps) adds the dependencies\n" +
+			"they pulled in, marked (dep).", run: cmdList})
 	register(&command{name: "files", args: "<package>", help: "List files installed by a package", run: cmdFiles})
 	register(&command{name: "owns", aliases: []string{"which"}, args: "<path|command>",
 		help: "Find which store package owns a file or provides a command", run: cmdOwns})
@@ -70,6 +72,8 @@ type listRow struct {
 
 func cmdList(a *App) error {
 	var rows []listRow
+	all := a.Opts.Bool("all", "a") || a.Opts.Bool("deps")
+	hidden := 0
 	if !a.Opts.Bool("native") {
 		srcs, err := a.sourcesWithStores(nil)
 		if err != nil {
@@ -78,8 +82,10 @@ func cmdList(a *App) error {
 		for _, s := range srcs {
 			if inst, ok := store.InstalledList(a.Cfg.Paths, s.Name); ok {
 				for _, i := range inst {
-					if i.Explicit || !a.Opts.Bool("explicit", "e") {
+					if i.Explicit || all {
 						rows = append(rows, listRow{s.Name, i.Name, i.Version, i.Explicit})
+					} else {
+						hidden++
 					}
 				}
 				continue
@@ -90,7 +96,8 @@ func cmdList(a *App) error {
 			}
 			for _, n := range st.Names() {
 				i := st.State.Packages[n]
-				if a.Opts.Bool("explicit", "e") && !i.Explicit {
+				if !all && !i.Explicit {
+					hidden++
 					continue
 				}
 				rows = append(rows, listRow{st.Src.Name, n, i.Pkg.Version, i.Explicit})
@@ -109,13 +116,25 @@ func cmdList(a *App) error {
 		for _, k := range keys {
 			rows = append(rows, listRow{"program", k, a.Global.Programs[k].Version, true})
 		}
+		if a.Native().LFS && !a.Opts.Bool("native") {
+			if pkgs, err := a.optLayout().List(); err == nil {
+				for _, p := range pkgs {
+					switch {
+					case p.Script:
+						rows = append(rows, listRow{"opt", "scripts/" + p.Name, "script", true})
+					case p.Managed:
+						rows = append(rows, listRow{"opt", p.Name, p.Current, true})
+					}
+				}
+			}
+		}
 	}
 	if a.Opts.Bool("json") {
 		enc := json.NewEncoder(os.Stdout)
 		enc.SetIndent("", "  ")
 		return enc.Encode(append([]listRow{}, rows...)) // [] rather than null
 	}
-	if len(rows) == 0 {
+	if len(rows) == 0 && hidden == 0 {
 		ui.Info("Nothing installed yet")
 		return nil
 	}
@@ -127,7 +146,17 @@ func cmdList(a *App) error {
 		}
 		fmt.Fprintf(w, "%s\t%s%s\t%s\n", ui.Magenta(r.Source), ui.Bold(r.Name), mark, ui.Green(r.Version))
 	}
-	return w.Flush()
+	if err := w.Flush(); err != nil {
+		return err
+	}
+	if hidden > 0 && !ui.Quiet {
+		what := "1 dependency"
+		if hidden != 1 {
+			what = fmt.Sprintf("%d dependencies", hidden)
+		}
+		fmt.Println(ui.Dim("(" + what + " not shown; lpm list --all shows them)"))
+	}
+	return nil
 }
 
 func cmdFiles(a *App) error {
