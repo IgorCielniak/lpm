@@ -61,11 +61,15 @@ type Recipe struct {
 	Upstream    string  // git recipes: the repository new commits are fetched from; archive recipes: where releases are published (ReleaseSource)
 	Track       string  // the upstream branch lpm upgrade follows
 	Upgrade     string  // "" (auto) or "manual": rebuilt by lpm upgrade --builds only when named
-	Patches     []string
-	Files       []string
-	Extra       []Archive
-	Installed   string
-	Notes       string
+	// lpm recipes bump: how a new release is verified ({version} in the URLs)
+	Checksums  string // URL of a checksum list (sha256/sha512 lines naming the source file)
+	Signature  string // URL of a detached OpenPGP signature over Checksums (or over the source)
+	SigningKey string // fingerprint of the key that must have made Signature
+	Patches    []string
+	Files      []string
+	Extra      []Archive
+	Installed  string
+	Notes      string
 }
 
 var (
@@ -73,6 +77,8 @@ var (
 	sha256RE = regexp.MustCompile(`^[0-9a-f]{64}$`)
 	commitRE = regexp.MustCompile(`^[0-9a-f]{40}$`)
 	branchRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]*$`)
+	// an OpenPGP v4 fingerprint (spaces allowed, as gpg prints it; removed by Fingerprint)
+	fingerprintRE = regexp.MustCompile(`^([0-9A-Fa-f][ \t]*){40}$`)
 	// where an archive recipe's releases are published
 	releaseRE = regexp.MustCompile(`^((github|codeberg):[A-Za-z0-9._-]+/[A-Za-z0-9._-]+|gitlab:[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)+|blfs:[A-Za-z0-9._+-]+|mozilla:(firefox|firefox-esr|firefox-beta|firefox-devedition|firefox-nightly))$`)
 	// archive and release download URLs on the forges lpm can ask for releases
@@ -117,7 +123,8 @@ func Parse(name, src string) (*Recipe, error) {
 	}
 	strs := map[string]*string{"version": &r.Version, "source": &r.Archive.URL, "sha256": &r.Archive.SHA256,
 		"cache": &r.Archive.Cache, "git": &r.Git, "commit": &r.Commit, "installed": &r.Installed, "notes": &r.Notes,
-		"upstream": &r.Upstream, "track": &r.Track, "upgrade": &r.Upgrade}
+		"upstream": &r.Upstream, "track": &r.Track, "upgrade": &r.Upgrade,
+		"checksums": &r.Checksums, "signature": &r.Signature, "signing_key": &r.SigningKey}
 	lists := map[string]*[]string{"patches": &r.Patches, "files": &r.Files}
 	for k, v := range tabs[""] {
 		if p, ok := strs[k]; ok {
@@ -168,6 +175,12 @@ func Parse(name, src string) (*Recipe, error) {
 		return nil, fmt.Errorf("track: %q is not a branch name", r.Track)
 	case r.Upgrade != "" && r.Upgrade != "manual":
 		return nil, fmt.Errorf("upgrade: %q (want \"manual\" or nothing)", r.Upgrade)
+	case (r.Checksums != "" || r.Signature != "" || r.SigningKey != "") && r.Git != "":
+		return nil, errors.New("checksums, signature and signing_key are for archive recipes")
+	case r.Signature != "" && !fingerprintRE.MatchString(r.SigningKey):
+		return nil, errors.New("signature needs signing_key = the signer's full fingerprint (40 hex digits)")
+	case r.SigningKey != "" && r.Signature == "":
+		return nil, errors.New("signing_key needs signature = the URL of the detached signature")
 	}
 	archives := r.Extra
 	if r.Git == "" {
@@ -401,6 +414,84 @@ func (r *Recipe) SetCommit(commit, version string) error {
 		return err
 	}
 	r.Version, r.Commit = version, commit
+	return nil
+}
+
+// Fingerprint is SigningKey without spaces, in upper case.
+func (r *Recipe) Fingerprint() string {
+	return strings.ToUpper(strings.Join(strings.Fields(r.SigningKey), ""))
+}
+
+// ReleaseURL fills {version} in a URL template (checksums, signature).
+func ReleaseURL(tmpl, version string) string { return strings.ReplaceAll(tmpl, "{version}", version) }
+
+var (
+	sourceLine = regexp.MustCompile(`(?m)^source[ \t]*=[ \t]*"[^"\n]*"[ \t]*$`)
+	sha256Line = regexp.MustCompile(`(?m)^sha256[ \t]*=[ \t]*"[0-9a-fA-F]*"[ \t]*$`)
+	cacheLine  = regexp.MustCompile(`(?m)^cache[ \t]*=[ \t]*"[^"\n]*"[ \t]*$`)
+)
+
+// SetRelease points an archive recipe at another release: version, source,
+// sha256 and (if the recipe has one) cache, editing only those lines of
+// recipe.toml (comments and notes stay). The previous file is kept as
+// recipe.toml.prev.
+func (r *Recipe) SetRelease(version, source, sha256, cache string) error {
+	if r.Git != "" {
+		return fmt.Errorf("%s: a git recipe (lpm upgrade --builds follows its branch)", r.Name)
+	}
+	p := filepath.Join(r.Dir, "recipe.toml")
+	b, err := os.ReadFile(p)
+	if err != nil {
+		return err
+	}
+	src := string(b)
+	one := func(re *regexp.Regexp, key, line string) error {
+		if n := len(re.FindAllStringIndex(src, -1)); n != 1 {
+			return fmt.Errorf("%s: want exactly one %s = \"…\" line to change (found %d)", p, key, n)
+		}
+		src = re.ReplaceAllLiteralString(src, line)
+		return nil
+	}
+	if err := one(versionLine, "version", `version = "`+version+`"`); err != nil {
+		return err
+	}
+	if err := one(sourceLine, "source", `source = "`+source+`"`); err != nil {
+		return err
+	}
+	if err := one(sha256Line, "sha256", `sha256 = "`+sha256+`"`); err != nil {
+		return err
+	}
+	if r.Archive.Cache != "" {
+		if err := one(cacheLine, "cache", `cache = "`+cache+`"`); err != nil {
+			return err
+		}
+	}
+	nr, err := Parse(r.Name, src)
+	if err != nil {
+		return fmt.Errorf("%s after the change: %w", p, err)
+	}
+	if nr.Version != version || nr.Archive.URL != source || nr.Archive.SHA256 != sha256 {
+		return fmt.Errorf("%s: the change did not take", p)
+	}
+	fi, err := os.Stat(p)
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(p+".prev", b, fi.Mode().Perm()); err != nil {
+		return err
+	}
+	tmp := p + ".tmp"
+	if err := os.WriteFile(tmp, []byte(src), fi.Mode().Perm()); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, p); err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	r.Version, r.Archive.URL, r.Archive.SHA256 = version, source, sha256
+	if r.Archive.Cache != "" {
+		r.Archive.Cache = cache
+	}
 	return nil
 }
 
