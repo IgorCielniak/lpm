@@ -75,18 +75,7 @@ func (a *App) recipeBump(args []string) error {
 		return fmt.Errorf("%s: the source URL does not contain the version %s, so lpm cannot derive the new one: edit %s by hand",
 			rec.Name, rec.Version, filepath.Join(rec.Dir, "recipe.toml"))
 	}
-	newURL := strings.ReplaceAll(rec.Archive.URL, rec.Version, next)
-	dest := rec.Archive.Cache
-	if dest != "" {
-		base := filepath.Base(dest)
-		nb := strings.ReplaceAll(base, rec.Version, next)
-		if nb == base {
-			nb = path.Base(newURL)
-		}
-		dest = filepath.Join(filepath.Dir(dest), nb)
-	} else {
-		dest = filepath.Join(a.Cfg.Paths.Cache, "recipes", rec.Name, path.Base(newURL))
-	}
+	newURL, dest := a.bumpTargets(rec, next)
 	fmt.Printf("%s %s → %s\n  source  %s\n  saved   %s\n", ui.Bold(rec.Name), rec.Version, ui.Green(next), newURL, dest)
 	switch {
 	case rec.Signature != "":
@@ -99,30 +88,61 @@ func (a *App) recipeBump(args []string) error {
 	if a.Opts.Bool("dry-run", "n") {
 		return nil
 	}
-	if err := checkWritable(filepath.Join(rec.Dir, "recipe.toml")); err != nil {
+	if _, err := a.applyBump(rec, next); err != nil {
 		return err
+	}
+	ui.Info("build it: sudo lpm build --native recipe:%s", rec.Name)
+	return nil
+}
+
+// bumpTargets derives the new source URL and the file to save it to: the
+// version is replaced in the source URL and in the cache file name.
+func (a *App) bumpTargets(rec *recipe.Recipe, next string) (newURL, dest string) {
+	newURL = strings.ReplaceAll(rec.Archive.URL, rec.Version, next)
+	dest = rec.Archive.Cache
+	if dest != "" {
+		base := filepath.Base(dest)
+		nb := strings.ReplaceAll(base, rec.Version, next)
+		if nb == base {
+			nb = path.Base(newURL)
+		}
+		return newURL, filepath.Join(filepath.Dir(dest), nb)
+	}
+	return newURL, filepath.Join(a.Cfg.Paths.Cache, "recipes", rec.Name, path.Base(newURL))
+}
+
+// applyBump downloads release next of an archive recipe, verifies it as the
+// recipe says and rewrites the recipe (version, source, sha256, cache; the old
+// file stays as recipe.toml.prev). It returns what was verified. On failure
+// nothing changes and the download is deleted.
+func (a *App) applyBump(rec *recipe.Recipe, next string) (string, error) {
+	if !strings.Contains(rec.Archive.URL, rec.Version) {
+		return "", fmt.Errorf("%s: the source URL does not contain the version %s", rec.Name, rec.Version)
+	}
+	newURL, dest := a.bumpTargets(rec, next)
+	if err := checkWritable(filepath.Join(rec.Dir, "recipe.toml")); err != nil {
+		return "", err
 	}
 	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
-		return err
+		return "", err
 	}
 	if _, err := a.Env.Fetch.Fetch(a.Ctx, []string{newURL}, dest, fetch.Opts{Label: path.Base(newURL)}); err != nil {
-		return err
+		return "", err
 	}
 	how, err := a.verifyRelease(rec, next, newURL, dest)
 	if err != nil {
 		os.Remove(dest)
-		return fmt.Errorf("%s %s: %w (nothing changed; the download was deleted)", rec.Name, next, err)
+		return "", fmt.Errorf("%s %s: %w (nothing changed; the download was deleted)", rec.Name, next, err)
 	}
 	sum, err := fileHash(dest, sha256.New())
 	if err != nil {
-		return err
+		return "", err
 	}
 	if err := rec.SetRelease(next, newURL, sum, dest); err != nil {
-		return err
+		return "", err
 	}
 	ui.Info("%s: recipe now builds %s (%s; the old recipe is recipe.toml.prev)", rec.Name, next, how)
-	ui.Info("build it: sudo lpm build --native recipe:%s", rec.Name)
-	return nil
+	return how, nil
 }
 
 // checkWritable fails early (before downloading) when the recipe cannot be changed.
