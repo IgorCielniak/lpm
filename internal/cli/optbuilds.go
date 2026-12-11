@@ -1,0 +1,179 @@
+package cli
+
+import (
+	"bufio"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/IgorCielniak/lpm/internal/forge"
+	"github.com/IgorCielniak/lpm/internal/optstore"
+	"github.com/IgorCielniak/lpm/internal/ui"
+)
+
+// /opt packages that lpm build --native made on Linux From Scratch carry a
+// BUILD-INFO file (origin, ref); lpm upgrade checks those origins for newer
+// releases, lpm remove takes packages out of /opt.
+
+type optBuild struct {
+	Name, Version string // /opt/NAME/VERSION (the current one)
+	Origin        string // forge spec, e.g. github:owner/repo
+	Ref           string // tag, or branch@sha
+}
+
+// readBuildInfo parses a BUILD-INFO file ("key   value" lines).
+func readBuildInfo(path string) map[string]string {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	m := map[string]string{}
+	sc := bufio.NewScanner(f)
+	for sc.Scan() {
+		k, v, ok := strings.Cut(sc.Text(), " ")
+		if ok && k != "built" {
+			if _, dup := m[k]; !dup {
+				m[k] = strings.TrimSpace(v)
+			}
+		}
+	}
+	return m
+}
+
+// optBuilds lists the current versions in /opt that lpm built.
+func optBuilds(l *optstore.Layout) []optBuild {
+	pkgs, err := l.List()
+	if err != nil {
+		return nil
+	}
+	var out []optBuild
+	for _, p := range pkgs {
+		if p.Script || !p.Managed {
+			continue
+		}
+		info := readBuildInfo(filepath.Join(l.Opt, p.Name, p.Current, "BUILD-INFO"))
+		if info["origin"] == "" {
+			continue
+		}
+		out = append(out, optBuild{Name: p.Name, Version: p.Current, Origin: info["origin"], Ref: info["ref"]})
+	}
+	return out
+}
+
+// upgradeOptBuilds reports (or with rebuild, builds) newer upstream versions
+// of lpm's /opt builds. Like other builds, a build follows the latest release
+// when it was built from one, else its branch.
+func (a *App) upgradeOptBuilds(rebuild bool) {
+	c := a.forgeClient()
+	for _, b := range optBuilds(a.optLayout()) {
+		if only := a.Opts.Pos; len(only) > 0 && !contains(only, b.Name) && !contains(only, "opt:"+b.Name) {
+			continue
+		}
+		r, ok := forge.Parse(b.Origin)
+		if !ok || r.Host == "dir" || r.Host == "git" {
+			continue
+		}
+		if _, held := a.Global.Holds["opt:"+b.Name]; held {
+			ui.Info("%s: held at %s", b.Name, b.Ref)
+			continue
+		}
+		latest := ""
+		branch, _, onBranch := strings.Cut(b.Ref, "@")
+		if !onBranch {
+			if rel, err := c.LatestRelease(a.Ctx, r, ""); err == nil && rel != nil {
+				latest = rel.Tag
+			}
+		} else if sha, err := c.Commit(a.Ctx, r, branch); err == nil && len(sha) >= 7 {
+			latest = branch + "@" + sha[:7]
+		}
+		if latest == "" || latest == b.Ref {
+			a.Env.Logf("%s: %s is the latest", b.Name, b.Ref)
+			continue
+		}
+		if !rebuild {
+			ui.Info("%s (/opt build): %s → %s available (run `sudo lpm upgrade --builds %s`)", b.Name, b.Ref, latest, b.Name)
+			continue
+		}
+		ui.Info("%s: building %s (was %s)", b.Name, latest, b.Ref)
+		r.Ref = ""
+		if onBranch {
+			r.Ref = branch
+		}
+		a.Opts.Bools["native"] = true
+		a.Opts.Bools["build"] = true
+		if err := a.installForge(r); err != nil {
+			ui.Error("%s: %v", b.Name, err)
+			continue
+		}
+		ui.Info("%s: the previous version stays in /opt/%s/%s (`lpm opt switch %s %s` goes back, `lpm opt remove %s %s` deletes it)",
+			b.Name, b.Name, b.Version, b.Name, b.Version, b.Name, b.Version)
+	}
+}
+
+// removeOpt removes whole packages from /opt after a confirmation.
+func (a *App) removeOpt(names []string) error {
+	l := a.optLayout()
+	if os.Geteuid() != 0 && os.Getenv("LPM_OPT_ROOT") == "" {
+		return errors.New("removing from /opt needs root (sudo lpm remove …)")
+	}
+	self, _ := os.Executable()
+	self, _ = filepath.EvalSymlinks(self)
+	for _, n := range names {
+		dir := filepath.Join(l.Opt, n)
+		if self != "" && strings.HasPrefix(self, dir+"/") {
+			return fmt.Errorf("%s is the lpm that is running; it does not remove itself", n)
+		}
+		if !optstore.ValidName(n) {
+			return fmt.Errorf("%q is not a package name", n)
+		}
+		if _, err := os.Stat(dir); err != nil {
+			return fmt.Errorf("%s is not installed", n)
+		}
+	}
+	fmt.Println("Remove from /opt (links in /usr/local and every version):")
+	for _, n := range names {
+		fmt.Printf("  %s %s\n", ui.Red("remove"), filepath.Join(l.Opt, n))
+	}
+	if a.Opts.Bool("dry-run", "n") || !ui.Confirm("Proceed?") {
+		return nil
+	}
+	for _, n := range names {
+		res, err := l.Remove(n, "")
+		if res != nil {
+			showSnapshot(res.Snapshot)
+		}
+		if err != nil {
+			return fmt.Errorf("%s: %w", n, err)
+		}
+		ui.Info("%s: removed (%d link(s)); files it installed in /etc or /var stay", n, res.Removed)
+	}
+	return optCheck(l, true)
+}
+
+// optPackage reports whether arg names a package in /opt on an LFS system
+// ("opt:NAME", or a bare NAME no store has).
+func (a *App) optPackage(arg string) (string, bool) {
+	if !a.Native().LFS && !strings.HasPrefix(arg, "opt:") {
+		return "", false
+	}
+	n := strings.TrimPrefix(arg, "opt:")
+	if !optstore.ValidName(n) {
+		return "", false
+	}
+	if fi, err := os.Stat(filepath.Join(a.optLayout().Opt, n)); err == nil && fi.IsDir() {
+		return n, true
+	}
+	return "", false
+}
+
+func contains(l []string, s string) bool {
+	for _, x := range l {
+		if x == s {
+			return true
+		}
+	}
+	return false
+}

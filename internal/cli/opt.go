@@ -14,7 +14,7 @@ import (
 // Compatible with the optlink tool: same directories, same link records.
 
 func init() {
-	register(&command{name: "opt", args: "<list|plan|link|unlink|switch|files|owner|check> [args]",
+	register(&command{name: "opt", args: "<list|plan|link|unlink|switch|remove|builds|files|owner|check> [args]",
 		help: "Manage the /opt software layout (Linux From Scratch)\n\n" +
 			"  /opt/NAME/VERSION   one version, built with --prefix=/opt/NAME/VERSION\n" +
 			"  /opt/NAME/current   the active version\n" +
@@ -30,8 +30,13 @@ func init() {
 			"  switch NAME VERSION   make VERSION current and link what it adds\n" +
 			"  files NAME            the recorded links of NAME\n" +
 			"  owner PATH            the package a linked path belongs to\n" +
+			"  remove NAME [VERSION] delete a package (links and all versions), or one old version\n" +
+			"  builds                packages lpm built (lpm build --native) and their origin\n" +
 			"  check                 broken links, unlinked packages, missing links\n\n" +
-			"Changes take a btrfs snapshot first when snap(1) is installed (LPM_NOSNAP=1 skips).",
+			"lpm remove NAME (or opt:NAME) also removes /opt packages; lpm upgrade reports newer\n" +
+			"releases of lpm's builds and lpm upgrade --builds [NAME...] rebuilds them (the old\n" +
+			"version stays until removed; hold one with lpm hold opt:NAME).\n" +
+			"Changes take a btrfs snapshot first (lpm help snapshots; LPM_NOSNAP=1 skips).",
 		run: cmdOpt})
 }
 
@@ -103,6 +108,30 @@ func cmdOpt(a *App) error {
 			ui.Info("%s: removed %d link(s)", n, res.Removed)
 		}
 		return nil
+	case "remove", "rm":
+		if len(args) == 2 {
+			if err := root(); err != nil {
+				return err
+			}
+			res, err := l.Remove(args[0], args[1])
+			if err != nil {
+				return err
+			}
+			showSnapshot(res.Snapshot)
+			ui.Info("%s: removed version %s", args[0], args[1])
+			return nil
+		}
+		if len(args) != 1 {
+			return errors.New("usage: lpm opt remove NAME [VERSION]")
+		}
+		return a.removeOpt(args)
+	case "builds":
+		w := ui.Table(os.Stdout)
+		fmt.Fprintln(w, "NAME	VERSION	ORIGIN	REF")
+		for _, b := range optBuilds(l) {
+			fmt.Fprintf(w, "%s	%s	%s	%s\n", b.Name, b.Version, b.Origin, b.Ref)
+		}
+		return w.Flush()
 	case "switch":
 		if err := need(2, "switch NAME VERSION"); err != nil {
 			return err

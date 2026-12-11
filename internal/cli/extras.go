@@ -33,6 +33,17 @@ func (a *App) holdKey(arg string) (key, ver string, err error) {
 	if rec := a.Global.Native[strings.TrimPrefix(arg, "native:")]; rec != nil && rec.Build != nil {
 		return "native:" + rec.Name, rec.Build.Ref, nil
 	}
+	if strings.HasPrefix(arg, "opt:") {
+		if n, ok := a.optPackage(arg); ok {
+			for _, b := range optBuilds(a.optLayout()) {
+				if b.Name == n {
+					return "opt:" + n, b.Ref, nil
+				}
+			}
+			return "", "", fmt.Errorf("%s was not built by lpm; nothing upgrades it", arg)
+		}
+		return "", "", fmt.Errorf("%s is not in /opt", arg)
+	}
 	if r, ok := forge.Parse(arg); ok {
 		if pr := a.Global.Programs[r.Key()]; pr != nil {
 			return r.Key(), pr.Version, nil

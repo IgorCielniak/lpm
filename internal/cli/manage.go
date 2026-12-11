@@ -69,8 +69,16 @@ func cmdRemove(a *App) error {
 	}
 	byStore := map[string][]string{}
 	stores := map[string]*store.Store{}
-	var natives []string
+	var natives, opts []string
 	for _, arg := range a.Opts.Pos {
+		if strings.HasPrefix(arg, "opt:") {
+			n, ok := a.optPackage(arg)
+			if !ok {
+				return fmt.Errorf("%s is not in /opt", arg)
+			}
+			opts = append(opts, n)
+			continue
+		}
 		if kind, name, _, ok := lang.Parse(arg); ok {
 			arg = lang.Key(kind, name) // lives in a store under its key
 		}
@@ -111,6 +119,10 @@ func cmdRemove(a *App) error {
 			return err
 		}
 		if st == nil {
+			if n, ok := a.optPackage(arg); ok { // Linux From Scratch: /opt is the system's package layout
+				opts = append(opts, n)
+				continue
+			}
 			if rec := a.Global.Native[sp.Name]; rec != nil {
 				natives = append(natives, sp.Name)
 				continue
@@ -137,6 +149,9 @@ func cmdRemove(a *App) error {
 		}
 		// never auto-remove base packages unless the store becomes empty
 		txs = append(txs, rmtx{st, plan})
+	}
+	if len(txs) == 0 && len(natives) == 0 && len(opts) > 0 {
+		return a.removeOpt(opts) // shows the plan and asks itself
 	}
 	sort.Slice(txs, func(i, j int) bool { return txs[i].st.Src.Name < txs[j].st.Src.Name })
 	if !ui.Quiet {
@@ -191,7 +206,12 @@ func cmdRemove(a *App) error {
 		for _, n := range natives {
 			delete(a.Global.Native, n)
 		}
-		return a.saveGlobal()
+		if err := a.saveGlobal(); err != nil {
+			return err
+		}
+	}
+	if len(opts) > 0 {
+		return a.removeOpt(opts)
 	}
 	return nil
 }
@@ -372,6 +392,9 @@ func cmdUpgrade(a *App) error {
 	}
 	if !a.Opts.Bool("native-only") && len(a.Opts.Pos) == 0 && a.Opts.Value("s", "source") == "" && a.hasNativeBuilds() {
 		a.upgradeNativeBuilds(a.Opts.Bool("builds") && !a.Opts.Bool("dry-run", "n"))
+	}
+	if !a.Opts.Bool("native-only") && a.Opts.Value("s", "source") == "" && a.Native().LFS {
+		a.upgradeOptBuilds(a.Opts.Bool("builds") && !a.Opts.Bool("dry-run", "n"))
 	}
 	if !a.Opts.Bool("no-native") && len(a.Opts.Pos) == 0 && a.Opts.Value("s", "source") == "" {
 		r, err := a.nativeRunner()

@@ -490,6 +490,45 @@ func (l *Layout) Unlink(name string) (*UnlinkResult, error) {
 	return res, nil
 }
 
+// Remove deletes one version of name from /opt, or with version "" the whole
+// package after removing its links. The current version is not removed on its
+// own (switch to another first). Files a build installed into /etc or /var stay.
+func (l *Layout) Remove(name, version string) (*UnlinkResult, error) {
+	if err := checkName(name); err != nil {
+		return nil, err
+	}
+	dir := filepath.Join(l.Opt, name)
+	if !isDir(dir) {
+		return nil, fmt.Errorf("%s is not installed", dir)
+	}
+	snap := func(reason string) *UnlinkResult {
+		res := &UnlinkResult{}
+		if l.Hooks.Snapshot != nil {
+			res.Snapshot = l.Hooks.Snapshot(reason)
+		}
+		return res
+	}
+	if version != "" {
+		if version == "current" || strings.Contains(version, "/") || !isDir(filepath.Join(dir, version)) {
+			return nil, fmt.Errorf("no version %s", filepath.Join(dir, version))
+		}
+		if cur, _ := os.Readlink(filepath.Join(dir, "current")); cur == version {
+			return nil, fmt.Errorf("%s %s is the current version: switch to another first, or remove the whole package", name, version)
+		}
+		res := snap("lpm-remove-" + name + "-" + version)
+		return res, os.RemoveAll(filepath.Join(dir, version))
+	}
+	var res *UnlinkResult
+	if _, err := l.Recorded(name); err == nil {
+		if res, err = l.Unlink(name); err != nil {
+			return res, err
+		}
+	} else {
+		res = snap("lpm-remove-" + name)
+	}
+	return res, os.RemoveAll(dir)
+}
+
 // Switch makes version the current one of name and links the files the new
 // version adds. Links of files the new version no longer has are reported by
 // Check.
