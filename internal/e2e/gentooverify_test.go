@@ -142,7 +142,8 @@ func TestGentooReleaseSource(t *testing.T) {
 	t11 := tgz(t, "tool-1.1", map[string]string{"version": "1.1\n"})
 	// Gentoo names the files gentoo-tool-V.tgz; 1.3_rc1 is a pre-release, othertool unrelated
 	manifest := dist("gentoo-tool-1.0.tgz", t10) + dist("gentoo-tool-1.1.tgz", t11) +
-		dist("gentoo-tool-1.3_rc1.tgz", []byte("rc")) + dist("othertool-9.0.tgz", []byte("other"))
+		dist("gentoo-tool-1.3_rc1.tgz", []byte("rc")) + dist("gentoo-tool-1.4b1.tgz", []byte("beta")) +
+		dist("othertool-9.0.tgz", []byte("other"))
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/gentoo/app-misc/tool/Manifest":
@@ -184,6 +185,7 @@ chmod 755 $DESTDIR$PREFIX/bin/tool
 	out := e.run("upgrade", "--no-native")
 	mustContain(t, out, "Gentoo (app-misc/tool) released 1.1")
 	mustLack(t, out, "1.3")
+	mustLack(t, out, "1.4")
 	e.run("upgrade", "--no-native", "--builds", "-y")
 	if l, _ := os.Readlink(filepath.Join(sys, "opt", "tool", "current")); l != "1.1" {
 		t.Fatalf("current %q after --builds", l)
