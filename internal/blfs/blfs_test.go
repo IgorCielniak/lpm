@@ -152,3 +152,30 @@ func TestRealBook(t *testing.T) {
 		t.Logf("%s %s %s md5=%s extra=%v req=%v kernel=%v steps=%d programs=%v", p.ID, p.Version, p.URL, p.MD5, p.Extra, p.Required, p.Kernel, len(p.Steps), p.Programs)
 	}
 }
+
+// TestParseWrappedAnchor: the book wraps long lines, also inside a heading's
+// anchor (name=\n "id"); such packages (libblockdev, libxfce4util…) were missing.
+func TestParseWrappedAnchor(t *testing.T) {
+	pg := `<p>Version 13.1-systemd</p>
+<h1 class="title"><a id="general" name=
+  "general"></a>Chapter 9. General Libraries</h1>
+<div><div><h2 class="title">
+                  <a id="libblockdev" name=
+                  "libblockdev"></a>libblockdev-3.5.0
+                </h2></div></div>
+<div class="sect1"><div class="package">
+<p>Download (HTTP): <a class="ulink" href=
+  "https://github.com/storaged-project/libblockdev/releases/download/3.5.0-1/libblockdev-3.5.0.tar.gz">x</a></p>
+<p>Download MD5 sum: 68448042ea0a2073098fc4ae37b01cbf</p></div></div>`
+	b, err := Parse(pg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := b.Find("libblockdev")
+	if err != nil {
+		t.Fatalf("libblockdev not parsed: %v (%d packages)", err, len(b.Pkgs))
+	}
+	if p.Version != "3.5.0" || p.MD5 != "68448042ea0a2073098fc4ae37b01cbf" || p.Chapter != "Chapter 9. General Libraries" {
+		t.Fatalf("parsed %+v", p)
+	}
+}

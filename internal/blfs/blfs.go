@@ -61,8 +61,9 @@ type Book struct {
 }
 
 var (
-	h1RE      = regexp.MustCompile(`(?s)<h1 class="title">\s*<a id="([^"]+)" name="[^"]*"></a>(.*?)</h1>`)
-	h2RE      = regexp.MustCompile(`(?s)<h2 class="title">\s*<a id="([^"]+)" name="[^"]*"></a>(.*?)</h2>`)
+	// the book wraps long lines, also inside the anchor: name=\n "id"
+	h1RE      = regexp.MustCompile(`(?s)<h1 class="title">\s*<a id="([^"]+)"\s+name=\s*"[^"]*"></a>(.*?)</h1>`)
+	h2RE      = regexp.MustCompile(`(?s)<h2 class="title">\s*<a id="([^"]+)"\s+name=\s*"[^"]*"></a>(.*?)</h2>`)
 	tagRE     = regexp.MustCompile(`(?s)<[^>]*>`)
 	spaceRE   = regexp.MustCompile(`\s+`)
 	dlRE      = regexp.MustCompile(`(?s)Download \((?:HTTPS?|FTP)\):\s*<a class="ulink"\s+href=\s*"([^"]+)"`)
