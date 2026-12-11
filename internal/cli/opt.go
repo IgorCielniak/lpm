@@ -196,6 +196,9 @@ func reportLink(name string, res *optstore.LinkResult) {
 		fmt.Println(ui.Dim("skipped (optlink.skip): " + s))
 	}
 	ui.Info("%s: %d new link(s), %d total -> %s", name, res.Made, res.Total, res.Root)
+	if res.Removed > 0 {
+		ui.Info("%s: removed %d link(s) to files it no longer has", name, res.Removed)
+	}
 }
 
 func optList(l *optstore.Layout) error {

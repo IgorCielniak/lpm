@@ -29,6 +29,8 @@ import (
 	"sort"
 	"strings"
 	"syscall"
+
+	"golang.org/x/sys/unix"
 )
 
 // Layout holds the three directory trees the layout uses, and the system
@@ -359,6 +361,7 @@ type LinkResult struct {
 	Made     int // new links
 	Total    int // links the package has
 	Skipped  []string
+	Removed  int    // links to files the package no longer has (Reinstall)
 	Snapshot string // message from the snapshot hook
 }
 
@@ -883,17 +886,9 @@ func (l *Layout) Install(name, version, src string, rootOwned bool) (*LinkResult
 	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
 		return nil, err
 	}
-	tmp := dest + ".lpm-tmp"
-	os.RemoveAll(tmp)
-	if out, err := exec.Command("cp", "-a", "--reflink=auto", "--", src, tmp).CombinedOutput(); err != nil {
-		os.RemoveAll(tmp)
-		return nil, fmt.Errorf("copying to %s: %v: %s", tmp, err, strings.TrimSpace(string(out)))
-	}
-	if rootOwned {
-		if out, err := exec.Command("chown", "-hR", "0:0", "--", tmp).CombinedOutput(); err != nil {
-			os.RemoveAll(tmp)
-			return nil, fmt.Errorf("chown %s: %v: %s", tmp, err, strings.TrimSpace(string(out)))
-		}
+	tmp, err := copyIn(src, dest, rootOwned)
+	if err != nil {
+		return nil, err
 	}
 	if err := os.Rename(tmp, dest); err != nil {
 		os.RemoveAll(tmp)
@@ -923,4 +918,133 @@ func (l *Layout) Install(name, version, src string, rootOwned bool) (*LinkResult
 	}
 	res.Snapshot = msg
 	return res, nil
+}
+
+// copyIn copies src next to dest (dest.lpm-tmp, owned by root when asked) and
+// returns that path.
+func copyIn(src, dest string, rootOwned bool) (string, error) {
+	tmp := dest + ".lpm-tmp"
+	os.RemoveAll(tmp)
+	if out, err := exec.Command("cp", "-a", "--reflink=auto", "--", src, tmp).CombinedOutput(); err != nil {
+		os.RemoveAll(tmp)
+		return "", fmt.Errorf("copying to %s: %v: %s", tmp, err, strings.TrimSpace(string(out)))
+	}
+	if rootOwned {
+		if out, err := exec.Command("chown", "-hR", "0:0", "--", tmp).CombinedOutput(); err != nil {
+			os.RemoveAll(tmp)
+			return "", fmt.Errorf("chown %s: %v: %s", tmp, err, strings.TrimSpace(string(out)))
+		}
+	}
+	return tmp, nil
+}
+
+// exchange swaps the directories a and b: atomically where the filesystem
+// can (renameat2 RENAME_EXCHANGE), else with three renames via a.lpm-swap.
+func exchange(a, b string) error {
+	err := unix.Renameat2(unix.AT_FDCWD, a, unix.AT_FDCWD, b, unix.RENAME_EXCHANGE)
+	if err == nil || !(errors.Is(err, unix.EINVAL) || errors.Is(err, unix.ENOSYS) || errors.Is(err, unix.EOPNOTSUPP)) {
+		return err
+	}
+	return exchangeByRename(a, b)
+}
+
+// exchangeByRename swaps a and b with three renames (not atomic).
+func exchangeByRename(a, b string) error {
+	swap := a + ".lpm-swap"
+	if err := os.Rename(b, swap); err != nil {
+		return err
+	}
+	if err := os.Rename(a, b); err != nil {
+		os.Rename(swap, b)
+		return err
+	}
+	return os.Rename(swap, a)
+}
+
+// Reinstall replaces an installed version of name by a new build of the same
+// version (lpm build --native --rebuild): the new tree is swapped in for the
+// old one. When that version is current, files it adds are linked and links to
+// files it no longer has are removed; the result is nil when it is not current
+// (nothing to link). If linking fails the old tree is put back.
+func (l *Layout) Reinstall(name, version, src string, rootOwned bool) (*LinkResult, error) {
+	if err := checkName(name); err != nil {
+		return nil, err
+	}
+	if !ValidVersion(version) {
+		return nil, fmt.Errorf("invalid version %q", version)
+	}
+	if !isDir(src) {
+		return nil, fmt.Errorf("%s is not a directory", src)
+	}
+	dest := filepath.Join(l.Opt, name, version)
+	if !isDir(dest) {
+		return nil, fmt.Errorf("%s is not installed", dest)
+	}
+	msg := ""
+	if l.Hooks.Snapshot != nil {
+		msg = l.Hooks.Snapshot("lpm-rebuild-" + name)
+	}
+	tmp, err := copyIn(src, dest, rootOwned)
+	if err != nil {
+		return nil, err
+	}
+	if err := exchange(tmp, dest); err != nil {
+		os.RemoveAll(tmp)
+		return nil, fmt.Errorf("replacing %s: %w", dest, err)
+	}
+	// tmp now holds the old tree
+	if cur, _ := os.Readlink(filepath.Join(l.Opt, name, "current")); cur != version {
+		return nil, os.RemoveAll(tmp)
+	}
+	res, err := l.link(name, false)
+	if err != nil {
+		if exchange(tmp, dest) == nil {
+			os.RemoveAll(tmp)
+		}
+		return nil, err
+	}
+	res.Removed, err = l.pruneDangling(name)
+	res.Snapshot = msg
+	if rmErr := os.RemoveAll(tmp); err == nil {
+		err = rmErr
+	}
+	return res, err
+}
+
+// pruneDangling removes the recorded links of name that point into its /opt
+// directory at files that no longer exist, and drops them from the record.
+func (l *Layout) pruneDangling(name string) (int, error) {
+	recorded, err := l.Recorded(name)
+	if err != nil {
+		return 0, err
+	}
+	pkgDir := filepath.Join(l.Opt, name) + "/"
+	set := map[string]bool{}
+	n := 0
+	for _, t := range recorded {
+		set[t] = true
+		fi, err := os.Lstat(t)
+		if err != nil || fi.Mode()&fs.ModeSymlink == 0 {
+			continue
+		}
+		dest, _ := os.Readlink(t)
+		if !strings.HasPrefix(dest, pkgDir) {
+			continue
+		}
+		if _, err := os.Stat(t); errors.Is(err, fs.ErrNotExist) {
+			if os.Remove(t) == nil {
+				delete(set, t)
+				n++
+				l.pruneIncludeDirs(t)
+			}
+		}
+	}
+	if n == 0 {
+		return 0, nil
+	}
+	if err := l.writeRecord(name, set); err != nil {
+		return n, err
+	}
+	l.afterChange(true)
+	return n, nil
 }
