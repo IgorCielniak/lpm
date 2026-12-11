@@ -322,7 +322,8 @@ func unpackAsset(file, name, dir, repo string) error {
 				x.SetTime(f.Name, f.Modified)
 			}
 		}
-	case strings.Contains(lower, ".tar") || strings.HasSuffix(lower, ".tgz") || strings.HasSuffix(lower, ".tbz"):
+	case strings.Contains(lower, ".tar") || strings.HasSuffix(lower, ".tgz") || strings.HasSuffix(lower, ".tbz") ||
+		strings.HasSuffix(lower, ".crate"): // a crates.io package is a gzip-compressed tar
 		f, err := os.Open(file)
 		if err != nil {
 			return err
