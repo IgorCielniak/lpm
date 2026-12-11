@@ -67,9 +67,8 @@ func Default() *Layout {
 	return l
 }
 
-// SystemHooks runs ldconfig, refreshes the schema and icon caches under
-// /usr/local/share, and takes an automatic btrfs snapshot with snap(1) when
-// that tool is installed (LPM_NOSNAP=1 or OPTLINK_NOSNAP=1 skips it).
+// SystemHooks runs ldconfig and refreshes the schema and icon caches under
+// /usr/local/share. The snapshot hook is set by the caller (lpm: package sysnap).
 func SystemHooks() Hooks {
 	return Hooks{
 		Ldconfig: func() error {
@@ -80,21 +79,6 @@ func SystemHooks() Hooks {
 			return nil
 		},
 		RefreshCaches: refreshCaches,
-		Snapshot: func(reason string) string {
-			if os.Getenv("LPM_NOSNAP") == "1" || os.Getenv("OPTLINK_NOSNAP") == "1" {
-				return ""
-			}
-			snap := "/usr/local/bin/snap"
-			if _, err := os.Stat(snap); err != nil {
-				return ""
-			}
-			out, err := exec.Command(snap, "auto", reason).CombinedOutput()
-			msg := strings.TrimSpace(string(out))
-			if err != nil {
-				return "snapshot failed, continuing: " + msg
-			}
-			return msg
-		},
 	}
 }
 
@@ -747,7 +731,7 @@ func (l *Layout) Install(name, version, src string, rootOwned bool) (*LinkResult
 	}
 	tmp := dest + ".lpm-tmp"
 	os.RemoveAll(tmp)
-	if out, err := exec.Command("cp", "-a", "--", src, tmp).CombinedOutput(); err != nil {
+	if out, err := exec.Command("cp", "-a", "--reflink=auto", "--", src, tmp).CombinedOutput(); err != nil {
 		os.RemoveAll(tmp)
 		return nil, fmt.Errorf("copying to %s: %v: %s", tmp, err, strings.TrimSpace(string(out)))
 	}

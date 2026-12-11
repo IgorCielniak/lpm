@@ -18,6 +18,7 @@ import (
 	"github.com/IgorCielniak/lpm/internal/native"
 	"github.com/IgorCielniak/lpm/internal/runtime"
 	"github.com/IgorCielniak/lpm/internal/store"
+	"github.com/IgorCielniak/lpm/internal/sysnap"
 	"github.com/IgorCielniak/lpm/internal/ui"
 )
 
@@ -494,6 +495,11 @@ func cmdDoctor(a *App) error {
 		doctorOpt()
 	} else {
 		fmt.Printf("%s native package manager: none (%s)\n", ok(false), d.Reason)
+	}
+	if sm := a.Snapshots(); sm.Kind != sysnap.None {
+		fmt.Printf("%s snapshots before host changes: %s (%s)\n", ok(true), sm.Kind, sm.Reason)
+	} else {
+		fmt.Printf("  snapshots before host changes: none (%s)\n", sm.Reason)
 	}
 	info := runtime.Info()
 	avail := runtime.Available()

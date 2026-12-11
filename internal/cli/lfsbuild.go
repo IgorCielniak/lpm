@@ -334,7 +334,7 @@ func (a *App) buildOnLFS(r *forge.Ref, info *forge.Repo, rel *forge.Release) err
 		return fmt.Errorf("%q cannot be a name in /opt; set package = \"…\" in %s", name, userOverride)
 	}
 	ver := optVersion(version)
-	l := optstore.Default()
+	l := a.optLayout()
 	prefix := filepath.Join(l.Opt, name, ver)
 	if _, err := os.Lstat(prefix); err == nil {
 		cleanup()

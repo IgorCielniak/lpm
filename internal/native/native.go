@@ -279,6 +279,9 @@ type Runner struct {
 	Yes      bool
 	DryRun   bool
 	Out      *os.File
+	// Before runs before an action that changes the system (install, remove,
+	// upgrade): lpm takes a btrfs snapshot there.
+	Before func(action string)
 }
 
 func (r *Runner) argv(base []string, args []string, mutate bool) ([]string, error) {
@@ -333,6 +336,9 @@ func (r *Runner) Run(action string, args ...string) error {
 	if r.DryRun {
 		fmt.Fprintln(r.out(), "would run:", strings.Join(argv, " "))
 		return nil
+	}
+	if r.Before != nil && (action == "install" || action == "remove" || action == "upgrade") {
+		r.Before(action)
 	}
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, r.out(), os.Stderr

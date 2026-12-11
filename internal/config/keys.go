@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"net/url"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -64,6 +65,9 @@ var SettingDefs = []SettingDef{
 	{"timeout", KindDuration, nil, "connect/response/stall timeout; empty = built-in", str(func(s *Settings) *string { return &s.Timeout })},
 	{"retries", KindInt, nil, "download retries per URL", integer(func(s *Settings) *int { return &s.Retries })},
 	{"auto_update_age", KindDuration, nil, "refresh indexes older than this before install/upgrade; empty = off", str(func(s *Settings) *string { return &s.AutoUpdateAge })},
+	{"snapshots", KindString, []string{"auto", "off"}, "btrfs snapshot of / before changes to the host (native installs, /opt)", str(func(s *Settings) *string { return &s.Snapshots })},
+	{"snapshot_dir", KindString, nil, "where lpm's own snapshots go; empty = /.lpm-snapshots", str(func(s *Settings) *string { return &s.SnapshotDir })},
+	{"snapshot_keep", KindInt, nil, "lpm's own snapshots kept", integer(func(s *Settings) *int { return &s.SnapshotKeep })},
 }
 
 // LookupSetting returns the definition of key, or nil.
@@ -173,6 +177,12 @@ func checkSettings(s *Settings) error {
 		if _, err := ParseDuration(kv[1]); err != nil {
 			return fmt.Errorf("settings.%s: %w", kv[0], err)
 		}
+	}
+	if s.SnapshotDir != "" && !filepath.IsAbs(s.SnapshotDir) {
+		return fmt.Errorf("settings.snapshot_dir: %q is not an absolute path", s.SnapshotDir)
+	}
+	if s.SnapshotKeep < 1 {
+		return fmt.Errorf("settings.snapshot_keep: must be at least 1")
 	}
 	return checkProxy(s.Proxy)
 }
