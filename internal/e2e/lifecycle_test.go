@@ -93,7 +93,7 @@ func TestFreezeRestore(t *testing.T) {
 		lock2 := filepath.Join(e2.Home, "lpm.lock")
 		os.WriteFile(lock2, b, 0o644)
 		out := e2.run("restore", "-y", lock2)
-		return out + e2.run("list")
+		return out + e2.run("list", "--all")
 	}
 	r.Publish(helloPkg("2.0", "r0"), greetPkg("2.0-r0", "from greet 2"))
 	out := restore()

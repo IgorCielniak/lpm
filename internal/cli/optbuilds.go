@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/IgorCielniak/lpm/internal/blfs"
 	"github.com/IgorCielniak/lpm/internal/forge"
 	"github.com/IgorCielniak/lpm/internal/optstore"
 	"github.com/IgorCielniak/lpm/internal/ui"
@@ -70,6 +71,15 @@ func (a *App) upgradeOptBuilds(rebuild bool) {
 	c := a.forgeClient()
 	for _, b := range optBuilds(a.optLayout()) {
 		if only := a.Opts.Pos; len(only) > 0 && !contains(only, b.Name) && !contains(only, "opt:"+b.Name) {
+			continue
+		}
+		if id, ok := strings.CutPrefix(b.Origin, "blfs:"); ok {
+			// the book is rebuilt by hand: report, never run steps unasked
+			if book, err := blfs.Load(filepath.Join(a.blfsDir(), "index.gob.gz")); err == nil {
+				if p := book.Pkgs[id]; p != nil && p.Version != "" && p.Version != b.Ref {
+					ui.Info("%s (/opt build from BLFS): %s → %s in BLFS %s (sudo lpm blfs install %s)", b.Name, b.Ref, p.Version, book.Release, id)
+				}
+			}
 			continue
 		}
 		r, ok := forge.Parse(b.Origin)

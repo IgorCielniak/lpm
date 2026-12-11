@@ -1,0 +1,337 @@
+// Package blfs reads Beyond Linux From Scratch: the book's single-page HTML
+// edition is parsed into packages with their download, MD5 sum, extra
+// downloads (patches), dependencies, kernel options and installation
+// commands, in the order the book gives them and marked as the user's or
+// root's.
+package blfs
+
+import (
+	"compress/gzip"
+	"encoding/gob"
+	"fmt"
+	"html"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+)
+
+// BookURL is the single-page edition of a BLFS release ("13.1" or
+// "13.1-systemd"), xz-compressed.
+func BookURL(release string) string {
+	return "https://www.linuxfromscratch.org/blfs/downloads/" + release + "/BLFS-BOOK-" + release + "-nochunks.html.xz"
+}
+
+// Step is one block of commands.
+type Step struct {
+	Root bool   // run as root (the book's "as the root user")
+	Test bool   // the book's "to test the results" block
+	Cmd  string // shell commands
+	// Placeholder: the block has text the reader must fill in (<username>, a
+	// version to choose); it cannot run as written.
+	Placeholder bool
+}
+
+// KernelOpt is an option the package needs in the kernel.
+type KernelOpt struct {
+	Sym    string
+	Module bool // =m is enough
+}
+
+// Package is one BLFS package page.
+type Package struct {
+	ID, Title, Name, Version string
+	Chapter                  string
+	URL, MD5                 string
+	Extra                    []string // required/recommended additional downloads (patches)
+	Required                 []string // package IDs
+	Recommended              []string
+	Optional                 []string
+	External                 []string // required dependencies outside the book
+	Kernel                   []KernelOpt
+	Steps                    []Step
+	Programs                 []string // the "Installed Programs" list
+}
+
+// Book is a parsed edition.
+type Book struct {
+	Release string
+	Pkgs    map[string]*Package
+}
+
+var (
+	h1RE      = regexp.MustCompile(`(?s)<h1 class="title">\s*<a id="([^"]+)" name="[^"]*"></a>(.*?)</h1>`)
+	h2RE      = regexp.MustCompile(`(?s)<h2 class="title">\s*<a id="([^"]+)" name="[^"]*"></a>(.*?)</h2>`)
+	tagRE     = regexp.MustCompile(`(?s)<[^>]*>`)
+	spaceRE   = regexp.MustCompile(`\s+`)
+	dlRE      = regexp.MustCompile(`(?s)Download \((?:HTTPS?|FTP)\):\s*<a class="ulink"\s+href=\s*"([^"]+)"`)
+	md5RE     = regexp.MustCompile(`Download MD5 sum:\s*([0-9a-f]{32})`)
+	liRE      = regexp.MustCompile(`(?s)<li class="listitem">(.*?)</li>`)
+	hrefRE    = regexp.MustCompile(`(?s)<a class="ulink"\s+href=\s*"([^"]+)"`)
+	depRE     = regexp.MustCompile(`(?s)<p class="(required|recommended|optional)">(.*?)</p>`)
+	xrefRE    = regexp.MustCompile(`(?s)<a class="xref"\s+href=\s*"#([^"]+)"`)
+	ulinkTxRE = regexp.MustCompile(`(?s)<a class="ulink"\s+href=\s*"[^"]*">(.*?)</a>`)
+	preRE     = regexp.MustCompile(`(?s)<pre class="(userinput|root)">(.*?)</pre>`)
+	screenRE  = regexp.MustCompile(`(?s)<pre class="screen">(.*?)</pre>`)
+	kOptRE    = regexp.MustCompile(`(<\*/M>|<\*>|<M>|<M/\*>|\[\*\]|<\*/M/ >)[^\n]*?\[([A-Z0-9_]+)\]\s*$`)
+	progRE    = regexp.MustCompile(`(?s)Installed Programs?:</strong>\s*<span class="segbody">(.*?)</span>`)
+	verRE     = regexp.MustCompile(`^(.+?)-(\d[\w.+~-]*)$`)
+	replRE    = regexp.MustCompile(`class=\s*"replaceable"`)
+	extRE     = regexp.MustCompile(`(\.tar)?\.(xz|gz|bz2|zst|lz|tgz|zip)$`)
+	divOpenRE = regexp.MustCompile(`<div class="(installation|kernel|configuration|package|commands|content)"`)
+)
+
+// Text turns an HTML fragment into text.
+func Text(s string) string {
+	return html.UnescapeString(tagRE.ReplaceAllString(s, ""))
+}
+
+func oneLine(s string) string { return strings.TrimSpace(spaceRE.ReplaceAllString(Text(s), " ")) }
+
+// divs returns the bodies of the top-level <div class="kind"> blocks of a
+// package section (up to the next such block).
+func divs(sec, kind string) []string {
+	var out []string
+	locs := divOpenRE.FindAllStringSubmatchIndex(sec, -1)
+	for i, l := range locs {
+		if sec[l[2]:l[3]] != kind {
+			continue
+		}
+		end := len(sec)
+		if i+1 < len(locs) {
+			end = locs[i+1][0]
+		}
+		out = append(out, sec[l[1]:end])
+	}
+	return out
+}
+
+// Parse reads the single-page book.
+func Parse(page string) (*Book, error) {
+	b := &Book{Pkgs: map[string]*Package{}}
+	if m := regexp.MustCompile(`Version (\d+\.\d+[\w.-]*)`).FindStringSubmatch(page); m != nil {
+		b.Release = m[1]
+	}
+	chapters := h1RE.FindAllStringSubmatchIndex(page, -1)
+	chapterAt := func(pos int) string {
+		c := ""
+		for _, l := range chapters {
+			if l[0] > pos {
+				break
+			}
+			c = oneLine(page[l[4]:l[5]])
+		}
+		return c
+	}
+	heads := h2RE.FindAllStringSubmatchIndex(page, -1)
+	for i, h := range heads {
+		end := len(page)
+		if i+1 < len(heads) {
+			end = heads[i+1][0]
+		}
+		sec := page[h[1]:end]
+		if !strings.Contains(sec, `<div class="package"`) {
+			continue
+		}
+		p := &Package{ID: page[h[2]:h[3]], Title: oneLine(page[h[4]:h[5]]), Chapter: chapterAt(h[0])}
+		p.Name, p.Version = p.Title, ""
+		if m := verRE.FindStringSubmatch(p.Title); m != nil {
+			p.Name, p.Version = m[1], m[2]
+		}
+		info := strings.Join(divs(sec, "package"), "")
+		main, extra, _ := strings.Cut(info, "Additional Downloads")
+		if m := dlRE.FindStringSubmatch(main); m != nil {
+			p.URL = html.UnescapeString(m[1])
+		}
+		if p.Version == "" && p.URL != "" { // "Which-2.25 and Alternatives"
+			base := extRE.ReplaceAllString(filepath.Base(p.URL), "")
+			if m := verRE.FindStringSubmatch(base); m != nil && strings.HasPrefix(strings.ToLower(p.Title), strings.ToLower(m[1])+"-"+m[2]) {
+				p.Name, p.Version = m[1], m[2]
+			}
+		}
+		if m := md5RE.FindStringSubmatch(main); m != nil {
+			p.MD5 = m[1]
+		}
+		if extra != "" {
+			extra, _, _ = strings.Cut(extra, "Dependencies")
+			for _, li := range liRE.FindAllStringSubmatch(extra, -1) {
+				t := oneLine(li[1])
+				if !strings.HasPrefix(t, "Required") && !strings.HasPrefix(t, "Recommended") {
+					continue
+				}
+				if m := hrefRE.FindStringSubmatch(li[1]); m != nil {
+					p.Extra = append(p.Extra, html.UnescapeString(m[1]))
+				}
+			}
+		}
+		for _, d := range depRE.FindAllStringSubmatch(info, -1) {
+			var ids []string
+			for _, x := range xrefRE.FindAllStringSubmatch(d[2], -1) {
+				ids = append(ids, x[1])
+			}
+			switch d[1] {
+			case "required":
+				p.Required = append(p.Required, ids...)
+				for _, x := range ulinkTxRE.FindAllStringSubmatch(d[2], -1) {
+					p.External = append(p.External, oneLine(x[1]))
+				}
+			case "recommended":
+				p.Recommended = append(p.Recommended, ids...)
+			case "optional":
+				p.Optional = append(p.Optional, ids...)
+			}
+		}
+		for _, k := range divs(sec, "kernel") {
+			// the first screen lists what the package needs; later ones are
+			// for tests or optional features
+			if m := screenRE.FindStringSubmatch(k); m != nil {
+				for _, line := range strings.Split(Text(m[1]), "\n") {
+					if km := kOptRE.FindStringSubmatch(strings.TrimRight(line, " ")); km != nil {
+						p.Kernel = append(p.Kernel, KernelOpt{Sym: km[2], Module: strings.Contains(km[1], "M")})
+					}
+				}
+			}
+		}
+		for _, inst := range divs(sec, "installation") {
+			prev := 0
+			for _, m := range preRE.FindAllStringSubmatchIndex(inst, -1) {
+				before := strings.ToLower(oneLine(inst[prev:m[0]]))
+				prev = m[1]
+				body := inst[m[4]:m[5]]
+				st := Step{Root: inst[m[2]:m[3]] == "root", Cmd: strings.TrimSpace(Text(body)),
+					Placeholder: replRE.MatchString(body)}
+				st.Test = !st.Root && strings.Contains(before, "test") &&
+					(strings.Contains(before, "results") || strings.Contains(before, "test suite"))
+				if st.Cmd != "" {
+					p.Steps = append(p.Steps, st)
+				}
+			}
+		}
+		if m := progRE.FindStringSubmatch(sec); m != nil {
+			for _, f := range strings.Split(oneLine(m[1]), ",") {
+				f = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(f), "and "))
+				if f, _, _ = strings.Cut(f, " "); f != "" && f != "None" {
+					p.Programs = append(p.Programs, f)
+				}
+			}
+		}
+		b.Pkgs[p.ID] = p
+	}
+	if len(b.Pkgs) == 0 {
+		return nil, fmt.Errorf("no packages found: not a BLFS single-page book?")
+	}
+	return b, nil
+}
+
+// Find returns a package by ID, or by name when that is unique.
+func (b *Book) Find(name string) (*Package, error) {
+	if p := b.Pkgs[name]; p != nil {
+		return p, nil
+	}
+	var hits []*Package
+	for _, p := range b.Pkgs {
+		if strings.EqualFold(p.Name, name) {
+			hits = append(hits, p)
+		}
+	}
+	if len(hits) == 1 {
+		return hits[0], nil
+	}
+	if len(hits) > 1 {
+		var ids []string
+		for _, p := range hits {
+			ids = append(ids, p.ID)
+		}
+		sort.Strings(ids)
+		return nil, fmt.Errorf("%q is ambiguous: %s", name, strings.Join(ids, ", "))
+	}
+	return nil, fmt.Errorf("no BLFS package %q (lpm blfs search)", name)
+}
+
+// Search returns packages whose ID, title or chapter has every term.
+func (b *Book) Search(terms []string) []*Package {
+	var out []*Package
+	for _, p := range b.Pkgs {
+		hay := strings.ToLower(p.ID + " " + p.Title + " " + p.Chapter)
+		ok := true
+		for _, t := range terms {
+			if !strings.Contains(hay, strings.ToLower(t)) {
+				ok = false
+				break
+			}
+		}
+		if ok {
+			out = append(out, p)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out
+}
+
+func (b *Book) Save(path string) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	tmp := path + ".tmp"
+	f, err := os.Create(tmp)
+	if err != nil {
+		return err
+	}
+	zw := gzip.NewWriter(f)
+	if err := gob.NewEncoder(zw).Encode(b); err != nil {
+		f.Close()
+		return err
+	}
+	if err := zw.Close(); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
+func Load(path string) (*Book, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	zr, err := gzip.NewReader(f)
+	if err != nil {
+		return nil, err
+	}
+	b := &Book{}
+	if err := gob.NewDecoder(zr).Decode(b); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	return b, nil
+}
+
+// prefixRE matches install locations under /usr in options and variables:
+// --prefix=/usr, --prefix /usr, --docdir=/usr/share/doc/x, -D
+// CMAKE_INSTALL_PREFIX=/usr, -D CMAKE_INSTALL_DOCDIR=…, make PREFIX=/usr,
+// meson's -D prefix=/usr. Options naming dependencies (--with-tcl=/usr/lib,
+// -D PYTHON_EXECUTABLE=/usr/bin/python3) are not install locations.
+var prefixRE = regexp.MustCompile(`((?:^|[\s"'])(?:--(?:prefix|exec-prefix|[a-z]*dir)[= ]|-D ?\w*(?:PREFIX|DIR|prefix|dir)=|[A-Z_]*(?:PREFIX|DIR)=|(?:prefix|[a-z]*dir)=))/usr(/|\s|$|["';&|)])`)
+
+// Relocate rewrites the /usr install locations in a block of commands to
+// prefix, and /usr/share/doc/ everywhere (steps move and fill doc
+// directories). Other mentions of /usr are kept: files a root step writes
+// there are moved into the prefix afterwards.
+func Relocate(cmd, prefix string) string {
+	var out []string
+	for _, line := range strings.Split(cmd, "\n") {
+		for i := 0; i < 4; i++ { // adjacent options share a separator: repeat
+			n := prefixRE.ReplaceAllString(line, "${1}"+prefix+"${2}")
+			if n == line {
+				break
+			}
+			line = n
+		}
+		out = append(out, strings.ReplaceAll(line, "/usr/share/doc/", prefix+"/share/doc/"))
+	}
+	return strings.Join(out, "\n")
+}
