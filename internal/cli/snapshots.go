@@ -33,7 +33,7 @@ func (a *App) optLayout() *optstore.Layout {
 }
 
 func init() {
-	register(&command{name: "snapshots", aliases: []string{"snapshot"}, args: "[list | diff NAME [PATH...] | create [REASON] | delete NAME... | prune [--keep N]]",
+	register(&command{name: "snapshots", aliases: []string{"snapshot"}, args: "[list | diff NAME [PATH...] | boot NAME | create [REASON] | delete NAME... | prune [--keep N]]",
 		help: "btrfs snapshots of the root filesystem\n\n" +
 			"Before lpm changes the host (installing, removing or upgrading with the native package\n" +
 			"manager, lpm opt, lpm build --native on LFS) it takes one read-only snapshot of /, when /\n" +
@@ -44,11 +44,14 @@ func init() {
 			"  diff NAME          packages added, removed or changed since snapshot NAME (/opt, dpkg,\n" +
 			"                     pacman, apk, xbps, rpm); NAME may be any snapshot in /.snapshots or a path\n" +
 			"  diff NAME PATH...  files added (A), deleted (D) or modified (M) under PATH since then\n" +
+			"  boot NAME          make lpm's snapshot NAME bootable from GRUB: a writable copy (lpm-boot)\n" +
+			"                     and a menu entry cloned from the running kernel's (--clear removes them)\n" +
 			"  create [REASON]    take one now\n" +
 			"  delete NAME...     delete lpm snapshots\n" +
 			"  prune [--keep N]   keep the newest N lpm snapshots (default: snapshot_keep)\n\n" +
 			"To get files back, copy them out of the snapshot; to return to one completely, boot it\n" +
-			"(snap: GRUB menu) or make it the default subvolume with btrfs-progs.",
+			"(lpm snapshots boot, or snap's GRUB menu) and, if it is right, make it the default\n" +
+			"subvolume with btrfs-progs.",
 		run: cmdSnapshots})
 }
 
@@ -142,6 +145,56 @@ func cmdSnapshots(a *App) error {
 		if total == 0 {
 			ui.Info("no changes under %s since %s", strings.Join(args[1:], " "), args[0])
 		}
+		return nil
+	case "boot":
+		bp := sysnap.DefaultBootPaths()
+		if a.Opts.Bool("clear") {
+			if err := needNative(); err != nil {
+				return err
+			}
+			if err := m.ClearBoot(bp); err != nil {
+				return err
+			}
+			ui.Info("removed the boot copy and its GRUB entry")
+			return nil
+		}
+		if len(args) != 1 {
+			return errors.New("usage: lpm snapshots boot NAME | --clear")
+		}
+		p, err := m.PlanBoot(args[0], bp)
+		if err != nil {
+			return err
+		}
+		if err := needNative(); err != nil {
+			return err
+		}
+		fmt.Printf("Boot %s:\n", args[0])
+		fmt.Printf("  writable copy  %s (subvol=%s; replaces an earlier one)\n", p.Copy, p.SubvolPath)
+		fmt.Printf("  GRUB entry     %s, from the running kernel's entry in %s:\n", p.CfgFile, p.GrubCfg)
+		for _, l := range strings.Split(strings.TrimRight(p.Entry, "\n"), "\n") {
+			fmt.Printf("      %s\n", ui.Dim(l))
+		}
+		if p.HookFile != "" {
+			fmt.Printf("  GRUB hook      %s (sources the entry; run update-grub or grub-mkconfig once after this)\n", p.HookFile)
+		}
+		for _, w := range p.Warnings {
+			ui.Warn("%s", w)
+		}
+		if a.Opts.Bool("dry-run", "n") || !ui.Confirm("Proceed?") {
+			return nil
+		}
+		if err := m.Boot(p, bp); err != nil {
+			return err
+		}
+		switch {
+		case p.Hooked:
+			ui.Info("ready: choose \"lpm snapshot %s\" in the GRUB menu at the next boot", args[0])
+		case p.HookFile != "":
+			ui.Info("run `update-grub` (or `grub-mkconfig -o %s`) once; then choose \"lpm snapshot %s\" in the GRUB menu", p.GrubCfg, args[0])
+		default:
+			ui.Info("%s does not read %s yet; add these lines to it once (lpm does not edit it):\n\n%s\n", p.GrubCfg, sysnap.BootCfg, sysnap.GrubHook)
+		}
+		ui.Info("the snapshot runs as a writable copy: changes there are lost with the next `lpm snapshots boot`; the normal entry boots the system as it was")
 		return nil
 	case "create":
 		if m.Kind == sysnap.None {
