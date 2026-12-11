@@ -202,6 +202,12 @@ v0.3.x and went back to lpm in v0.4.0.
     install runs the steps in a mount namespace over an overlay of / and sorts the upper
     layer into /opt; see the commit message of 5ad82f6 for the rules).
   - `lpm list` shows explicit packages; `--all` adds dependencies.
+  - Machine recipes: `lpm recipes list|show|check`, `lpm build --native recipe:NAME`
+    (package recipe). `<config>/recipes/NAME/recipe.toml` pins the source (archive +
+    sha256 + local copy, or a git commit) and lists the machine's patches, files and
+    extra archives; `build.toml` is an ordinary build override. `lpm upgrade` reports a
+    recipe whose version differs from the /opt build. Used on the T430 for the 22 build
+    trees that were deleted from /sources.
 - Next ideas: soname tracking and rebuilds for /opt; BLFS dependency resolution (install
   required deps first); Gentoo USE flags for configure options.
 
