@@ -76,6 +76,24 @@ func (a *App) upgradeOptBuilds(rebuild bool) {
 		if !ok || r.Host == "dir" || r.Host == "git" {
 			continue
 		}
+		if r.Host == "gentoo" {
+			if _, held := a.Global.Holds["opt:"+b.Name]; held {
+				continue
+			}
+			probe := *r
+			probe.Ref = ""
+			if _, _, e, err := a.gentooResolve(&probe); err == nil && e.PV != b.Ref {
+				if !rebuild {
+					ui.Info("%s (/opt build from Gentoo): %s → %s available (run `sudo lpm upgrade --builds %s`)", b.Name, b.Ref, e.PV, b.Name)
+					continue
+				}
+				a.Opts.Bools["native"], a.Opts.Bools["build"] = true, true
+				if err := a.installForge(&probe); err != nil {
+					ui.Error("%s: %v", b.Name, err)
+				}
+			}
+			continue
+		}
 		if _, held := a.Global.Holds["opt:"+b.Name]; held {
 			ui.Info("%s: held at %s", b.Name, b.Ref)
 			continue

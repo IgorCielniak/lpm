@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 type member struct {
@@ -158,5 +159,27 @@ func TestHardlinkCopyFallbackConfined(t *testing.T) {
 		if fi, _ := os.Lstat(filepath.Join(root, "copy")); fi.Mode()&os.ModeSymlink == 0 {
 			t.Fatal("host file content copied into the root")
 		}
+	}
+}
+
+func TestKeepTimes(t *testing.T) {
+	var buf bytes.Buffer
+	tw := tar.NewWriter(&buf)
+	old := time.Date(2025, 1, 2, 3, 4, 5, 0, time.UTC)
+	for _, name := range []string{"src/Makefile.in", "src/Makefile.am"} {
+		tw.WriteHeader(&tar.Header{Name: name, Typeflag: tar.TypeReg, Mode: 0o644, Size: 1, ModTime: old})
+		tw.Write([]byte("x"))
+		old = old.Add(-time.Hour) // Makefile.am is older, as in a release tarball
+	}
+	tw.Close()
+	dir := t.TempDir()
+	x := &Extractor{Root: dir, KeepTimes: true}
+	if err := x.Tar(bytes.NewReader(buf.Bytes()), nil); err != nil {
+		t.Fatal(err)
+	}
+	in, _ := os.Stat(filepath.Join(dir, "src/Makefile.in"))
+	am, _ := os.Stat(filepath.Join(dir, "src/Makefile.am"))
+	if !in.ModTime().Equal(time.Date(2025, 1, 2, 3, 4, 5, 0, time.UTC)) || !am.ModTime().Before(in.ModTime()) {
+		t.Errorf("times: in %v am %v", in.ModTime(), am.ModTime())
 	}
 }
