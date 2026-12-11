@@ -296,6 +296,10 @@ func (a *App) buildOnLFS(r *forge.Ref, info *forge.Repo, rel *forge.Release) err
 		}
 	case "git":
 		needGit = true
+	case "gentoo":
+		if err := a.gentooSources(r, work, srcDir); err != nil {
+			return err
+		}
 	default:
 		tgz := filepath.Join(a.Cfg.Paths.BuildDir(), id+"-"+strings.ReplaceAll(ref, "/", "_")+".tar.gz")
 		ui.Info("downloading %s %s", r.Key(), ref)

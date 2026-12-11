@@ -140,6 +140,13 @@ func cmdForge(a *App, specs []string) error {
 // installForge installs one repository: a prebuilt release binary when
 // available (and not --build), else a source build.
 func (a *App) installForge(r *forge.Ref) error {
+	if r.Host == "gentoo" {
+		_, p, _, err := a.gentooResolve(r)
+		if err != nil {
+			return err
+		}
+		return a.buildFromSource(r, &forge.Repo{Description: p.Desc}, nil)
+	}
 	c := a.forgeClient()
 	var info *forge.Repo
 	var rel *forge.Release
@@ -272,7 +279,7 @@ func unpackAsset(file, name, dir, repo string) error {
 			return err
 		}
 		defer zr.Close()
-		x := &archive.Extractor{Root: dir}
+		x := &archive.Extractor{Root: dir, KeepTimes: true}
 		for _, f := range zr.File {
 			rc, err := f.Open()
 			if err != nil {
@@ -287,6 +294,9 @@ func unpackAsset(file, name, dir, repo string) error {
 			if err != nil {
 				return err
 			}
+			if typ == tar.TypeReg {
+				x.SetTime(f.Name, f.Modified)
+			}
 		}
 	case strings.Contains(lower, ".tar") || strings.HasSuffix(lower, ".tgz") || strings.HasSuffix(lower, ".tbz"):
 		f, err := os.Open(file)
@@ -294,7 +304,7 @@ func unpackAsset(file, name, dir, repo string) error {
 			return err
 		}
 		defer f.Close()
-		x := &archive.Extractor{Root: dir}
+		x := &archive.Extractor{Root: dir, KeepTimes: true}
 		if err := x.Tar(f, nil); err != nil {
 			return err
 		}
@@ -502,6 +512,10 @@ func (a *App) buildFromSource(r *forge.Ref, info *forge.Repo, rel *forge.Release
 		}
 	case "git":
 		needGit = true
+	case "gentoo":
+		if err := a.gentooSources(r, work, srcDir); err != nil {
+			return err
+		}
 	default:
 		tgz := filepath.Join(a.Cfg.Paths.BuildDir(), id+"-"+strings.ReplaceAll(ref, "/", "_")+".tar.gz")
 		ui.Info("downloading %s %s", r.Key(), ref)

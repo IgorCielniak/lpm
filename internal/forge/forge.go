@@ -19,7 +19,7 @@ import (
 
 // Ref identifies a repository (and optionally a tag/branch/commit).
 type Ref struct {
-	Host  string // github | gitlab | codeberg | git | dir
+	Host  string // github | gitlab | codeberg | git | dir | gentoo (Owner = category, Repo = PN, Ref = version)
 	Owner string
 	Repo  string
 	Ref   string // requested tag/branch/commit ("" = latest release, else default branch)
@@ -51,7 +51,7 @@ var hostRe = lazyre.New(`^https?://(github\.com|gitlab\.com|codeberg\.org)/([^/]
 //
 //	github:owner/repo[@ref]  gitlab:owner/repo[@ref]  codeberg:owner/repo[@ref]
 //	https://github.com/owner/repo[/tree/ref]  git+https://host/repo.git[@ref]
-//	./dir  /abs/dir  dir:/path
+//	./dir  /abs/dir  dir:/path  gentoo:[category/]name[@version]
 func Parse(spec string) (*Ref, bool) {
 	at := func(s string) (string, string) {
 		if i := strings.LastIndexByte(s, '@'); i > 0 {
@@ -68,6 +68,16 @@ func Parse(spec string) (*Ref, bool) {
 			return nil, false
 		}
 		return &Ref{Host: host, Owner: owner, Repo: strings.TrimSuffix(repo, ".git"), Ref: ref}, true
+	case strings.HasPrefix(spec, "gentoo:"):
+		path, ref := at(strings.TrimPrefix(spec, "gentoo:"))
+		cat, pn, ok := strings.Cut(path, "/")
+		if !ok {
+			cat, pn = "", path
+		}
+		if pn == "" || strings.Contains(pn, "/") {
+			return nil, false
+		}
+		return &Ref{Host: "gentoo", Owner: cat, Repo: pn, Ref: ref}, true
 	case strings.HasPrefix(spec, "git+"):
 		u, ref := strings.TrimPrefix(spec, "git+"), ""
 		if i := strings.LastIndexByte(u, '@'); i > strings.Index(u, "://")+3 && !strings.Contains(u[i:], "/") {

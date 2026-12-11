@@ -45,7 +45,10 @@ type Extractor struct {
 	// instead of writing them.
 	Capture  func(rel string) bool
 	Captured map[string][]byte
-	rootOK   bool
+	// KeepTimes gives extracted files the modification times of the archive
+	// (source trees: make compares them, e.g. Makefile.am with Makefile.in).
+	KeepTimes bool
+	rootOK    bool
 
 	// Place caches resolved parent directories (relative dir -> host path),
 	// for the root and the staging tree; cleared whenever Place replaces or
@@ -422,6 +425,26 @@ func (x *Extractor) Tar(r io.Reader, skip func(name string) bool) error {
 		}
 		if err := x.Add(h.Name, h.FileInfo().Mode(), h.Typeflag, h.Linkname, tr); err != nil {
 			return fmt.Errorf("%s: %w", h.Name, err)
+		}
+		if x.KeepTimes && h.Typeflag == tar.TypeReg {
+			x.SetTime(h.Name, h.ModTime)
+		}
+	}
+}
+
+// SetTime sets the modification time of an extracted regular file (the path
+// is resolved inside Root, as Add does).
+func (x *Extractor) SetTime(name string, t time.Time) {
+	rel := Clean(name)
+	if x.Map != nil && rel != "" {
+		rel = x.Map(rel)
+	}
+	if rel == "" || t.IsZero() {
+		return
+	}
+	if p, err := Resolve(x.Root, rel); err == nil {
+		if fi, err := os.Lstat(p); err == nil && fi.Mode().IsRegular() {
+			os.Chtimes(p, t, t)
 		}
 	}
 }
