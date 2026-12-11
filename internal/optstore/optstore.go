@@ -165,13 +165,36 @@ func (l *Layout) Plan(name string) (root string, links []Link, skipped []string,
 		return "", nil, nil, err
 	}
 	for _, k := range all {
-		if skip[k.Rel] {
+		if skipped1(skip, k.Rel) {
 			skipped = append(skipped, k.Rel)
 			continue
 		}
 		links = append(links, k)
 	}
 	return root, links, skipped, nil
+}
+
+// skipped1 reports whether optlink.skip lists rel or a directory above it.
+func skipped1(skip map[string]bool, rel string) bool {
+	for p := rel; p != "." && p != "/" && p != ""; p = filepath.Dir(p) {
+		if skip[p] {
+			return true
+		}
+	}
+	return false
+}
+
+// walkFiles lists the files and symlinks below dir, sorted.
+func walkFiles(dir string) []string {
+	var found []string
+	filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			found = append(found, p)
+		}
+		return nil
+	})
+	sort.Strings(found)
+	return found
 }
 
 // glob lists the non-hidden entries matching pattern (relative to real), sorted.
@@ -208,6 +231,14 @@ func (l *Layout) plan(real string) ([]Link, error) {
 		}
 	}
 	for _, f := range glob(real, "include/*") {
+		if fi, err := os.Lstat(f); err == nil && fi.IsDir() {
+			// header directories are shared namespaces (X11/, xcb/, libdrm/…):
+			// one link per file, so several packages can add headers to them
+			for _, h := range walkFiles(f) {
+				add(rel(h), filepath.Join(l.Local, rel(h)))
+			}
+			continue
+		}
 		add(rel(f), filepath.Join(l.Local, "include", filepath.Base(f)))
 	}
 	for _, f := range glob(real, "share/man/man*/*") {
@@ -346,6 +377,14 @@ func (l *Layout) link(name string, snapshot bool) (*LinkResult, error) {
 	if len(plan) == 0 {
 		return nil, fmt.Errorf("%s: nothing to link in %s", name, root)
 	}
+	// a directory above a target that is a whole-directory link into /opt
+	// (how header directories were linked before) becomes a real directory
+	// with one link per file, for whichever package owns it
+	for _, k := range plan {
+		if err := l.splitDirLinks(k.Target); err != nil {
+			return nil, err
+		}
+	}
 	var conflicts []Conflict
 	for _, k := range plan {
 		want := root + "/" + k.Rel
@@ -396,6 +435,81 @@ func (l *Layout) link(name string, snapshot bool) (*LinkResult, error) {
 	}
 	l.afterChange(libs)
 	return res, nil
+}
+
+// splitDirLinks replaces each directory above target (below l.Local) that is
+// a symlink into /opt by a real directory holding one link per file, and
+// updates the owner's record. The same files stay reachable at the same paths.
+func (l *Layout) splitDirLinks(target string) error {
+	var above []string
+	for d := filepath.Dir(target); strings.HasPrefix(d, l.Local+"/"); d = filepath.Dir(d) {
+		above = append(above, d)
+	}
+	for i := len(above) - 1; i >= 0; i-- { // outermost first
+		d := above[i]
+		fi, err := os.Lstat(d)
+		if err != nil || fi.Mode()&fs.ModeSymlink == 0 {
+			continue
+		}
+		owner, _, err := l.Owner(d)
+		if err != nil {
+			return fmt.Errorf("%s is a symlink in the way of %s: %v", d, target, err)
+		}
+		recorded, err := l.Recorded(owner)
+		if err != nil || !contains(recorded, d) {
+			return fmt.Errorf("%s points into /opt/%s but is not in its record (lpm opt check)", d, owner)
+		}
+		dest, _ := os.Readlink(d)
+		if !filepath.IsAbs(dest) {
+			dest = filepath.Join(filepath.Dir(d), dest)
+		}
+		if !isDir(dest) {
+			return fmt.Errorf("%s -> %s is not a directory", d, dest)
+		}
+		files := walkFiles(dest)
+		if err := os.Remove(d); err != nil {
+			return err
+		}
+		set := map[string]bool{}
+		for _, t := range recorded {
+			if t != d {
+				set[t] = true
+			}
+		}
+		for _, f := range files {
+			t := d + strings.TrimPrefix(f, dest)
+			if err := os.MkdirAll(filepath.Dir(t), 0o755); err != nil {
+				return err
+			}
+			if err := os.Symlink(f, t); err != nil {
+				return fmt.Errorf("could not create %s: %w", t, err)
+			}
+			set[t] = true
+		}
+		if err := l.writeRecord(owner, set); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func contains(l []string, s string) bool {
+	for _, x := range l {
+		if x == s {
+			return true
+		}
+	}
+	return false
+}
+
+// pruneIncludeDirs removes directories below include/ that became empty.
+func (l *Layout) pruneIncludeDirs(removed string) {
+	inc := filepath.Join(l.Local, "include")
+	for d := filepath.Dir(removed); strings.HasPrefix(d, inc+"/"); d = filepath.Dir(d) {
+		if os.Remove(d) != nil { // not empty (or not there): stop
+			break
+		}
+	}
 }
 
 func isLib(local, target string) bool {
@@ -480,6 +594,7 @@ func (l *Layout) Unlink(name string) (*UnlinkResult, error) {
 		if strings.HasPrefix(dest, pkgDir) || strings.HasPrefix(dest, scriptDir) {
 			if os.Remove(t) == nil {
 				res.Removed++
+				l.pruneIncludeDirs(t)
 			}
 		}
 	}

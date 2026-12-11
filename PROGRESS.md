@@ -241,6 +241,10 @@ v0.3.x and went back to lpm in v0.4.0.
   hand-written steps) is refused before installing, with the --libdir fix; explicit
   steps without `system` require only cc/make/pkgconf plus the override's `tools`, not
   the toolchain detection guessed (node for a package.json, zig for a build.zig…). e2e.
+- optlink: header directories under include/ are linked per file (real directories in
+  /usr/local/include), so packages can share X11/, xcb/, libdrm/…; an old whole-directory
+  link in the way is split into per-file links for its owner (record updated); optlink.skip
+  may name a directory; unlink prunes header directories it emptied. Tested (optstore).
 - Next ideas: soname tracking and rebuilds for /opt; BLFS dependency resolution (install
   required deps first); Gentoo USE flags for configure options.
 
