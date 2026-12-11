@@ -102,6 +102,18 @@ func optVersion(v string) string {
 // /usr/local (where lpm opt links libraries and .pc files) and /usr/lib64
 // (where some BLFS packages install), which pkg-config and the linker do not
 // search by default.
+// lfsDataDirs is XDG_DATA_DIRS for builds: /usr/local/share before the
+// system's, plus what the caller already had.
+func lfsDataDirs() string {
+	dirs := []string{"/usr/local/share", "/usr/share"}
+	for _, d := range strings.Split(os.Getenv("XDG_DATA_DIRS"), ":") {
+		if d != "" && !contains(dirs, d) {
+			dirs = append(dirs, d)
+		}
+	}
+	return strings.Join(dirs, ":")
+}
+
 func lfsSearchPaths() (pkgConfigPath, libraryPath string) {
 	var pc, lib []string
 	for _, d := range []string{"/usr/local/lib/pkgconfig", "/usr/local/share/pkgconfig", "/usr/lib64/pkgconfig"} {
@@ -486,6 +498,10 @@ func (a *App) buildOnLFS(r *forge.Ref, info *forge.Repo, rel *forge.Release) err
 	if libPath != "" {
 		env = append(env, "LIBRARY_PATH="+libPath)
 	}
+	// data other /opt packages link into /usr/local/share (gettext ITS rules, GObject
+	// introspection .gir files, …): tools like msgfmt only search it when XDG_DATA_DIRS
+	// names it (gettext 1.0 has no such default)
+	env = append(env, "XDG_DATA_DIRS="+lfsDataDirs())
 	env = append(env, ov.Environ()...)
 	ui.Info("building %s with %s", r.Key(), plan.System)
 	start := time.Now()
