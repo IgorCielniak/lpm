@@ -10,15 +10,58 @@ import (
 )
 
 func init() {
-	register(&command{name: "kernel", args: "check [FEATURE|OPTION...] [--config FILE] | features",
-		help: "Check the kernel configuration for what lpm's features or a package need\n\n" +
+	register(&command{name: "kernel", args: "check [FEATURE|OPTION...] [--config FILE] | features | available | list | install [VERSION] | upgrade | remove REL... | default [REL] | clean | grub | settings",
+		help: "Kernels: check the configuration; build and install kernel.org releases (Linux From Scratch)\n\n" +
 			"  check                 every feature lpm knows (see `lpm kernel features`)\n" +
 			"  check FEATURE...      e.g. sandbox, flatpak, appimage, snapshots, staging\n" +
 			"  check OPTION...       kernel options: USER_NS, CONFIG_FUSE_FS, OVERLAY_FS=m (a module will do)\n" +
 			"  --config FILE         check a .config (e.g. a kernel not built yet) instead of the running one\n\n" +
 			"The running kernel's configuration comes from /proc/config.gz, /boot/config-RELEASE or the\n" +
 			"build tree in /lib/modules. Runtime switches (e.g. user.max_user_namespaces = 0) are checked\n" +
-			"for the running kernel too. Exits 1 when something is missing.",
+			"for the running kernel too. Exits 1 when something is missing.\n\n" +
+			"Building kernels from source (like Ubuntu's mainline tool, but compiled here):\n" +
+			"  available [--all]     kernel.org's mainline, stable and longterm releases, marked when installed\n" +
+			"  list                  kernels in /boot and the modules directory: running, GRUB default, built\n" +
+			"                        by lpm, in grub.cfg, sizes\n" +
+			"  install [VERSION|SERIES|stable|longterm|mainline]   (default: the track in kernel.toml)\n" +
+			"      --config FILE|running|RELEASE   base configuration (default: the running kernel's)\n" +
+			"      --fragment FILE   options on top (CONFIG_X=y, # CONFIG_Y is not set); repeatable, after\n" +
+			"                        the fragments of kernel.toml (--no-fragments: only these)\n" +
+			"      --localversion -NAME   CONFIG_LOCALVERSION (default: the base configuration's)\n" +
+			"      --llvm, --no-llvm make LLVM=1 (default: when the base configuration was built by clang)\n" +
+			"      --menuconfig, --nconfig   edit the configuration before the build\n" +
+			"      --jobs N, --build-dir DIR, --force (replace an installed release, never the running\n" +
+			"      one), --unverified (allow unsigned sources: release candidates), --no-snapshot\n" +
+			"  upgrade [REL|-LOCAL...]   rebuild lpm's newest kernel of each local version from the newest\n" +
+			"                        release of its series (or of its track when the series ended), with\n" +
+			"                        the same local version, fragments and toolchain, on top of its own\n" +
+			"                        /boot/config-REL; lpm upgrade only reports these\n" +
+			"  remove REL... [--purge]   remove /boot files, modules and lpm's GRUB entry (--purge: the build\n" +
+			"                        directory too); never the running kernel or GRUB's default, nor one that\n" +
+			"                        grub.cfg has an entry for; one lpm did not build only with --force\n" +
+			"  clean [--keep N]      remove lpm's older kernels, keeping N per local version (default: keep in\n" +
+			"                        kernel.toml) besides the running and the default one\n" +
+			"  default [REL]         show or set GRUB's default entry (one `set default=` line in grub.cfg,\n" +
+			"                        after a backup)\n" +
+			"  grub [--hook] [--write]   lpm's GRUB file and whether grub.cfg reads it; --hook adds the one\n" +
+			"                        line that does (backup first), --write rewrites the file\n" +
+			"  settings              the settings in effect, and a kernel.toml template\n\n" +
+			"install downloads the tarball (kept in source_dir), checks the autosigner's signature of\n" +
+			"sha256sums.asc and the tarball's SHA-256, then the .tar.sign of Linus Torvalds or Greg\n" +
+			"Kroah-Hartman over the uncompressed tar (verify = \"sha256\" skips this one). Their keys come from\n" +
+			"kernel.org's Web Key Directory, must match the fingerprints built into lpm, and are kept in lpm's\n" +
+			"own keyring files (never ~/.gnupg). The tree is unpacked to build_root/linux-VERSION and built\n" +
+			"out of tree (make O=build_root/linux-VERSION-buildLOCAL, mode 0700, logs and config.diff in its\n" +
+			".lpm directory) as the user who ran sudo; the module signing key stays there. After a review\n" +
+			"of the configuration (options that olddefconfig dropped, changes against the base) it builds,\n" +
+			"takes a snapshot, installs vmlinuz-REL, System.map-REL, config-REL and the modules, runs the\n" +
+			"initramfs hook, writes lpm's GRUB file and takes another snapshot. -n shows every step and\n" +
+			"command without doing anything. grub.cfg is never rewritten: lpm's entries (copies of the\n" +
+			"default entry with the new kernel and initramfs) are in grub_file, which grub.cfg reads with\n" +
+			"one line; a new kernel never becomes the default by itself (lpm kernel default).\n\n" +
+			"Settings: <config>/kernel.toml (/etc/lpm/kernel.toml for root), keys source_dir, build_root,\n" +
+			"track, localversion, fragments, llvm, jobs, make_args, initramfs (\"mkinitramfs-luks {REL}\"),\n" +
+			"grub_cfg, grub_file, cmdline, keep, snapshot, verify; see `lpm kernel settings`.",
 		run: cmdKernel})
 	valueFlags["config"] = true
 }
@@ -45,6 +88,30 @@ func cmdKernel(a *App) error {
 		}
 		return w.Flush()
 	case "check":
+	case "available", "list", "installed", "install", "upgrade", "remove", "default", "clean", "grub", "settings":
+		k, err := a.kernelCtx()
+		if err != nil {
+			return err
+		}
+		switch sub {
+		case "available":
+			return k.cmdAvailable()
+		case "list", "installed":
+			return k.cmdList()
+		case "install":
+			return k.cmdInstall(args)
+		case "upgrade":
+			return k.cmdUpgrade(args)
+		case "remove":
+			return k.cmdRemove(args)
+		case "default":
+			return k.cmdDefault(args)
+		case "clean":
+			return k.cmdClean()
+		case "grub":
+			return k.cmdGrub()
+		}
+		return k.cmdSettings()
 	default:
 		return fmt.Errorf("unknown subcommand %q (lpm help kernel)", sub)
 	}
