@@ -19,6 +19,7 @@ import (
 
 	"github.com/IgorCielniak/lpm/internal/archive"
 	"github.com/IgorCielniak/lpm/internal/backend"
+	"github.com/IgorCielniak/lpm/internal/btrfs"
 	"github.com/IgorCielniak/lpm/internal/config"
 	"github.com/IgorCielniak/lpm/internal/db"
 	"github.com/IgorCielniak/lpm/internal/fetch"
@@ -140,7 +141,11 @@ func (s *Store) Save() error {
 }
 
 func (s *Store) snapshot() error {
-	return db.SaveCompact(filepath.Join(s.Dir, "generations", strconv.Itoa(s.State.Generation)+".json"), s.lightState())
+	if err := db.SaveCompact(filepath.Join(s.Dir, "generations", strconv.Itoa(s.State.Generation)+".json"), s.lightState()); err != nil {
+		return err
+	}
+	s.snapshotRoot()
+	return nil
 }
 
 // InstalledMap returns name -> package for the solver.
@@ -172,6 +177,8 @@ type Plan struct {
 	Explicit map[string]bool
 	Base     map[string]bool
 	Reason   map[string]string
+	// Generation is the generation a rollback plan returns to (0 = none).
+	Generation int
 }
 
 // Empty reports whether the plan does nothing.
@@ -627,6 +634,9 @@ func (s *Store) owners() map[string]string {
 
 // prepareRoot creates the directory skeleton (incl. usr-merge links).
 func (s *Store) prepareRoot() error {
+	if err := s.createRoot(); err != nil {
+		return err
+	}
 	if err := os.MkdirAll(s.Root, 0o755); err != nil {
 		return err
 	}
@@ -1085,7 +1095,7 @@ func (s *Store) PlanRollback(n int) (*Plan, error) {
 	if err != nil {
 		return nil, err
 	}
-	plan := &Plan{Explicit: map[string]bool{}, Base: map[string]bool{}}
+	plan := &Plan{Explicit: map[string]bool{}, Base: map[string]bool{}, Generation: n}
 	for name, ti := range target.Packages {
 		cur := s.State.Packages[name]
 		if cur == nil || cur.Pkg.Version != ti.Pkg.Version {
@@ -1159,7 +1169,11 @@ func (s *Store) PlanRepair() *Plan {
 }
 
 // ApplyCached applies a plan using only cached package files.
+// A rollback plan whose generation kept a btrfs snapshot swaps trees instead.
 func (s *Store) ApplyCached(plan *Plan, o ApplyOpts) error {
+	if plan.Generation > 0 && s.CanRestore(plan.Generation) {
+		return s.restoreGeneration(plan.Generation, plan, o)
+	}
 	files := map[string]string{}
 	for _, p := range plan.Install {
 		f := backend.CacheFile(s.Env.Paths, s.Src.Name, p)
@@ -1173,6 +1187,11 @@ func (s *Store) ApplyCached(plan *Plan, o ApplyOpts) error {
 
 // Destroy deletes the whole store.
 func (s *Store) Destroy() error {
+	for _, g := range s.SnapshotGenerations() {
+		if err := s.removeGenerationTree(g); err != nil {
+			return err
+		}
+	}
 	// make everything writable first (packages may ship read-only dirs)
 	filepath.Walk(s.Dir, func(p string, fi os.FileInfo, err error) error {
 		if err == nil && fi.IsDir() {
@@ -1180,7 +1199,7 @@ func (s *Store) Destroy() error {
 		}
 		return nil
 	})
-	return os.RemoveAll(s.Dir)
+	return btrfs.RemoveAll(s.Dir)
 }
 
 // ErrNotInstalled is returned for unknown packages.

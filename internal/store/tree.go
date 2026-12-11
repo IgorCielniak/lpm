@@ -80,7 +80,7 @@ func (s *Store) installTreeTx(stage string, p *pkg.Package) (*Installed, error) 
 			}
 		default:
 			os.Remove(dst)
-			if err := os.Rename(path, dst); err != nil {
+			if err := archive.MoveFile(path, dst); err != nil {
 				return fmt.Errorf("installing %s: %w", rel, err)
 			}
 		}

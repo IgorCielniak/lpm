@@ -23,12 +23,14 @@ func TestDedupe(t *testing.T) {
 	bin := func(src string) string {
 		return filepath.Join(e.Root, "data", "stores", src, "root", "usr", "bin", "hello")
 	}
-	ino := func(p string) uint64 {
+	// device and inode: btrfs numbers inodes per subvolume (each store root is one)
+	ino := func(p string) [2]uint64 {
 		fi, err := os.Stat(p)
 		if err != nil {
 			t.Fatal(err)
 		}
-		return fi.Sys().(*syscall.Stat_t).Ino
+		st := fi.Sys().(*syscall.Stat_t)
+		return [2]uint64{uint64(st.Dev), st.Ino}
 	}
 	if ino(bin("fix")) == ino(bin("fix2")) {
 		t.Fatal("already shared before dedupe")

@@ -92,7 +92,7 @@ func (s *Store) restoreFiles(inst *Installed, paths []string) error {
 		}
 		os.MkdirAll(filepath.Dir(dst), 0o755)
 		os.Remove(dst)
-		if err := os.Rename(filepath.Join(tmp, p), dst); err != nil {
+		if err := archive.MoveFile(filepath.Join(tmp, p), dst); err != nil {
 			return err
 		}
 		inst.Files = append(inst.Files, p)

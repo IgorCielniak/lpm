@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/IgorCielniak/lpm/internal/btrfs"
 )
 
 // TestLifecycle: update, search, install with a dependency, run the
@@ -46,7 +48,11 @@ func TestLifecycle(t *testing.T) {
 
 	// history and rollback to the generation before the upgrade
 	mustContain(t, e.run("history"), "upgrade")
-	e.run("rollback", "-y", "fix")
+	out = e.run("rollback", "-y", "fix")
+	if btrfs.IsBtrfs(e.Root) { // store roots are subvolumes: generations are snapshots
+		mustContain(t, out, "btrfs snapshot, instant")
+		mustContain(t, e.run("generations", "fix"), "snapshot")
+	}
 	out, _ = e.exec(shim)
 	mustContain(t, out, "hello 1.0 from greet 1")
 	e.run("undo", "-y") // undoes the rollback

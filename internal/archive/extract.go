@@ -10,6 +10,10 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"syscall"
+	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 // Kind of an extracted entry.
@@ -334,6 +338,54 @@ func copyFile(src, dst string) error {
 	return out.Close()
 }
 
+// MoveFile moves the file src to dst like rename(2), also when dst is on
+// another filesystem or another btrfs subvolume (a store root is one): there
+// the data is cloned (a reflink: nothing is copied) where the filesystem can,
+// else copied, keeping mode, owner (as root) and times, and src is removed.
+func MoveFile(src, dst string) error {
+	rerr := os.Rename(src, dst)
+	if rerr == nil {
+		return nil
+	}
+	fi, err := os.Lstat(src)
+	if err != nil || !fi.Mode().IsRegular() {
+		return rerr
+	}
+	if cur, err := os.Lstat(dst); err == nil && !cur.IsDir() {
+		os.Remove(dst) // a new file: the old one may be a hard link shared with another store
+	}
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	if unix.IoctlFileClone(int(out.Fd()), int(in.Fd())) != nil {
+		if _, err := io.Copy(out, in); err != nil {
+			out.Close()
+			os.Remove(dst)
+			return err
+		}
+	}
+	if err := out.Close(); err != nil {
+		os.Remove(dst)
+		return err
+	}
+	if st, ok := fi.Sys().(*syscall.Stat_t); ok {
+		if os.Geteuid() == 0 {
+			os.Lchown(dst, int(st.Uid), int(st.Gid)) // before chmod: chown clears set-id bits
+		}
+		os.Chtimes(dst, time.Unix(st.Atim.Unix()), time.Unix(st.Mtim.Unix()))
+	}
+	if err := os.Chmod(dst, fi.Mode()&(os.ModePerm|os.ModeSetuid|os.ModeSetgid|os.ModeSticky)); err != nil {
+		return err
+	}
+	return os.Remove(src)
+}
+
 // Tar extracts a (possibly compressed) tar stream. skip returns true for
 // member names that must not be written (metadata files).
 func (x *Extractor) Tar(r io.Reader, skip func(name string) bool) error {
@@ -538,10 +590,8 @@ func (x *Extractor) Place(staging string, e Entry) error {
 				return fmt.Errorf("%s: is a directory", rel)
 			}
 		}
-		if err := os.Rename(src, d); err != nil {
-			if err := copyFile(src, d); err != nil {
-				return err
-			}
+		if err := MoveFile(src, d); err != nil {
+			return err
 		}
 		x.Entries = append(x.Entries, Entry{rel, KFile})
 	}

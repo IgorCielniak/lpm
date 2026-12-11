@@ -106,5 +106,8 @@ func (s *Store) RemoveGeneration(n int) error {
 	if n == s.State.Generation {
 		return fmt.Errorf("generation %d is current", n)
 	}
+	if err := s.removeGenerationTree(n); err != nil {
+		return err
+	}
 	return os.Remove(s.GenerationPath(n))
 }

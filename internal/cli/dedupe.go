@@ -16,6 +16,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/IgorCielniak/lpm/internal/archive"
+	"github.com/IgorCielniak/lpm/internal/btrfs"
 	"github.com/IgorCielniak/lpm/internal/fetch"
 	"github.com/IgorCielniak/lpm/internal/ui"
 )
@@ -33,6 +34,8 @@ clones (reflinks): each store still has its own file and a change to one never
 shows in the other. Elsewhere they become hard links to one read-only file
 (write permission removed; lpm replaces files on upgrade instead of writing into
 them, so stores stay independent); --no-hardlinks only uses reflinks.
+On btrfs, space a file still shares with a store's generation snapshots is
+freed only once those generations are pruned (lpm gc --keep N).
 
   -n            show what would be saved
   --min-size N  ignore files smaller than N bytes (default 4096)`,
@@ -48,6 +51,7 @@ type dedupeFile struct {
 	mode       os.FileMode
 	uid, gid   uint32
 	dev, inode uint64
+	fs         string // filesystem (see filesystemID)
 	data       string // what stores the content: the inode, or shared extents (a reflink)
 }
 
@@ -61,6 +65,7 @@ func cmdDedupe(a *App) error {
 	// candidates by size
 	bySize := map[int64][]*dedupeFile{}
 	seen := map[string]bool{}
+	fsOf := map[uint64]string{}
 	for _, st := range stores {
 		if err := st.LoadDetails(); err != nil {
 			return fmt.Errorf("%s: %w", st.Src.Name, err)
@@ -95,8 +100,12 @@ func cmdDedupe(a *App) error {
 					continue
 				}
 				seen[p] = true
+				dev := uint64(sys.Dev)
+				if _, ok := fsOf[dev]; !ok {
+					fsOf[dev] = filesystemID(p, dev)
+				}
 				bySize[fi.Size()] = append(bySize[fi.Size()], &dedupeFile{path: p, size: fi.Size(), mode: fi.Mode(),
-					uid: sys.Uid, gid: sys.Gid, dev: uint64(sys.Dev), inode: sys.Ino})
+					uid: sys.Uid, gid: sys.Gid, dev: dev, fs: fsOf[dev], inode: sys.Ino})
 			}
 		}
 	}
@@ -113,7 +122,7 @@ func cmdDedupe(a *App) error {
 			if err != nil {
 				continue
 			}
-			k := fmt.Sprintf("%s %o %d %d %d", h, f.mode.Perm(), f.uid, f.gid, f.dev)
+			k := fmt.Sprintf("%s %o %d %d %s", h, f.mode.Perm(), f.uid, f.gid, f.fs)
 			byKey[k] = append(byKey[k], f)
 		}
 		for _, g := range byKey {
@@ -179,9 +188,21 @@ func distinctData(g []*dedupeFile) int {
 // address, flagged shared).
 func dataID(f *dedupeFile) string {
 	if phys, ok := sharedFirstExtent(f.path); ok {
-		return fmt.Sprintf("x%d:%d", f.dev, phys)
+		return fmt.Sprintf("x%s:%d", f.fs, phys)
 	}
-	return fmt.Sprintf("i%d", f.inode)
+	return fmt.Sprintf("i%d:%d", f.dev, f.inode)
+}
+
+// filesystemID names the filesystem holding p. Files can share data only
+// within one; on btrfs that spans subvolumes (every store root is one), which
+// have st_dev numbers of their own.
+func filesystemID(p string, dev uint64) string {
+	if btrfs.IsBtrfs(p) {
+		if id, err := btrfs.FSID(p); err == nil {
+			return "btrfs:" + id
+		}
+	}
+	return fmt.Sprintf("dev:%d", dev)
 }
 
 // sharedFirstExtent returns the physical address of the file's first
