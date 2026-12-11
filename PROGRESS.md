@@ -189,8 +189,21 @@ v0.3.x and went back to lpm in v0.4.0.
   - Test on a real btrfs: `LPM_BTRFS_TEST_DIR=/some/btrfs/dir go test ./internal/btrfs
     ./internal/sysnap ./internal/store` (as a user and as root), and the whole suite with
     `TMPDIR` on btrfs.
-- Next: `lpm remove`/`upgrade --builds` for /opt builds; Gentoo's ebuild tree as a recipe
-  source (versions, SRC_URI, Manifest checksums, deps, build system from INHERIT).
+- From the btrfs review (all tested in the LFS chroot):
+  - /opt builds: `lpm upgrade` reports, `upgrade --builds` rebuilds, `lpm remove opt:NAME`,
+    `lpm opt remove NAME [VERSION]`, holds as `opt:NAME`.
+  - `lpm kernel check|features` (package kconfig; /proc/config.gz, /boot/config-*), in doctor.
+  - `lpm snapshots diff` (package DBs and files) and `lpm snapshots boot` (GRUB entry for
+    lpm's own snapshots: hook script in /etc/grub.d plus a cfg file; never edits grub.cfg).
+  - Gentoo: `lpm gentoo sync|search|info`, `lpm build gentoo:CAT/PN[@VER]` (package
+    gentoorepo: signed snapshot, md5-cache index, SRC_URI evaluation, Manifest checks,
+    patches from files/). Source archives keep their mtimes (automake reruns otherwise).
+  - BLFS: `lpm blfs sync|search|info|install` (package blfs: single-page book parser;
+    install runs the steps in a mount namespace over an overlay of / and sorts the upper
+    layer into /opt; see the commit message of 5ad82f6 for the rules).
+  - `lpm list` shows explicit packages; `--all` adds dependencies.
+- Next ideas: soname tracking and rebuilds for /opt; BLFS dependency resolution (install
+  required deps first); Gentoo USE flags for configure options.
 
 ## Open (priority order)
 1. Real-hardware testing: Android/Termux phone and an arm64 board.
