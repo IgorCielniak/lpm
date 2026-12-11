@@ -7,14 +7,17 @@ import (
 	"os"
 	"os/exec"
 	"os/user"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
+	"github.com/IgorCielniak/lpm/internal/blfs"
 	"github.com/IgorCielniak/lpm/internal/forge"
 	"github.com/IgorCielniak/lpm/internal/recipe"
 	"github.com/IgorCielniak/lpm/internal/ui"
+	"github.com/IgorCielniak/lpm/internal/version"
 )
 
 // Git recipes that track an upstream branch (recipe.toml: upstream, track).
@@ -148,4 +151,62 @@ func (a *App) buildTrackedRecipe(name, cur string, rec *recipe.Recipe, next stri
 	ui.Info("%s: the previous version stays in /opt/%s/%s (`lpm opt switch %s %s` goes back, `lpm opt remove %s %s` deletes it)",
 		name, name, cur, name, cur, name, cur)
 	return nil
+}
+
+// Archive recipes (source + sha256) are not rebuilt by lpm upgrade: a new
+// release needs a new checksum, which only the recipe's author can vouch for.
+// lpm upgrade reports a newer release where the recipe's ReleaseSource
+// publishes one (GitHub/GitLab/Codeberg releases, or the BLFS book).
+
+// latestRecipeRelease returns the newest released version of an archive
+// recipe and where it was found; "" when there is none to compare.
+func (a *App) latestRecipeRelease(name string, rec *recipe.Recipe) (string, string, error) {
+	src := rec.ReleaseSource()
+	if src == "" {
+		return "", "", nil
+	}
+	if id, ok := strings.CutPrefix(src, "blfs:"); ok {
+		book, err := blfs.Load(filepath.Join(a.blfsDir(), "index.gob.gz"))
+		if err != nil {
+			return "", src, fmt.Errorf("no BLFS index (lpm blfs update fetches it)")
+		}
+		p := book.Pkgs[id]
+		if p == nil || p.Version == "" {
+			return "", src, fmt.Errorf("BLFS %s has no package %s", book.Release, id)
+		}
+		return p.Version, "BLFS " + book.Release, nil
+	}
+	r, ok := forge.Parse(src)
+	if !ok {
+		return "", src, fmt.Errorf("upstream %q is not a forge project", src)
+	}
+	rel, err := a.forgeClient().LatestRelease(a.Ctx, r, "")
+	if err != nil || rel == nil {
+		return "", src, err
+	}
+	project := r.Repo
+	if i := strings.LastIndex(project, "/"); i >= 0 {
+		project = project[i+1:]
+	}
+	return recipe.ReleaseVersion(rel.Tag, project), src, nil
+}
+
+// reportRecipeRelease tells about a release of an archive recipe newer than
+// the installed version cur (version comparison as dpkg: 1.6.12-bt, a local
+// revision of 1.6.12, is older than 1.6.13 and newer than 1.6.12).
+func (a *App) reportRecipeRelease(name, cur string, rec *recipe.Recipe) {
+	if _, held := a.Global.Holds["opt:"+name]; held {
+		return
+	}
+	latest, src, err := a.latestRecipeRelease(name, rec)
+	if err != nil {
+		a.Env.Logf("%s: no release information from %s: %v", name, src, err)
+		return
+	}
+	if latest == "" || (version.Dpkg{}).Compare(latest, cur) <= 0 {
+		a.Env.Logf("%s: %s is the newest release (%s)", name, cur, src)
+		return
+	}
+	where := filepath.Join(rec.Dir, "recipe.toml")
+	ui.Info("%s (/opt build from a recipe): %s installed, %s released %s (update version, source and sha256 in %s)", name, cur, src, latest, where)
 }

@@ -58,7 +58,7 @@ type Recipe struct {
 	Version     string
 	Archive     Archive // when the source is an archive
 	Git, Commit string  // when it is a git commit
-	Upstream    string  // the repository new commits are fetched from (git recipes)
+	Upstream    string  // git recipes: the repository new commits are fetched from; archive recipes: where releases are published (ReleaseSource)
 	Track       string  // the upstream branch lpm upgrade follows
 	Upgrade     string  // "" (auto) or "manual": rebuilt by lpm upgrade --builds only when named
 	Patches     []string
@@ -73,6 +73,10 @@ var (
 	sha256RE = regexp.MustCompile(`^[0-9a-f]{64}$`)
 	commitRE = regexp.MustCompile(`^[0-9a-f]{40}$`)
 	branchRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]*$`)
+	// where an archive recipe's releases are published
+	releaseRE = regexp.MustCompile(`^((github|codeberg):[A-Za-z0-9._-]+/[A-Za-z0-9._-]+|gitlab:[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)+|blfs:[A-Za-z0-9._+-]+)$`)
+	// archive and release download URLs on the forges lpm can ask for releases
+	forgeURLRE = regexp.MustCompile(`^https://(github\.com|gitlab\.com|codeberg\.org)/([A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)+?)/(?:-/)?(?:archive|releases)/`)
 )
 
 // ValidName reports whether name can be a recipe.
@@ -154,8 +158,10 @@ func Parse(name, src string) (*Recipe, error) {
 		return nil, errors.New("git needs commit = the full 40-character hash")
 	case r.Git == "" && r.Archive.URL == "" && r.Archive.Cache == "":
 		return nil, errors.New("no source: give source (and sha256) or git and commit")
-	case (r.Upstream != "" || r.Track != "") && r.Git == "":
-		return nil, errors.New("upstream and track are for git recipes")
+	case r.Track != "" && r.Git == "":
+		return nil, errors.New("track is for git recipes")
+	case r.Upstream != "" && r.Git == "" && !releaseRE.MatchString(r.Upstream):
+		return nil, fmt.Errorf("upstream: %q; for an archive recipe give where releases are published: github:OWNER/REPO, gitlab:GROUP/PROJECT, codeberg:OWNER/REPO or blfs:ID", r.Upstream)
 	case r.Track != "" && r.Upstream == "":
 		return nil, errors.New("track needs upstream = the repository to follow")
 	case r.Track != "" && !branchRE.MatchString(r.Track):
@@ -289,6 +295,44 @@ func VerifySHA256(path, want string) error {
 		return fmt.Errorf("%s: sha256 %s, the recipe says %s", path, got, want)
 	}
 	return nil
+}
+
+// ReleaseSource is where lpm upgrade looks for new releases of an archive
+// recipe: upstream when set, else the forge project its source URL comes from
+// (github:O/R, gitlab:G/P, codeberg:O/R), else "". Git recipes: "".
+func (r *Recipe) ReleaseSource() string {
+	if r.Git != "" {
+		return ""
+	}
+	if r.Upstream != "" {
+		return r.Upstream
+	}
+	m := forgeURLRE.FindStringSubmatch(r.Archive.URL)
+	if m == nil {
+		return ""
+	}
+	host := map[string]string{"github.com": "github", "gitlab.com": "gitlab", "codeberg.org": "codeberg"}[m[1]]
+	if host != "gitlab" && strings.Count(m[2], "/") != 1 {
+		return ""
+	}
+	return host + ":" + m[2]
+}
+
+// ReleaseVersion turns a release tag into a version: without a leading
+// project name ("bluez-5.87") and "v"; "" when what is left does not start
+// with a digit (not a version tag).
+func ReleaseVersion(tag, project string) string {
+	v := tag
+	if project != "" && len(v) > len(project) && strings.EqualFold(v[:len(project)], project) {
+		if c := v[len(project)]; c == '-' || c == '_' {
+			v = v[len(project)+1:]
+		}
+	}
+	v = strings.TrimPrefix(strings.TrimPrefix(v, "v"), "V")
+	if v == "" || v[0] < '0' || v[0] > '9' {
+		return ""
+	}
+	return v
 }
 
 // Tracked reports whether lpm upgrade follows an upstream branch for r.
