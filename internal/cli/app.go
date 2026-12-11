@@ -56,7 +56,8 @@ type Flags struct {
 	Pos      []string
 	Bools    map[string]bool
 	Values   map[string]string
-	Trailing []string // after "--"
+	Multi    map[string][]string // every value of an option given more than once, in order
+	Trailing []string            // after "--"
 }
 
 func (f *Flags) Bool(names ...string) bool {
@@ -75,6 +76,17 @@ func (f *Flags) Value(names ...string) string {
 		}
 	}
 	return ""
+}
+
+// All returns every value given for an option (--fragment a --fragment b).
+func (f *Flags) All(name string) []string {
+	if v := f.Multi[name]; len(v) > 0 {
+		return v
+	}
+	if v, ok := f.Values[name]; ok {
+		return []string{v}
+	}
+	return nil
 }
 
 func (f *Flags) Int(def int, names ...string) int {
@@ -97,7 +109,7 @@ var valueFlags = map[string]bool{
 // positional argument (used by `run`). switches are options that take no
 // value for this command even if valueFlags lists them for another one.
 func parseFlags(args []string, stopAtFirst bool, switches ...string) (*Flags, error) {
-	f := &Flags{Bools: map[string]bool{}, Values: map[string]string{}}
+	f := &Flags{Bools: map[string]bool{}, Values: map[string]string{}, Multi: map[string][]string{}}
 	takesValue := func(name string) bool { return valueFlags[name] && !slices.Contains(switches, name) }
 	for i := 0; i < len(args); i++ {
 		a := args[i]
@@ -134,10 +146,12 @@ func parseFlags(args []string, stopAtFirst bool, switches ...string) (*Flags, er
 				val = args[i]
 			}
 			f.Values[name] = val
+			f.Multi[name] = append(f.Multi[name], val)
 			continue
 		}
 		if hasVal {
 			f.Values[name] = val
+			f.Multi[name] = append(f.Multi[name], val)
 			continue
 		}
 		f.Bools[name] = true

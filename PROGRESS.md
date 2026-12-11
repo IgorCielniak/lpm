@@ -208,6 +208,25 @@ v0.3.x and went back to lpm in v0.4.0.
     extra archives; `build.toml` is an ordinary build override. `lpm upgrade` reports a
     recipe whose version differs from the /opt build. Used on the T430 for the 22 build
     trees that were deleted from /sources.
+- Kernel management (package `kernel`, `lpm kernel available|list|install|upgrade|remove|
+  default|clean|grub|settings`; `check`/`features` unchanged): kernel.org releases.json;
+  install VERSION|SERIES|stable|longterm|mainline downloads into source_dir (/sources on
+  LFS), checks the autosigner's clearsigned sha256sums.asc and the tarball's SHA-256, then
+  the developer's .tar.sign over the uncompressed tar (xz -dc piped into go-crypto); keys
+  from kernel.org's WKD, pinned fingerprints, lpm's own keyring files. Base config (running,
+  /boot/config-REL or a file) + fragments merged like merge_config.sh, olddefconfig, optional
+  menuconfig/nconfig, review (dropped options, diffconfig-style diff), out-of-tree build as
+  the sudo user in a 0700 build dir (LLVM=1 when the base was built by clang; signing key
+  stays there), modules_install staged as the user, snapshot, install as root, initramfs
+  hook (`{REL}`), lpm's own GRUB file (copies of grub.cfg's default entry; grub.cfg is only
+  changed on request: the one hook line, or `set default=` via `lpm kernel default`, each
+  after a backup and grub-script-check), snapshot, `snap grub`. Never replaces or removes
+  the running kernel or GRUB's default; `upgrade` rebuilds per local version from
+  /boot/config-REL; `lpm upgrade` reports. Settings in <config>/kernel.toml (unknown keys are
+  errors). Tested: unit tests (real sha256sums.asc + autosigner key, generated keys for the
+  failure cases, GRUB parsing/generation checked with grub-script-check, plans and refusals
+  on a fake root) and an e2e install/default/upgrade/clean/remove with a fake kbuild tree;
+  the real 7.3.8 .tar.sign verified once by hand. Not yet run on the LFS.
 - Next ideas: soname tracking and rebuilds for /opt; BLFS dependency resolution (install
   required deps first); Gentoo USE flags for configure options.
 
