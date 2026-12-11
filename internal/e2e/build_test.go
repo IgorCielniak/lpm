@@ -49,7 +49,7 @@ WHO = "user"
 	out = e.run("build", proj, "--in", "fix", "-y")
 	mustContain(t, out, "override")
 	mustContain(t, out, "custom")
-	mustContain(t, e.run("list", "fix"), "busybox") // from [distro-deps]
+	mustContain(t, e.run("list", "fix", "--all"), "busybox") // from [distro-deps]
 	root := filepath.Join(e.Root, "data", "stores", "fix", "root")
 	got, err := os.ReadFile(filepath.Join(root, "usr/local/bin/proj"))
 	if err != nil {
