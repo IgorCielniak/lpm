@@ -146,3 +146,48 @@ chmod 755 $DESTDIR$PREFIX/bin/tool
 	}
 	mustContain(t, out, "points at 1.0-"+c3[:8])
 }
+
+// TestRecipeLib64Refused: libraries staged into lib64 would never be linked
+// into /usr/local/lib, so the build stops before installing anything.
+func TestRecipeLib64Refused(t *testing.T) {
+	for _, tool := range []string{"cc", "make", "pkg-config"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skipf("needs %s", tool)
+		}
+	}
+	e := newEnv(t)
+	sys := filepath.Join(e.Root, "sys")
+	e.vars = append(e.vars, "LPM_NATIVE=lfs", "LPM_OPT_ROOT="+sys, "LPM_BUILD_ROOT="+filepath.Join(e.Root, "build"))
+	src := filepath.Join(e.Root, "sources", "lib.tar.gz")
+	os.MkdirAll(filepath.Join(e.Root, "tree", "lib-1"), 0o755)
+	os.WriteFile(filepath.Join(e.Root, "tree", "lib-1", "README"), []byte("x\n"), 0o644)
+	// a build file of a toolchain that is not installed: explicit steps
+	// without a system must not require it
+	os.WriteFile(filepath.Join(e.Root, "tree", "lib-1", "build.zig"), []byte("// not used\n"), 0o644)
+	os.MkdirAll(filepath.Dir(src), 0o755)
+	if out, err := e.exec("tar", "-czf", src, "-C", filepath.Join(e.Root, "tree"), "lib-1"); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	sum, _ := e.exec("sha256sum", src)
+	rdir := filepath.Join(e.Root, "etc", "recipes", "lib")
+	os.MkdirAll(rdir, 0o755)
+	os.WriteFile(filepath.Join(rdir, "recipe.toml"), []byte(`version = "1"
+source = "https://example.org/lib.tar.gz"
+sha256 = "`+strings.Fields(sum)[0]+`"
+cache = "`+src+`"
+`), 0o644)
+	os.WriteFile(filepath.Join(rdir, "build.toml"), []byte(`steps = """
+mkdir -p $DESTDIR$PREFIX/lib64
+echo x > $DESTDIR$PREFIX/lib64/libx.so.1
+"""
+`), 0o644)
+	out, err := e.try("build", "--native", "recipe:lib", "-y")
+	if err == nil {
+		t.Fatalf("a lib64 install was accepted:\n%s", out)
+	}
+	mustLack(t, out, "missing build tools")
+	mustContain(t, out, "optlink does not link")
+	if _, err := os.Stat(filepath.Join(sys, "opt", "lib")); err == nil {
+		t.Fatal("something was installed into /opt")
+	}
+}

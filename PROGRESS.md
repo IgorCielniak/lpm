@@ -237,6 +237,10 @@ v0.3.x and went back to lpm in v0.4.0.
   takes them for package sources. Test hooks LPM_NATIVE=lfs, LPM_BUILD_ROOT; private
   LPM_OPT_ROOT builds need no root. Tested: unit tests and an e2e (report, build, manual,
   named, failed build) on a faked LFS with a private /opt.
+- LFS builds: a build that stages libraries into PREFIX/lib64 (meson/cmake defaults in
+  hand-written steps) is refused before installing, with the --libdir fix; explicit
+  steps without `system` require only cc/make/pkgconf plus the override's `tools`, not
+  the toolchain detection guessed (node for a package.json, zig for a build.zig…). e2e.
 - Next ideas: soname tracking and rebuilds for /opt; BLFS dependency resolution (install
   required deps first); Gentoo USE flags for configure options.
 
