@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -165,6 +166,9 @@ func (a *App) latestRecipeRelease(name string, rec *recipe.Recipe) (string, stri
 	if src == "" {
 		return "", "", nil
 	}
+	if prod, ok := strings.CutPrefix(src, "mozilla:"); ok {
+		return a.mozillaRelease(prod)
+	}
 	if id, ok := strings.CutPrefix(src, "blfs:"); ok {
 		book, err := blfs.Load(filepath.Join(a.blfsDir(), "index.gob.gz"))
 		if err != nil {
@@ -209,4 +213,41 @@ func (a *App) reportRecipeRelease(name, cur string, rec *recipe.Recipe) {
 	}
 	where := filepath.Join(rec.Dir, "recipe.toml")
 	ui.Info("%s (/opt build from a recipe): %s installed, %s released %s (update version, source and sha256 in %s)", name, cur, src, latest, where)
+}
+
+// mozillaProductDetails is Mozilla's list of current Firefox versions;
+// LPM_MOZILLA_PRODUCT_DETAILS overrides it (tests).
+var mozillaProductDetails = func() string {
+	if u := os.Getenv("LPM_MOZILLA_PRODUCT_DETAILS"); u != "" {
+		return u
+	}
+	return "https://product-details.mozilla.org/1.0/firefox_versions.json"
+}()
+
+// mozillaRelease returns the current version of a Firefox channel
+// (upstream = "mozilla:firefox", "mozilla:firefox-esr", …).
+func (a *App) mozillaRelease(prod string) (string, string, error) {
+	key := map[string]string{
+		"firefox":            "LATEST_FIREFOX_VERSION",
+		"firefox-esr":        "FIREFOX_ESR",
+		"firefox-beta":       "LATEST_FIREFOX_RELEASED_DEVEL_VERSION",
+		"firefox-devedition": "FIREFOX_DEVEDITION",
+		"firefox-nightly":    "FIREFOX_NIGHTLY",
+	}[prod]
+	where := "Mozilla (" + prod + ")"
+	if key == "" {
+		return "", where, fmt.Errorf("unknown Mozilla product %q", prod)
+	}
+	b, err := a.Env.Fetch.Get(a.Ctx, mozillaProductDetails, nil)
+	if err != nil {
+		return "", where, err
+	}
+	var versions map[string]string
+	if err := json.Unmarshal(b, &versions); err != nil {
+		return "", where, fmt.Errorf("%s: %v", mozillaProductDetails, err)
+	}
+	if versions[key] == "" {
+		return "", where, fmt.Errorf("%s has no %s", mozillaProductDetails, key)
+	}
+	return versions[key], where, nil
 }
