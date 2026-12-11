@@ -489,6 +489,9 @@ func cmdDoctor(a *App) error {
 				fmt.Printf("%s running as root\n", ok(true))
 			}
 		}
+	} else if d.LFS {
+		fmt.Printf("%s Linux From Scratch: no distribution package manager; system software lives in /opt\n", ok(true))
+		doctorOpt()
 	} else {
 		fmt.Printf("%s native package manager: none (%s)\n", ok(false), d.Reason)
 	}

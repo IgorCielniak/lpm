@@ -1,0 +1,712 @@
+// Package optstore manages the /opt software layout used on Linux From Scratch
+// systems that have no distribution package manager:
+//
+//	/opt/NAME/VERSION/   one version, installed with --prefix=/opt/NAME/VERSION
+//	/opt/NAME/current    symlink to the active VERSION
+//	/opt/scripts/NAME/   a local script (no versions)
+//
+// Linking puts symlinks into /usr/local (commands, libraries, headers, pkg-config
+// files, man pages, desktop files, completions, GSettings schemas, icons), always
+// through /opt/NAME/current, so switching versions is one symlink. Files that must
+// sit at a fixed system path are listed in the version's optlink.extra file
+// ("RELATIVE-PATH /ABSOLUTE/TARGET" per line); paths listed in optlink.skip are
+// never linked.
+//
+// The on-disk records are those of the optlink shell tool (/var/lib/optlink/
+// NAME.links, one link per line), so lpm and optlink can be used interchangeably.
+package optstore
+
+import (
+	"bufio"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"syscall"
+)
+
+// Layout holds the three directory trees the layout uses, and the system
+// hooks run after links change. Tests point the directories at a temporary
+// tree and replace the hooks.
+type Layout struct {
+	Opt   string // /opt
+	Local string // /usr/local
+	DB    string // /var/lib/optlink
+	// CheckDirs are searched for broken links into Opt (Local is always searched).
+	CheckDirs []string
+
+	Hooks Hooks
+}
+
+// Hooks are the system commands run around link changes. A nil hook is skipped.
+type Hooks struct {
+	Ldconfig      func() error               // after shared libraries were linked or unlinked
+	RefreshCaches func(local string)         // GSettings schemas, icon caches
+	Snapshot      func(reason string) string // before a change; returns a message to show
+}
+
+// Default returns the system layout. LPM_OPT_ROOT prefixes all of its paths
+// (a test or staging root).
+func Default() *Layout {
+	root := strings.TrimSuffix(os.Getenv("LPM_OPT_ROOT"), "/")
+	l := &Layout{
+		Opt:       root + "/opt",
+		Local:     root + "/usr/local",
+		DB:        root + "/var/lib/optlink",
+		CheckDirs: []string{root + "/etc", root + "/usr/lib/udev"},
+	}
+	if root == "" {
+		l.Hooks = SystemHooks()
+	}
+	return l
+}
+
+// SystemHooks runs ldconfig, refreshes the schema and icon caches under
+// /usr/local/share, and takes an automatic btrfs snapshot with snap(1) when
+// that tool is installed (LPM_NOSNAP=1 or OPTLINK_NOSNAP=1 skips it).
+func SystemHooks() Hooks {
+	return Hooks{
+		Ldconfig: func() error {
+			out, err := exec.Command("ldconfig").CombinedOutput()
+			if err != nil {
+				return fmt.Errorf("ldconfig: %v: %s", err, strings.TrimSpace(string(out)))
+			}
+			return nil
+		},
+		RefreshCaches: refreshCaches,
+		Snapshot: func(reason string) string {
+			if os.Getenv("LPM_NOSNAP") == "1" || os.Getenv("OPTLINK_NOSNAP") == "1" {
+				return ""
+			}
+			snap := "/usr/local/bin/snap"
+			if _, err := os.Stat(snap); err != nil {
+				return ""
+			}
+			out, err := exec.Command(snap, "auto", reason).CombinedOutput()
+			msg := strings.TrimSpace(string(out))
+			if err != nil {
+				return "snapshot failed, continuing: " + msg
+			}
+			return msg
+		},
+	}
+}
+
+func refreshCaches(local string) {
+	if d := filepath.Join(local, "share/glib-2.0/schemas"); isDir(d) {
+		if p, err := exec.LookPath("glib-compile-schemas"); err == nil {
+			if err := exec.Command(p, d).Run(); err != nil {
+				fmt.Fprintf(os.Stderr, "lpm: glib-compile-schemas %s failed: %v\n", d, err)
+			}
+		}
+	}
+	tool := ""
+	for _, t := range []string{"gtk4-update-icon-cache", "gtk-update-icon-cache"} {
+		if p, err := exec.LookPath(t); err == nil {
+			tool = p
+			break
+		}
+	}
+	if tool == "" {
+		return
+	}
+	themes, _ := filepath.Glob(filepath.Join(local, "share/icons/*"))
+	for _, t := range themes {
+		if !isDir(t) {
+			continue
+		}
+		if fileExists(filepath.Join(t, "index.theme")) || filepath.Base(t) == "hicolor" {
+			exec.Command(tool, "-q", "-t", "-f", t).Run()
+		}
+	}
+}
+
+var nameRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]*$`)
+
+// ValidName reports whether name can be a package or script name.
+func ValidName(name string) bool { return nameRE.MatchString(name) && name != "scripts" }
+
+func checkName(name string) error {
+	if !ValidName(name) {
+		return fmt.Errorf("invalid name: %q", name)
+	}
+	return nil
+}
+
+// Root returns the path links of name point through: /opt/scripts/NAME for a
+// script, /opt/NAME/current for a package.
+func (l *Layout) Root(name string) (string, error) {
+	if err := checkName(name); err != nil {
+		return "", err
+	}
+	if s := filepath.Join(l.Opt, "scripts", name); isDir(s) {
+		return s, nil
+	}
+	cur := filepath.Join(l.Opt, name, "current")
+	if fi, err := os.Lstat(cur); err == nil && fi.Mode()&fs.ModeSymlink != 0 && isDir(cur) {
+		return cur, nil
+	}
+	return "", fmt.Errorf("%s: no %s/scripts/%s and no %s/%s/current", name, l.Opt, name, l.Opt, name)
+}
+
+// Link is one planned symlink: Target (in /usr/local or an extra path) points
+// to Root/Rel.
+type Link struct {
+	Rel    string
+	Target string
+}
+
+// Plan lists the links name should have, and the paths optlink.skip excludes.
+func (l *Layout) Plan(name string) (root string, links []Link, skipped []string, err error) {
+	root, err = l.Root(name)
+	if err != nil {
+		return "", nil, nil, err
+	}
+	real, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return "", nil, nil, err
+	}
+	all, err := l.plan(real)
+	if err != nil {
+		return "", nil, nil, err
+	}
+	skip, err := readSkip(filepath.Join(real, "optlink.skip"))
+	if err != nil {
+		return "", nil, nil, err
+	}
+	for _, k := range all {
+		if skip[k.Rel] {
+			skipped = append(skipped, k.Rel)
+			continue
+		}
+		links = append(links, k)
+	}
+	return root, links, skipped, nil
+}
+
+// glob lists the non-hidden entries matching pattern (relative to real), sorted.
+func glob(real, pattern string) []string {
+	m, _ := filepath.Glob(filepath.Join(real, pattern))
+	out := m[:0]
+	for _, p := range m {
+		if !strings.HasPrefix(filepath.Base(p), ".") {
+			out = append(out, p)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+func (l *Layout) plan(real string) ([]Link, error) {
+	var links []Link
+	rel := func(p string) string { return strings.TrimPrefix(p, real+"/") }
+	add := func(r, target string) { links = append(links, Link{Rel: r, Target: target}) }
+
+	for _, d := range []string{"bin", "sbin"} {
+		for _, f := range glob(real, d+"/*") {
+			add(rel(f), filepath.Join(l.Local, d, filepath.Base(f)))
+		}
+	}
+	for _, pat := range []string{"lib/*.so", "lib/*.so.*"} {
+		for _, f := range glob(real, pat) {
+			add(rel(f), filepath.Join(l.Local, "lib", filepath.Base(f)))
+		}
+	}
+	for _, pat := range []string{"lib/pkgconfig/*.pc", "share/pkgconfig/*.pc"} {
+		for _, f := range glob(real, pat) {
+			add(rel(f), filepath.Join(l.Local, "lib/pkgconfig", filepath.Base(f)))
+		}
+	}
+	for _, f := range glob(real, "include/*") {
+		add(rel(f), filepath.Join(l.Local, "include", filepath.Base(f)))
+	}
+	for _, f := range glob(real, "share/man/man*/*") {
+		add(rel(f), filepath.Join(l.Local, rel(f)))
+	}
+	for _, d := range []string{"applications", "pixmaps", "metainfo", "bash-completion/completions",
+		"zsh/site-functions", "fish/vendor_completions.d"} {
+		for _, f := range glob(real, "share/"+d+"/*") {
+			add(rel(f), filepath.Join(l.Local, "share", d, filepath.Base(f)))
+		}
+	}
+	for _, pat := range []string{"share/glib-2.0/schemas/*.xml", "share/glib-2.0/schemas/*.override"} {
+		for _, f := range glob(real, pat) {
+			add(rel(f), filepath.Join(l.Local, rel(f)))
+		}
+	}
+	if icons := filepath.Join(real, "share/icons"); isDir(icons) {
+		var found []string
+		filepath.WalkDir(icons, func(p string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return nil
+			}
+			if (d.Type().IsRegular() || d.Type()&fs.ModeSymlink != 0) && d.Name() != "icon-theme.cache" {
+				found = append(found, p)
+			}
+			return nil
+		})
+		sort.Strings(found)
+		for _, f := range found {
+			add(rel(f), filepath.Join(l.Local, rel(f)))
+		}
+	}
+	extra, err := readExtra(real)
+	if err != nil {
+		return nil, err
+	}
+	return append(links, extra...), nil
+}
+
+// readExtra parses optlink.extra: "RELATIVE-PATH /ABSOLUTE/TARGET" per line.
+func readExtra(real string) ([]Link, error) {
+	p := filepath.Join(real, "optlink.extra")
+	f, err := os.Open(p)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	var out []Link
+	sc := bufio.NewScanner(f)
+	for sc.Scan() {
+		fields := strings.Fields(sc.Text())
+		if len(fields) == 0 || strings.HasPrefix(fields[0], "#") {
+			continue
+		}
+		r := fields[0]
+		target := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(sc.Text()), r))
+		if !strings.HasPrefix(target, "/") || strings.HasPrefix(r, "/") || strings.Contains(r, "..") {
+			return nil, fmt.Errorf("bad line in %s: %s", p, sc.Text())
+		}
+		if _, err := os.Stat(filepath.Join(real, r)); err != nil {
+			return nil, fmt.Errorf("%s: %s does not exist in %s", p, r, real)
+		}
+		out = append(out, Link{Rel: r, Target: target})
+	}
+	return out, sc.Err()
+}
+
+// readSkip parses optlink.skip: one relative path per line, # comments.
+func readSkip(p string) (map[string]bool, error) {
+	skip := map[string]bool{}
+	f, err := os.Open(p)
+	if errors.Is(err, fs.ErrNotExist) {
+		return skip, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	sc := bufio.NewScanner(f)
+	for sc.Scan() {
+		line := sc.Text()
+		if strings.HasPrefix(strings.TrimSpace(line), "#") {
+			continue
+		}
+		skip[line] = true
+	}
+	return skip, sc.Err()
+}
+
+// Conflict is a target path that exists and is not this package's own link.
+type Conflict struct {
+	Target, Is string
+}
+
+func (c Conflict) String() string { return fmt.Sprintf("%s exists (-> %s)", c.Target, c.Is) }
+
+// ConflictError lists the conflicts that stopped a link; nothing was changed.
+type ConflictError struct {
+	Name      string
+	Conflicts []Conflict
+}
+
+func (e *ConflictError) Error() string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s: not linked because of conflicts (nothing changed):", e.Name)
+	for _, c := range e.Conflicts {
+		b.WriteString("\n  " + c.String())
+	}
+	return b.String()
+}
+
+// LinkResult reports what Link did.
+type LinkResult struct {
+	Root     string
+	Made     int // new links
+	Total    int // links the package has
+	Skipped  []string
+	Snapshot string // message from the snapshot hook
+}
+
+// Link creates the links of name. If any target exists and is not already
+// this package's link, nothing is changed and a *ConflictError is returned.
+func (l *Layout) Link(name string) (*LinkResult, error) {
+	res, err := l.link(name, true)
+	return res, err
+}
+
+func (l *Layout) link(name string, snapshot bool) (*LinkResult, error) {
+	root, plan, skipped, err := l.Plan(name)
+	if err != nil {
+		return nil, err
+	}
+	if len(plan) == 0 {
+		return nil, fmt.Errorf("%s: nothing to link in %s", name, root)
+	}
+	var conflicts []Conflict
+	for _, k := range plan {
+		want := root + "/" + k.Rel
+		fi, err := os.Lstat(k.Target)
+		if err != nil {
+			continue
+		}
+		if fi.Mode()&fs.ModeSymlink == 0 {
+			conflicts = append(conflicts, Conflict{k.Target, "regular file"})
+		} else if t, _ := os.Readlink(k.Target); t != want {
+			conflicts = append(conflicts, Conflict{k.Target, t})
+		}
+	}
+	if len(conflicts) > 0 {
+		return nil, &ConflictError{Name: name, Conflicts: conflicts}
+	}
+	res := &LinkResult{Root: root, Total: len(plan), Skipped: skipped}
+	if snapshot && l.Hooks.Snapshot != nil {
+		res.Snapshot = l.Hooks.Snapshot("lpm-link-" + name)
+	}
+	recorded, err := l.Recorded(name)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+	set := map[string]bool{}
+	for _, t := range recorded {
+		set[t] = true
+	}
+	libs := false
+	for _, k := range plan {
+		set[k.Target] = true
+		if isLib(l.Local, k.Target) {
+			libs = true
+		}
+		if _, err := os.Lstat(k.Target); err == nil {
+			continue
+		}
+		if err := os.MkdirAll(filepath.Dir(k.Target), 0o755); err != nil {
+			return res, err
+		}
+		if err := os.Symlink(root+"/"+k.Rel, k.Target); err != nil {
+			return res, fmt.Errorf("could not create %s: %w", k.Target, err)
+		}
+		res.Made++
+	}
+	if err := l.writeRecord(name, set); err != nil {
+		return res, err
+	}
+	l.afterChange(libs)
+	return res, nil
+}
+
+func isLib(local, target string) bool {
+	return filepath.Dir(target) == filepath.Join(local, "lib") && strings.Contains(filepath.Base(target), ".so")
+}
+
+func (l *Layout) afterChange(libs bool) {
+	if libs && l.Hooks.Ldconfig != nil {
+		if err := l.Hooks.Ldconfig(); err != nil {
+			fmt.Fprintln(os.Stderr, "lpm:", err)
+		}
+	}
+	if l.Hooks.RefreshCaches != nil {
+		l.Hooks.RefreshCaches(l.Local)
+	}
+}
+
+func (l *Layout) recordPath(name string) string { return filepath.Join(l.DB, name+".links") }
+
+// Recorded returns the links recorded for name.
+func (l *Layout) Recorded(name string) ([]string, error) {
+	if err := checkName(name); err != nil {
+		return nil, err
+	}
+	data, err := os.ReadFile(l.recordPath(name))
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, line := range strings.Split(string(data), "\n") {
+		if line != "" {
+			out = append(out, line)
+		}
+	}
+	return out, nil
+}
+
+func (l *Layout) writeRecord(name string, set map[string]bool) error {
+	if err := os.MkdirAll(l.DB, 0o755); err != nil {
+		return err
+	}
+	lines := make([]string, 0, len(set))
+	for t := range set {
+		lines = append(lines, t)
+	}
+	sort.Strings(lines)
+	tmp := l.recordPath(name) + ".new"
+	if err := os.WriteFile(tmp, []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, l.recordPath(name))
+}
+
+// UnlinkResult reports what Unlink did.
+type UnlinkResult struct {
+	Removed  int
+	Snapshot string
+}
+
+// Unlink removes the recorded links of name that still point into its /opt
+// directory, and forgets the record.
+func (l *Layout) Unlink(name string) (*UnlinkResult, error) {
+	recorded, err := l.Recorded(name)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("%s: no links recorded", name)
+	}
+	if err != nil {
+		return nil, err
+	}
+	res := &UnlinkResult{}
+	if l.Hooks.Snapshot != nil {
+		res.Snapshot = l.Hooks.Snapshot("lpm-unlink-" + name)
+	}
+	pkgDir := filepath.Join(l.Opt, name) + "/"
+	scriptDir := filepath.Join(l.Opt, "scripts", name) + "/"
+	for _, t := range recorded {
+		fi, err := os.Lstat(t)
+		if err != nil || fi.Mode()&fs.ModeSymlink == 0 {
+			continue
+		}
+		dest, _ := os.Readlink(t)
+		if strings.HasPrefix(dest, pkgDir) || strings.HasPrefix(dest, scriptDir) {
+			if os.Remove(t) == nil {
+				res.Removed++
+			}
+		}
+	}
+	if err := os.Remove(l.recordPath(name)); err != nil {
+		return res, err
+	}
+	l.afterChange(true)
+	return res, nil
+}
+
+// Switch makes version the current one of name and links the files the new
+// version adds. Links of files the new version no longer has are reported by
+// Check.
+func (l *Layout) Switch(name, version string) (*LinkResult, error) {
+	if err := checkName(name); err != nil {
+		return nil, err
+	}
+	if version == "" || version == "current" || strings.Contains(version, "/") || !isDir(filepath.Join(l.Opt, name, version)) {
+		return nil, fmt.Errorf("no version %s", filepath.Join(l.Opt, name, version))
+	}
+	msg := ""
+	if l.Hooks.Snapshot != nil {
+		msg = l.Hooks.Snapshot("lpm-switch-" + name)
+	}
+	if err := l.setCurrent(name, version); err != nil {
+		return nil, err
+	}
+	res, err := l.link(name, false)
+	if res != nil {
+		res.Snapshot = msg
+	}
+	return res, err
+}
+
+// setCurrent points /opt/NAME/current at version (atomically).
+func (l *Layout) setCurrent(name, version string) error {
+	cur := filepath.Join(l.Opt, name, "current")
+	tmp := cur + ".new"
+	os.Remove(tmp)
+	if err := os.Symlink(version, tmp); err != nil {
+		return err
+	}
+	return os.Rename(tmp, cur)
+}
+
+// Package describes one entry of /opt.
+type Package struct {
+	Name     string
+	Script   bool
+	Managed  bool // has a current link (or is a script)
+	Current  string
+	Versions []string
+	Links    int // recorded links (-1: none recorded)
+}
+
+// List returns the packages and scripts in /opt, sorted by name.
+func (l *Layout) List() ([]Package, error) {
+	ents, err := os.ReadDir(l.Opt)
+	if err != nil {
+		return nil, err
+	}
+	var out []Package
+	links := func(name string) int {
+		r, err := l.Recorded(name)
+		if err != nil {
+			return -1
+		}
+		return len(r)
+	}
+	for _, e := range ents {
+		name := e.Name()
+		dir := filepath.Join(l.Opt, name)
+		if name == "scripts" || !isDir(dir) || strings.HasPrefix(name, ".") {
+			continue
+		}
+		p := Package{Name: name, Links: -1}
+		if cur, err := os.Readlink(filepath.Join(dir, "current")); err == nil {
+			p.Managed, p.Current = true, cur
+			vs, _ := os.ReadDir(dir)
+			for _, v := range vs {
+				if v.Name() != "current" && isDir(filepath.Join(dir, v.Name())) {
+					p.Versions = append(p.Versions, v.Name())
+				}
+			}
+			if ValidName(name) {
+				p.Links = links(name)
+			}
+		}
+		out = append(out, p)
+	}
+	scripts, _ := os.ReadDir(filepath.Join(l.Opt, "scripts"))
+	for _, e := range scripts {
+		if isDir(filepath.Join(l.Opt, "scripts", e.Name())) && ValidName(e.Name()) {
+			out = append(out, Package{Name: e.Name(), Script: true, Managed: true, Links: links(e.Name())})
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].Script != out[j].Script {
+			return !out[i].Script
+		}
+		return out[i].Name < out[j].Name
+	})
+	return out, nil
+}
+
+// Owner returns the package or script a linked path belongs to.
+func (l *Layout) Owner(p string) (name string, script bool, err error) {
+	t, err := os.Readlink(p)
+	if err != nil {
+		return "", false, fmt.Errorf("%s is not a symlink", p)
+	}
+	if !path.IsAbs(t) {
+		t = filepath.Join(filepath.Dir(p), t)
+	}
+	if rest, ok := strings.CutPrefix(t, filepath.Join(l.Opt, "scripts")+"/"); ok {
+		return strings.SplitN(rest, "/", 2)[0], true, nil
+	}
+	if rest, ok := strings.CutPrefix(t, l.Opt+"/"); ok {
+		return strings.SplitN(rest, "/", 2)[0], false, nil
+	}
+	return "", false, fmt.Errorf("%s does not point into %s", p, l.Opt)
+}
+
+// Problem is one inconsistency found by Check.
+type Problem struct {
+	Kind   string // broken, not-linked, missing-link
+	Path   string
+	Detail string
+}
+
+func (p Problem) String() string {
+	switch p.Kind {
+	case "broken":
+		return fmt.Sprintf("broken: %s -> %s", p.Path, p.Detail)
+	case "not-linked":
+		return fmt.Sprintf("not linked: %s (lpm opt link %s)", p.Path, p.Path)
+	default:
+		return fmt.Sprintf("missing link: %s (%s)", p.Path, p.Detail)
+	}
+}
+
+// Check finds broken links into /opt, packages without recorded links, and
+// recorded links that disappeared.
+func (l *Layout) Check() ([]Problem, error) {
+	var probs []Problem
+	for _, dir := range append([]string{l.Local}, l.CheckDirs...) {
+		if !isDir(dir) {
+			continue
+		}
+		dev := deviceOf(dir)
+		filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return nil
+			}
+			if d.IsDir() && p != dir && deviceOf(p) != dev {
+				return fs.SkipDir
+			}
+			if d.Type()&fs.ModeSymlink == 0 {
+				return nil
+			}
+			t, err := os.Readlink(p)
+			if err != nil || !strings.HasPrefix(t, l.Opt+"/") {
+				return nil
+			}
+			if _, err := os.Stat(p); err != nil {
+				probs = append(probs, Problem{"broken", p, t})
+			}
+			return nil
+		})
+	}
+	pkgs, err := l.List()
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+	for _, p := range pkgs {
+		if p.Managed && p.Links < 0 {
+			probs = append(probs, Problem{"not-linked", p.Name, ""})
+		}
+	}
+	records, _ := filepath.Glob(filepath.Join(l.DB, "*.links"))
+	sort.Strings(records)
+	for _, r := range records {
+		name := strings.TrimSuffix(filepath.Base(r), ".links")
+		targets, err := l.Recorded(name)
+		if err != nil {
+			continue
+		}
+		for _, t := range targets {
+			if fi, err := os.Lstat(t); err != nil || fi.Mode()&fs.ModeSymlink == 0 {
+				probs = append(probs, Problem{"missing-link", t, filepath.Base(r)})
+			}
+		}
+	}
+	return probs, nil
+}
+
+func isDir(p string) bool {
+	fi, err := os.Stat(p)
+	return err == nil && fi.IsDir()
+}
+
+func fileExists(p string) bool {
+	_, err := os.Stat(p)
+	return err == nil
+}
+
+// deviceOf returns the device a path is on (to stay on one filesystem, like find -xdev).
+func deviceOf(p string) uint64 {
+	var st syscall.Stat_t
+	if err := syscall.Lstat(p, &st); err != nil {
+		return 0
+	}
+	return uint64(st.Dev)
+}
