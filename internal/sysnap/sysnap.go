@@ -76,6 +76,8 @@ func Detect(o Options) *Manager {
 		m.Reason = "turned off by LPM_NOSNAP=1"
 	case !btrfs.IsSubvolume(m.Root):
 		m.Reason = m.Root + " is not a btrfs subvolume"
+	case BootedCopy("/proc", m.Root):
+		m.Reason = "the system runs from a snapshot (" + BootName + "); boot the normal entry to take snapshots"
 	case executable(m.snapTool):
 		m.Kind, m.Reason = Snap, m.snapTool+": LFS snapshot tool, snapshots in the GRUB menu"
 	case lookPath("snapper") && fileExists("/etc/snapper/configs/root"):
