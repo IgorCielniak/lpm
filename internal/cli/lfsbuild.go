@@ -361,7 +361,14 @@ func (a *App) buildOnLFS(r *forge.Ref, info *forge.Repo, rel *forge.Release) err
 		return fmt.Errorf("%s is already installed (lpm opt switch %s %s makes it current)", prefix, name, ver)
 	}
 	pcPath, libPath := lfsSearchPaths()
-	missing := missingTools(plan.Tools, filepath.Join(srcDir, ov.Subdir))
+	tools := plan.Tools
+	if ov.Steps != "" && ov.System == "" {
+		// explicit steps without a system: the detected build system's tools
+		// (node for a package.json, cargo for a Cargo.toml…) may not be used
+		// at all; require the basics and what the override lists in tools
+		tools = append([]string{"cc", "make", "pkgconf"}, ov.Tools...)
+	}
+	missing := missingTools(tools, filepath.Join(srcDir, ov.Subdir))
 	missingPC := missingPkgConfig(plan.PkgConfig, pcPath)
 	if !ui.Quiet {
 		fmt.Printf("%s %s %s\n", ui.Bold(r.Key()), ui.Green(version), ui.Dim("(native build on Linux From Scratch)"))
@@ -446,6 +453,13 @@ func (a *App) buildOnLFS(r *forge.Ref, info *forge.Repo, rel *forge.Release) err
 		}
 		return fmt.Errorf("the build installed files outside %s, /etc and /var (it may ignore PREFIX; fix the steps in %s):\n  %s\n(tree kept at %s)",
 			prefix, userOverride, strings.Join(stray, "\n  "), srcDir)
+	}
+	// libraries in lib64 would install fine but never be linked into
+	// /usr/local/lib (optlink links PREFIX/lib): stop with the fix instead
+	if fi, err := os.Stat(filepath.Join(staged, "lib64")); err == nil && fi.IsDir() {
+		return fmt.Errorf("the build installed into %s/lib64, which optlink does not link: pass the library directory "+
+			"in the steps (meson --libdir=lib, cmake -DCMAKE_INSTALL_LIBDIR=lib, configure --libdir=$PREFIX/lib; $LPM_LIBDIR is \"lib\")\n(tree kept at %s)",
+			prefix, srcDir)
 	}
 	infoText := fmt.Sprintf("built by lpm build --native on %s\norigin   %s\nref      %s\nsystem   %s\nbuilt as %s\n",
 		time.Now().Format(time.RFC3339), r.Key(), version, plan.System, bu.name)
