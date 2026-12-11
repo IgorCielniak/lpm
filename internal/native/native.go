@@ -198,6 +198,9 @@ func Detect(termux bool) *Detection {
 		if v == "none" {
 			return &Detection{Reason: "disabled by LPM_NATIVE=none"}
 		}
+		if v == "lfs" { // tests: behave as on Linux From Scratch
+			return &Detection{LFS: true, OS: ReadOSRelease(""), Reason: "LPM_NATIVE=lfs"}
+		}
 		if m := managers[v]; m != nil {
 			return &Detection{Manager: m, Reason: "LPM_NATIVE"}
 		}

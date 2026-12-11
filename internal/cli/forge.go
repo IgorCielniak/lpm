@@ -445,7 +445,14 @@ func (a *App) removeProgram(key string) error {
 
 // ---------------------------------------------------------------- source builds
 
-const buildRoot = "/var/tmp/lpm-build"
+// buildRoot holds the temporary build trees (removed after each build unless
+// --keep-build); LPM_BUILD_ROOT moves it (tests).
+var buildRoot = func() string {
+	if d := os.Getenv("LPM_BUILD_ROOT"); d != "" {
+		return d
+	}
+	return "/var/tmp/lpm-build"
+}()
 
 func (a *App) buildFromSource(r *forge.Ref, info *forge.Repo, rel *forge.Release) error {
 	if a.Opts.Bool("native") && a.Native().LFS {

@@ -1,0 +1,151 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"os/user"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/IgorCielniak/lpm/internal/forge"
+	"github.com/IgorCielniak/lpm/internal/recipe"
+	"github.com/IgorCielniak/lpm/internal/ui"
+)
+
+// Git recipes that track an upstream branch (recipe.toml: upstream, track).
+// lpm upgrade asks upstream for the branch's commit and reports a newer one;
+// lpm upgrade --builds fetches it into the recipe's git mirror (usually a bare
+// repository in /sources), points the recipe at it and builds it into
+// /opt/NAME/NEWVERSION, which becomes current. The previous version stays.
+
+// recipeGit runs git in a recipe's mirror as the mirror's owner, so root
+// never runs git (hooks, config) in a repository a user can change.
+func recipeGit(ctx context.Context, dir string, args ...string) (string, error) {
+	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
+	env := []string{"PATH=" + os.Getenv("PATH"), "LANG=C", "GIT_TERMINAL_PROMPT=0"}
+	home := os.Getenv("HOME")
+	if os.Geteuid() == 0 {
+		var st syscall.Stat_t
+		if err := syscall.Stat(dir, &st); err != nil {
+			return "", err
+		}
+		if st.Uid != 0 {
+			cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: st.Uid, Gid: st.Gid}}
+			home = "/"
+			if u, err := user.LookupId(strconv.Itoa(int(st.Uid))); err == nil {
+				home = u.HomeDir
+			}
+		}
+	}
+	cmd.Env = append(env, "HOME="+home)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return "", fmt.Errorf("git %s: %v: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
+// upstreamCommit asks upstream for the commit at the tip of branch.
+func upstreamCommit(ctx context.Context, upstream, branch string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "git", "ls-remote", "--", upstream, "refs/heads/"+branch)
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+	out, err := cmd.Output()
+	if err != nil {
+		return "", fmt.Errorf("git ls-remote %s: %v", upstream, err)
+	}
+	f := strings.Fields(string(out))
+	if len(f) < 2 || !recipe.IsCommit(f[0]) {
+		return "", fmt.Errorf("%s has no branch %s", upstream, branch)
+	}
+	return f[0], nil
+}
+
+// upgradeTrackedRecipe reports or (rebuild) builds a newer upstream commit of
+// a tracked git recipe whose current version is installed as /opt/NAME/cur.
+func (a *App) upgradeTrackedRecipe(name, cur string, rec *recipe.Recipe, rebuild bool) {
+	if _, held := a.Global.Holds["opt:"+name]; held {
+		ui.Info("%s: held at %s", name, cur)
+		return
+	}
+	next, err := upstreamCommit(a.Ctx, rec.Upstream, rec.Track)
+	if err != nil {
+		ui.Warn("%s: %v", name, err)
+		return
+	}
+	if next == rec.Commit {
+		a.Env.Logf("%s: %s is the newest commit on %s", name, rec.Commit[:8], rec.Track)
+		return
+	}
+	named := contains(a.Opts.Pos, name) || contains(a.Opts.Pos, "opt:"+name)
+	if !rebuild || (rec.Upgrade == "manual" && !named) {
+		how := "sudo lpm upgrade --builds " + name
+		if rec.Upgrade == "manual" {
+			how += "; recipe upgrade = \"manual\": rebuilt only when named"
+		}
+		ui.Info("%s (/opt build from a recipe, follows %s): %s → %s (%s)", name, rec.Track, rec.Commit[:8], next[:8], how)
+		return
+	}
+	if err := a.buildTrackedRecipe(name, cur, rec, next); err != nil {
+		ui.Error("%s: %v", name, err)
+	}
+}
+
+func (a *App) buildTrackedRecipe(name, cur string, rec *recipe.Recipe, next string) error {
+	if os.Geteuid() != 0 && os.Getenv("LPM_OPT_ROOT") == "" {
+		return errors.New("building into /opt needs root (sudo lpm upgrade --builds …)")
+	}
+	ctx, cancel := context.WithTimeout(a.Ctx, 2*time.Hour)
+	defer cancel()
+	fetch := []string{"fetch", "-q", "--no-tags"}
+	if sh, _ := recipeGit(ctx, rec.Git, "rev-parse", "--is-shallow-repository"); sh == "true" {
+		fetch = append(fetch, "--depth", "1")
+	}
+	ui.Info("%s: fetching %s %s into %s", name, rec.Upstream, rec.Track, rec.Git)
+	if _, err := recipeGit(ctx, rec.Git, append(fetch, "--", rec.Upstream, "+refs/heads/"+rec.Track+":refs/heads/"+rec.Track)...); err != nil {
+		return err
+	}
+	got, err := recipeGit(ctx, rec.Git, "rev-parse", "--verify", "refs/heads/"+rec.Track+"^{commit}")
+	if err != nil {
+		return err
+	}
+	if got != next { // the branch moved between ls-remote and fetch: build what was fetched
+		next = got
+	}
+	date, err := recipeGit(ctx, rec.Git, "log", "-1", "--format=%cd", "--date=format:%Y%m%d", next)
+	if err != nil {
+		return err
+	}
+	ver := recipe.NextVersion(rec.Version, rec.Commit, next, date)
+	what := next[:8]
+	if n, err := recipeGit(ctx, rec.Git, "rev-list", "--count", rec.Commit+".."+next); err == nil {
+		what += " (" + n + " new commits)"
+	}
+	ui.Info("%s: building %s %s, was %s", name, ver, what, cur)
+	prevVer, prevCommit := rec.Version, rec.Commit
+	if err := rec.SetCommit(next, ver); err != nil {
+		return err
+	}
+	r, ok := forge.Parse("recipe:" + name)
+	if !ok {
+		return fmt.Errorf("recipe:%s: not a build spec", name)
+	}
+	a.Opts.Bools["native"], a.Opts.Bools["build"] = true, true
+	if err := a.installForge(r); err != nil {
+		if rerr := rec.RestorePrev(); rerr != nil {
+			ui.Warn("%s: restoring the recipe: %v (the previous one is recipe.toml.prev)", name, rerr)
+		} else {
+			ui.Info("%s: the recipe points at %s (%s) again", name, prevVer, prevCommit[:8])
+		}
+		return err
+	}
+	ui.Info("%s: the previous version stays in /opt/%s/%s (`lpm opt switch %s %s` goes back, `lpm opt remove %s %s` deletes it)",
+		name, name, cur, name, cur, name, cur)
+	return nil
+}

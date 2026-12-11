@@ -327,7 +327,15 @@ func cmdUpgrade(a *App) error {
 			}
 		}
 	}
-	if !a.Opts.Bool("native-only") {
+	// lpm upgrade NAME… where every NAME is an /opt package (opt:NAME, or a
+	// package in /opt on LFS) concerns only /opt builds, not package sources
+	optOnly := len(a.Opts.Pos) > 0
+	for _, n := range a.Opts.Pos {
+		if _, ok := a.optPackage(n); !ok {
+			optOnly = false
+		}
+	}
+	if !a.Opts.Bool("native-only") && !optOnly {
 		stores, err := a.existingStores()
 		if err != nil {
 			return err
