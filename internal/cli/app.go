@@ -26,6 +26,7 @@ import (
 	"github.com/IgorCielniak/lpm/internal/native"
 	"github.com/IgorCielniak/lpm/internal/pkg"
 	"github.com/IgorCielniak/lpm/internal/runtime"
+	"github.com/IgorCielniak/lpm/internal/sysnap"
 	"github.com/IgorCielniak/lpm/internal/trace"
 	"github.com/IgorCielniak/lpm/internal/ui"
 )
@@ -47,6 +48,7 @@ type App struct {
 	nativeSumT bool
 	lock       *db.Lock
 	indexes    map[string]*pkg.Index
+	snaps      *sysnap.Manager
 }
 
 // Flags are parsed command-line options.
@@ -294,7 +296,8 @@ func (a *App) nativeRunner() (*native.Runner, error) {
 	if d.Manager == nil {
 		return nil, fmt.Errorf("no native package manager detected (%s)", d.Reason)
 	}
-	return &native.Runner{M: d.Manager, Escalate: a.Cfg.Settings.Escalate, Yes: ui.Yes, DryRun: a.Opts.Bool("dry-run", "n")}, nil
+	return &native.Runner{M: d.Manager, Escalate: a.Cfg.Settings.Escalate, Yes: ui.Yes, DryRun: a.Opts.Bool("dry-run", "n"),
+		Before: func(action string) { showSnapshot(a.Snapshots().Before("native-" + action)) }}, nil
 }
 
 // Index loads the cached index of a source.

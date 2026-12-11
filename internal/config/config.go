@@ -50,6 +50,9 @@ type Settings struct {
 	Timeout        string // connect / response / stall timeout ("30s"); "" = built-in
 	Retries        int    // download retries per URL
 	AutoUpdateAge  string // refresh indexes older than this before install/upgrade ("24h", "7d"); "" = off
+	Snapshots      string // auto | off: btrfs snapshot of / before changes to the host
+	SnapshotDir    string // where lpm's own snapshots go; "" = /.lpm-snapshots
+	SnapshotKeep   int    // lpm's own snapshots kept (older ones are deleted)
 }
 
 // Route holds user overrides for native/foreign routing.
@@ -112,7 +115,8 @@ func (c *Config) ApplyLocations() {
 // DefaultSettings returns built-in settings.
 func DefaultSettings() Settings {
 	return Settings{Runtime: "auto", NativeFallback: true, PreferNative: true, SearchNative: true, Color: "auto",
-		Parallel: 6, ExportDesktop: true, Escalate: "auto", ExportMode: "shim", Retries: 3}
+		Parallel: 6, ExportDesktop: true, Escalate: "auto", ExportMode: "shim", Retries: 3,
+		Snapshots: "auto", SnapshotKeep: 10}
 }
 
 func (c *Config) parse(src string) error {
@@ -139,6 +143,9 @@ func (c *Config) parse(src string) error {
 		getStr(s, "timeout", &c.Settings.Timeout)
 		getInt(s, "retries", &c.Settings.Retries)
 		getStr(s, "auto_update_age", &c.Settings.AutoUpdateAge)
+		getStr(s, "snapshots", &c.Settings.Snapshots)
+		getStr(s, "snapshot_dir", &c.Settings.SnapshotDir)
+		getInt(s, "snapshot_keep", &c.Settings.SnapshotKeep)
 		if err := checkSettings(&c.Settings); err != nil {
 			return err
 		}
@@ -202,6 +209,9 @@ func (c *Config) Save() error {
 	fmt.Fprintf(&b, "timeout = %s             # connect/response/stall timeout, e.g. \"20s\"; empty = built-in\n", tomlString(c.Settings.Timeout))
 	fmt.Fprintf(&b, "retries = %d               # download retries per URL\n", c.Settings.Retries)
 	fmt.Fprintf(&b, "auto_update_age = %s     # refresh indexes older than this before install/upgrade (\"24h\", \"7d\"); empty = off\n", tomlString(c.Settings.AutoUpdateAge))
+	fmt.Fprintf(&b, "snapshots = %s         # auto | off: btrfs snapshot of / before changes to the host\n", tomlString(c.Settings.Snapshots))
+	fmt.Fprintf(&b, "snapshot_dir = %s        # lpm's own snapshots; empty = /.lpm-snapshots (snap(1) or snapper are used when installed)\n", tomlString(c.Settings.SnapshotDir))
+	fmt.Fprintf(&b, "snapshot_keep = %d         # lpm's own snapshots kept\n", c.Settings.SnapshotKeep)
 	b.WriteString("\n[route]\n")
 	fmt.Fprintf(&b, "force_native = %s\n", tomlList(c.Route.ForceNative))
 	fmt.Fprintf(&b, "force_foreign = %s\n", tomlList(c.Route.ForceForeign))

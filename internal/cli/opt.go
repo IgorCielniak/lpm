@@ -40,7 +40,7 @@ func cmdOpt(a *App) error {
 	if len(pos) == 0 {
 		return errors.New("usage: lpm opt <list|plan|link|unlink|switch|files|owner|check> [args]")
 	}
-	l := optstore.Default()
+	l := a.optLayout()
 	sub, args := pos[0], pos[1:]
 	need := func(n int, usage string) error {
 		if len(args) != n {
