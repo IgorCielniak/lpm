@@ -1,0 +1,125 @@
+package e2e
+
+import (
+	"crypto/sha256"
+	"crypto/sha512"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+)
+
+// TestUpgradeGentooVerified: checksums = "gentoo:CAT/PN" verifies a new release
+// against Gentoo's Manifest (SHA512 + size, any file name): lpm upgrade --builds
+// waits (downloading nothing) until Gentoo lists the release, then builds it;
+// a release whose file differs from Gentoo's is refused.
+func TestUpgradeGentooVerified(t *testing.T) {
+	for _, tool := range []string{"tar", "cc", "make", "pkg-config"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skipf("needs %s", tool)
+		}
+	}
+	var mu sync.Mutex
+	files := map[string][]byte{}
+	manifest := ""
+	latest := "1.0"
+	downloads := 0
+	dist := func(name string, b []byte) string {
+		s := sha512.Sum512(b)
+		return fmt.Sprintf("DIST %s %d BLAKE2B 00 SHA512 %s\n", name, len(b), hex.EncodeToString(s[:]))
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		switch {
+		case r.URL.Path == "/gentoo/app-misc/tool/Manifest":
+			w.Write([]byte(manifest))
+		case r.URL.Path == "/product-details.json":
+			json.NewEncoder(w).Encode(map[string]string{"LATEST_FIREFOX_VERSION": latest})
+		default:
+			if b, ok := files[r.URL.Path]; ok {
+				downloads++
+				w.Write(b)
+				return
+			}
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	e := newEnv(t, "LPM_GENTOO_REPO="+srv.URL+"/gentoo", "LPM_MOZILLA_PRODUCT_DETAILS="+srv.URL+"/product-details.json")
+	osr := filepath.Join(e.Root, "os-release")
+	os.WriteFile(osr, []byte("ID=lfs\nNAME=\"Linux From Scratch\"\n"), 0o644)
+	sys := filepath.Join(e.Root, "sys")
+	e.vars = append(e.vars, "LPM_OS_RELEASE="+osr, "LPM_NATIVE=lfs", "LPM_OPT_ROOT="+sys, "LPM_BUILD_ROOT="+filepath.Join(e.Root, "build"))
+
+	sources := filepath.Join(e.Root, "sources")
+	os.MkdirAll(sources, 0o755)
+	t10 := tgz(t, "tool-1.0", map[string]string{"version": "1.0\n"})
+	t11 := tgz(t, "tool-1.1", map[string]string{"version": "1.1\n"})
+	t12 := tgz(t, "tool-1.2", map[string]string{"version": "1.2\n"})
+	mu.Lock()
+	files["/dl/tool-1.1.tar.gz"], files["/dl/tool-1.2.tar.gz"] = t11, t12
+	manifest = dist("tool-1.0.tar.gz", t10)
+	mu.Unlock()
+	os.WriteFile(filepath.Join(sources, "tool-1.0.tar.gz"), t10, 0o644)
+	s0 := sha256.Sum256(t10)
+	rdir := filepath.Join(e.Root, "etc", "recipes", "tool")
+	os.MkdirAll(rdir, 0o755)
+	recipeFile := filepath.Join(rdir, "recipe.toml")
+	os.WriteFile(recipeFile, []byte(`version = "1.0"
+source = "`+srv.URL+`/dl/tool-1.0.tar.gz"
+sha256 = "`+hex.EncodeToString(s0[:])+`"
+cache = "`+filepath.Join(sources, "tool-1.0.tar.gz")+`"
+upstream = "mozilla:firefox"
+checksums = "gentoo:app-misc/tool"
+`), 0o644)
+	os.WriteFile(filepath.Join(rdir, "build.toml"), []byte(`steps = """
+v=$(cat version)
+mkdir -p $DESTDIR$PREFIX/bin
+printf '#!/bin/sh\necho %s\n' "$v" > $DESTDIR$PREFIX/bin/tool
+chmod 755 $DESTDIR$PREFIX/bin/tool
+"""
+`), 0o644)
+	read := func() string { b, _ := os.ReadFile(recipeFile); return string(b) }
+	current := func() string { l, _ := os.Readlink(filepath.Join(sys, "opt", "tool", "current")); return l }
+	e.run("build", "--native", "recipe:tool", "-y")
+
+	// released, but Gentoo does not list it yet: wait, download nothing
+	mu.Lock()
+	latest = "1.1"
+	mu.Unlock()
+	out := e.run("upgrade", "--no-native", "--builds", "-y")
+	mustContain(t, out, "waiting for Gentoo")
+	if current() != "1.0" || downloads != 0 {
+		t.Fatalf("built or downloaded before Gentoo listed it (current %q, %d downloads):\n%s", current(), downloads, out)
+	}
+	// Gentoo lists it (under its own file name): built
+	mu.Lock()
+	manifest += dist("tool-1.1-renamed.tar.gz", t11)
+	mu.Unlock()
+	out = e.run("upgrade", "--no-native", "--builds", "-y")
+	mustContain(t, out, "Gentoo's Manifest for app-misc/tool")
+	if current() != "1.1" || !strings.Contains(read(), `version = "1.1"`) {
+		t.Fatalf("not built after Gentoo listed it (current %q):\n%s", current(), out)
+	}
+	// Gentoo lists 1.2 with other contents: refused, nothing changes
+	mu.Lock()
+	latest = "1.2"
+	manifest += dist("tool-1.2.tar.gz", []byte("what Gentoo saw"))
+	mu.Unlock()
+	out, _ = e.try("upgrade", "--no-native", "--builds", "-y")
+	if current() != "1.1" || !strings.Contains(read(), `version = "1.1"`) {
+		t.Fatalf("a file Gentoo does not know was built (current %q):\n%s", current(), out)
+	}
+	mustContain(t, out, "no file with this SHA512")
+	if _, err := os.Stat(filepath.Join(sources, "tool-1.2.tar.gz")); err == nil {
+		t.Fatal("the refused download was kept")
+	}
+}
