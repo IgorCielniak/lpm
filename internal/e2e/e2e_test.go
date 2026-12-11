@@ -12,6 +12,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/IgorCielniak/lpm/internal/btrfs"
 )
 
 var (
@@ -106,6 +108,7 @@ type env struct {
 
 func newEnv(t *testing.T, extra ...string) *env {
 	root := t.TempDir()
+	t.Cleanup(func() { btrfs.RemoveAll(root) }) // generation snapshots are read-only
 	e := &env{t: t, Root: root, Home: filepath.Join(root, "home")}
 	os.MkdirAll(e.Home, 0o755)
 	e.vars = append([]string{

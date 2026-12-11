@@ -30,6 +30,8 @@ const (
 	iocSnapDestroyV2  = 0x5000943f
 	// _IOW(0x94, 15, struct btrfs_ioctl_vol_args) with sizeof == 4096 (kernels before 5.7)
 	iocSnapDestroy = 0x5000940f
+	// _IOR(0x94, 31, struct btrfs_ioctl_fs_info_args) with sizeof == 1024
+	iocFsInfo = 0x8400941f
 	// _IOR/_IOW(0x94, 25/26, __u64)
 	iocSubvolGetflags = 0x80089419
 	iocSubvolSetflags = 0x4008941a
@@ -60,6 +62,21 @@ func init() {
 func IsBtrfs(path string) bool {
 	var st unix.Statfs_t
 	return unix.Statfs(path, &st) == nil && uint32(st.Type) == superMagic
+}
+
+// FSID returns the UUID of the btrfs filesystem holding path. Unlike st_dev,
+// which differs between subvolumes, it is the same for the whole filesystem.
+func FSID(path string) (string, error) {
+	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
+	if err != nil {
+		return "", err
+	}
+	defer unix.Close(fd)
+	var args [1024]byte // struct btrfs_ioctl_fs_info_args: max_id, num_devices, fsid[16], …
+	if err := ioctl(fd, iocFsInfo, unsafe.Pointer(&args[0])); err != nil {
+		return "", &os.PathError{Op: "btrfs fs info", Path: path, Err: err}
+	}
+	return fmt.Sprintf("%x", args[16:32]), nil
 }
 
 // IsSubvolume reports whether path is the root of a btrfs subvolume.
@@ -222,6 +239,12 @@ func deleteOne(path string) error {
 			return &os.PathError{Op: "btrfs delete", Path: path, Err: err}
 		}
 	}
+	filepath.Walk(path, func(p string, fi os.FileInfo, err error) error {
+		if err == nil && fi.IsDir() && fi.Mode().Perm()&0o700 != 0o700 {
+			os.Chmod(p, fi.Mode().Perm()|0o700) // packages ship read-only dirs
+		}
+		return nil
+	})
 	if rerr := os.RemoveAll(path); rerr != nil {
 		return fmt.Errorf("btrfs delete %s: %v (and removing its files: %v)", path, err, rerr)
 	}

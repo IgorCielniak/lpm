@@ -13,6 +13,7 @@ import (
 
 	"github.com/IgorCielniak/lpm/internal/archive"
 	"github.com/IgorCielniak/lpm/internal/backend"
+	"github.com/IgorCielniak/lpm/internal/btrfs"
 	"github.com/IgorCielniak/lpm/internal/config"
 	"github.com/IgorCielniak/lpm/internal/fetch"
 	"github.com/IgorCielniak/lpm/internal/pkg"
@@ -56,7 +57,9 @@ type fixture struct {
 }
 
 func newFixture(t *testing.T) *fixture {
-	t.Setenv("LPM_ROOT", t.TempDir())
+	root := t.TempDir()
+	t.Setenv("LPM_ROOT", root)
+	t.Cleanup(func() { btrfs.RemoveAll(root) }) // generation snapshots are read-only
 	p := config.DefaultPaths()
 	p.Ensure()
 	fc := fetch.New()

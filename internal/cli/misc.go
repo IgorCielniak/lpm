@@ -33,8 +33,13 @@ func init() {
 		help: "Show or edit package sources", run: cmdSources})
 	register(&command{name: "rollback", lock: true, args: "<source> [--to N]",
 		help: "Return a store to its previous generation (packages come from the download cache)", run: cmdRollback})
-	register(&command{name: "generations", aliases: []string{"gens"}, args: "<source>",
-		help: "List saved generations of a store", run: cmdGenerations})
+	register(&command{name: "generations", aliases: []string{"gens"}, lock: true, args: "<source> [--convert]",
+		help: "List saved generations of a store\n\n" +
+			"On btrfs a store root is a subvolume and every generation keeps a read-only snapshot of\n" +
+			"it (marked \"snapshot\"): rolling back to one swaps the trees instantly, without the\n" +
+			"package cache. Stores created before lpm did this are converted with --convert (a copy\n" +
+			"with reflinks; earlier generations get no snapshot). LPM_STORE_SUBVOLUMES=0 turns it off.",
+		run: cmdGenerations})
 	register(&command{name: "repair", lock: true, args: "<source> [--scripts]",
 		help: "Re-extract every package of a store (after an interrupted transaction or damaged files)\n\nPackages come from the cache or are downloaded again. Maintainer scripts are not re-run unless --scripts is given.",
 		run:  cmdRepair})
@@ -352,6 +357,21 @@ func cmdGenerations(a *App) error {
 	if err != nil {
 		return err
 	}
+	if a.Opts.Bool("convert") {
+		if st.Subvolume() {
+			ui.Info("%s: the store root is already a btrfs subvolume", s.Name)
+			return nil
+		}
+		if err := st.ConvertToSubvolume(); err != nil {
+			return err
+		}
+		ui.Info("%s: the store root is now a btrfs subvolume; generation %d has a snapshot", s.Name, st.State.Generation)
+		return nil
+	}
+	snaps := map[int]bool{}
+	for _, g := range st.SnapshotGenerations() {
+		snaps[g] = true
+	}
 	for _, g := range st.Generations() {
 		gs, err := st.LoadGeneration(g)
 		if err != nil {
@@ -368,7 +388,11 @@ func cmdGenerations(a *App) error {
 		if g == st.State.Generation {
 			cur = ui.Green(" (current)")
 		}
-		fmt.Printf("%4d%s  %d packages  %s\n", g, cur, len(gs.Packages), ui.Dim(strings.Join(exp, " ")))
+		snap := ""
+		if snaps[g] {
+			snap = ui.Cyan("  snapshot")
+		}
+		fmt.Printf("%4d%s%s  %d packages  %s\n", g, cur, snap, len(gs.Packages), ui.Dim(strings.Join(exp, " ")))
 	}
 	return nil
 }
@@ -397,7 +421,11 @@ func cmdRollback(a *App) error {
 		ui.Info("generation %d has the same packages", target)
 		return nil
 	}
-	fmt.Printf("Rolling %s back to generation %d:\n", s.Name, target)
+	how := "packages from the cache"
+	if st.CanRestore(target) {
+		how = "btrfs snapshot, instant"
+	}
+	fmt.Printf("Rolling %s back to generation %d (%s):\n", s.Name, target, how)
 	for _, p := range plan.Install {
 		fmt.Printf("  %s %s %s\n", ui.Green("install"), p.Name, p.Version)
 	}
@@ -410,9 +438,14 @@ func cmdRollback(a *App) error {
 	return a.applyRollback(st, plan, "rollback")
 }
 
+// dirSize adds up regular files, leaving out store generation snapshots
+// (generations/N.root), which share their data with the store.
 func dirSize(p string) int64 {
 	var n int64
-	filepath.Walk(p, func(_ string, fi os.FileInfo, err error) error {
+	filepath.Walk(p, func(path string, fi os.FileInfo, err error) error {
+		if err == nil && fi.IsDir() && strings.HasSuffix(path, ".root") && filepath.Base(filepath.Dir(path)) == "generations" {
+			return filepath.SkipDir
+		}
 		if err == nil && fi.Mode().IsRegular() {
 			n += fi.Size()
 		}
@@ -434,7 +467,7 @@ func cmdClean(a *App) error {
 		}
 	}
 	ui.Info("freed %s", fetch.HumanSize(freed))
-	ui.Info("note: `lpm rollback` needs cached packages; old generations can no longer be restored")
+	ui.Info("note: `lpm rollback` needs cached packages; old generations without a btrfs snapshot can no longer be restored")
 	return nil
 }
 
