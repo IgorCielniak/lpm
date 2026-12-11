@@ -83,6 +83,14 @@ in the override; package = "name" renames it), and it is installed with apt, so
 'lpm remove NAME' and apt both remove it. 'lpm upgrade --builds' rebuilds it
 when upstream releases. --no-install only writes the package and prints its path.
 
+On Linux From Scratch (os-release ID lfs) --native builds with the host's own
+toolchain and libraries instead (no store, no package manager): PREFIX is
+/opt/NAME/VERSION, meson/cmake/autotools get libdir=lib, pkg-config and the linker
+also search /usr/local and /usr/lib64, and the result is installed into the /opt
+layout and linked into /usr/local (see 'lpm help opt'). Run it as root; under sudo
+the build itself runs as you. Files the build puts in /etc or /var are installed
+when they do not exist yet; anything else outside PREFIX stops the install.
+
 --override creates your override file for the project from a commented template
 (if it does not exist) and opens it in $VISUAL/$EDITOR; nothing is built.
 
@@ -420,6 +428,9 @@ func (a *App) removeProgram(key string) error {
 const buildRoot = "/var/tmp/lpm-build"
 
 func (a *App) buildFromSource(r *forge.Ref, info *forge.Repo, rel *forge.Release) error {
+	if a.Opts.Bool("native") && a.Native().LFS {
+		return a.buildOnLFS(r, info, rel)
+	}
 	c := a.forgeClient()
 	nativeBuild := a.Opts.Bool("native")
 	srcName := a.Opts.Value("in")

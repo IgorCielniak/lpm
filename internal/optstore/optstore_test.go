@@ -293,3 +293,49 @@ func TestValidName(t *testing.T) {
 		}
 	}
 }
+
+func TestInstallAndRollbackOnConflict(t *testing.T) {
+	l, c := newLayout(t)
+	stage := t.TempDir()
+	write(t, filepath.Join(stage, "bin/foo"), "v1")
+	res, err := l.Install("foo", "1.0", stage, false)
+	if err != nil || res.Made != 1 {
+		t.Fatalf("%+v %v", res, err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(l.Local, "bin/foo")); string(b) != "v1" {
+		t.Errorf("bin/foo = %q", b)
+	}
+	if _, err := l.Install("foo", "1.0", stage, false); err == nil {
+		t.Error("installing an existing version: no error")
+	}
+	for _, v := range []string{"", "current", "a/b", "-x"} {
+		if _, err := l.Install("foo", v, stage, false); err == nil {
+			t.Errorf("version %q accepted", v)
+		}
+	}
+	// 2.0 adds bin/bar, which someone else owns: nothing changes
+	write(t, filepath.Join(stage, "bin/bar"), "v2")
+	write(t, filepath.Join(l.Local, "bin/bar"), "not ours")
+	if _, err := l.Install("foo", "2.0", stage, false); err == nil {
+		t.Fatal("conflict not reported")
+	}
+	if cur, _ := os.Readlink(filepath.Join(l.Opt, "foo/current")); cur != "1.0" {
+		t.Errorf("current -> %s after a failed install", cur)
+	}
+	if _, err := os.Stat(filepath.Join(l.Opt, "foo/2.0")); err == nil {
+		t.Error("2.0 left behind")
+	}
+	// a first install that fails leaves no trace
+	write(t, filepath.Join(l.Local, "bin/baz"), "not ours")
+	st2 := t.TempDir()
+	write(t, filepath.Join(st2, "bin/baz"), "x")
+	if _, err := l.Install("baz", "1", st2, false); err == nil {
+		t.Fatal("conflict not reported")
+	}
+	if _, err := os.Lstat(filepath.Join(l.Opt, "baz")); err == nil {
+		t.Error("/opt/baz left behind")
+	}
+	if c.snaps == 0 {
+		t.Error("no snapshot taken")
+	}
+}
