@@ -398,6 +398,19 @@ func (a *App) blfsInstall(b *blfs.Book, p *blfs.Package) error {
 	if _, err := a.Env.Fetch.Fetch(a.Ctx, []string{p.URL}, main, opts); err != nil {
 		return err
 	}
+	if err := checkBuildRoot(); err != nil {
+		return err
+	}
+	bl, err := a.buildLock("blfs-"+name, "blfs:"+p.ID)
+	if err != nil {
+		return err
+	}
+	defer bl.Release()
+	nl, err := a.buildLock("opt-"+name, "/opt/"+name)
+	if err != nil {
+		return err
+	}
+	defer nl.Release()
 	work := filepath.Join(buildRoot, "blfs-"+name)
 	srcDir := filepath.Join(work, "src")
 	os.RemoveAll(work)
@@ -526,7 +539,13 @@ mount --bind "$W" "$T/m$W"
 	if err := os.WriteFile(filepath.Join(staged, "BUILD-INFO"), []byte(info), 0o644); err != nil {
 		return err
 	}
-	// 4. install
+	// 4. install, holding lpm's state lock
+	release, err := a.lockState()
+	if err != nil {
+		keep = true
+		return fmt.Errorf("%w\n(nothing was installed; the tree is kept at %s)", err, work)
+	}
+	defer release()
 	res, err := l.Install(name, ver, staged, true)
 	if err != nil {
 		keep = true

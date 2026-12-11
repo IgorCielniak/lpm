@@ -34,7 +34,7 @@ import (
 )
 
 func init() {
-	register(&command{name: "build", lock: true,
+	register(&command{name: "build",
 		args: "<github:owner/repo[@ref] | gitlab:… | codeberg:… | git+URL[@ref] | ./dir | gentoo:CAT/PN[@VER] | recipe:NAME> [--in SOURCE] [--native [--no-install] [--rebuild]] [--with pkg,…] [--keep-build] [--override] [-y]",
 		help: `Build software from source inside a store
 
@@ -96,6 +96,10 @@ when they do not exist yet; anything else outside PREFIX stops the install.
 A version that is already installed is refused; --rebuild builds it again and
 swaps the new tree in for the old one (atomically on btrfs), relinking it when it
 is the current version (new files linked, links to files it no longer has removed).
+Several builds can run at once (in different terminals): each holds a lock for its
+own build tree and /opt name, and lpm's state lock only while it installs; other
+commands that change state wait for that lock instead of failing. The same build
+twice at once fails at once.
 
 --override creates your override file for the project from a commented template
 (if it does not exist) and opens it in $VISUAL/$EDITOR; nothing is built.
@@ -107,6 +111,13 @@ to a build; 'lpm build' always builds.`,
 				return cmdBuildOverride(a)
 			}
 			a.Opts.Bools["build"] = true
+			// on LFS, --native builds take the state lock only to install
+			// (buildOnLFS), so several builds can run at once
+			if !(a.Opts.Bool("native") && a.Native().LFS) {
+				if _, err := a.lockState(); err != nil {
+					return err
+				}
+			}
 			return cmdForge(a, a.Opts.Pos)
 		}})
 	valueFlags["in"] = true

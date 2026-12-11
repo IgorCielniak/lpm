@@ -2,12 +2,14 @@
 package db
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -168,39 +170,137 @@ func (g *Global) SortedNative() []*NativeRecord {
 	return out
 }
 
-// Lock is an exclusive advisory lock on a file.
+// Lock is an exclusive advisory lock (flock) on a file. The file says who
+// holds it ("PID what"). The kernel drops the lock when the holder exits, so a
+// crashed lpm never leaves a stale lock behind.
 type Lock struct{ f *os.File }
 
-// Acquire takes the lock, waiting up to timeout.
-func Acquire(path string, timeout time.Duration) (*Lock, error) {
+// ErrLocked is returned by TryAcquire when another process holds the lock.
+var ErrLocked = errors.New("locked")
+
+// openLock opens (creating) a lock file that only its owner can open: a lock
+// another user could open, they could also hold (flock needs only a read
+// descriptor), blocking root's lpm. Symlinks are refused, and so is a file
+// owned by someone else.
+func openLock(path string) (*os.File, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return nil, err
 	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o644)
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0o600)
 	if err != nil {
 		return nil, err
 	}
-	deadline := time.Now().Add(timeout)
+	var st syscall.Stat_t
+	if err := syscall.Fstat(int(f.Fd()), &st); err != nil {
+		f.Close()
+		return nil, err
+	}
+	if int(st.Uid) != os.Geteuid() {
+		f.Close()
+		return nil, fmt.Errorf("lock file %s belongs to uid %d, not to you (uid %d): remove it", path, st.Uid, os.Geteuid())
+	}
+	if st.Mode&0o077 != 0 {
+		if err := f.Chmod(0o600); err != nil {
+			f.Close()
+			return nil, err
+		}
+	}
+	return f, nil
+}
+
+func (l *Lock) claim(what string) {
+	l.f.Truncate(0)
+	l.f.WriteAt([]byte(fmt.Sprintf("%d %s\n", os.Getpid(), what)), 0)
+}
+
+// Holder describes who holds the lock at path ("PID what"), "" if unknown.
+func Holder(path string) string {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(b))
+}
+
+// TryAcquire takes the lock if it is free, else returns ErrLocked (with who
+// holds it in the message). what says what the lock is held for.
+func TryAcquire(path, what string) (*Lock, error) {
+	f, err := openLock(path)
+	if err != nil {
+		return nil, err
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		f.Close()
+		if errors.Is(err, syscall.EWOULDBLOCK) {
+			return nil, fmt.Errorf("%w by %s", ErrLocked, firstOr(Holder(path), "another process"))
+		}
+		return nil, err
+	}
+	l := &Lock{f: f}
+	l.claim(what)
+	return l, nil
+}
+
+// Wait takes the lock, waiting while another process holds it: until ctx
+// ends, or for at most timeout when it is not 0. waiting (if not nil) is
+// called once, with who holds it, when the lock is not free at first.
+func Wait(ctx context.Context, path, what string, timeout time.Duration, waiting func(holder string)) (*Lock, error) {
+	f, err := openLock(path)
+	if err != nil {
+		return nil, err
+	}
+	var deadline time.Time
+	if timeout > 0 {
+		deadline = time.Now().Add(timeout)
+	}
+	told := false
 	for {
 		err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
 		if err == nil {
-			f.Truncate(0)
-			fmt.Fprintf(f, "%d\n", os.Getpid())
-			return &Lock{f: f}, nil
+			l := &Lock{f: f}
+			l.claim(what)
+			return l, nil
 		}
-		if time.Now().After(deadline) {
+		if !errors.Is(err, syscall.EWOULDBLOCK) {
 			f.Close()
-			return nil, fmt.Errorf("another lpm process holds %s", path)
+			return nil, err
 		}
-		time.Sleep(200 * time.Millisecond)
+		if !deadline.IsZero() && time.Now().After(deadline) {
+			f.Close()
+			return nil, fmt.Errorf("%s holds %s", firstOr(Holder(path), "another lpm process"), path)
+		}
+		if !told && waiting != nil {
+			waiting(firstOr(Holder(path), "another lpm process"))
+			told = true
+		}
+		select {
+		case <-ctx.Done():
+			f.Close()
+			return nil, ctx.Err()
+		case <-time.After(200 * time.Millisecond):
+		}
 	}
+}
+
+// Acquire takes the lock, waiting up to timeout.
+func Acquire(path string, timeout time.Duration) (*Lock, error) {
+	return Wait(context.Background(), path, "lpm", timeout, nil)
+}
+
+func firstOr(s, def string) string {
+	if s == "" {
+		return def
+	}
+	return s
 }
 
 // Release frees the lock.
 func (l *Lock) Release() {
 	if l != nil && l.f != nil {
+		l.f.Truncate(0)
 		syscall.Flock(int(l.f.Fd()), syscall.LOCK_UN)
 		l.f.Close()
+		l.f = nil
 	}
 }
 

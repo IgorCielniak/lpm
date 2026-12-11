@@ -53,11 +53,14 @@ func cmdOpt(a *App) error {
 		}
 		return nil
 	}
+	// root: for the subcommands that change /opt and /usr/local, which also
+	// take lpm's state lock (an install by lpm build must not run meanwhile)
 	root := func() error {
 		if os.Geteuid() != 0 && os.Getenv("LPM_OPT_ROOT") == "" {
 			return errors.New("lpm opt " + sub + " changes /opt and /usr/local: run it as root")
 		}
-		return nil
+		_, err := a.lockState()
+		return err
 	}
 	switch sub {
 	case "list", "ls":

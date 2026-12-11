@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/IgorCielniak/lpm/internal/build"
+	"github.com/IgorCielniak/lpm/internal/db"
 	"github.com/IgorCielniak/lpm/internal/fetch"
 	"github.com/IgorCielniak/lpm/internal/forge"
 	"github.com/IgorCielniak/lpm/internal/optstore"
@@ -192,6 +193,9 @@ func lfsBuildUser() buildUser {
 func strayFiles(stage, prefix string) ([]string, error) {
 	var stray []string
 	allowed := []string{prefix + "/", "/etc/", "/var/"}
+	// not system files: temporary and runtime directories, and the build tree
+	// itself (steps that add $DESTDIR to a path that already has it)
+	denied := []string{"/var/tmp/", "/var/run/", "/var/lock/", strings.TrimSuffix(buildRoot, "/") + "/"}
 	err := filepath.WalkDir(stage, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -200,6 +204,12 @@ func strayFiles(stage, prefix string) ([]string, error) {
 			return nil
 		}
 		rel := strings.TrimPrefix(p, stage)
+		for _, a := range denied {
+			if strings.HasPrefix(rel, a) {
+				stray = append(stray, rel)
+				return nil
+			}
+		}
 		for _, a := range allowed {
 			if strings.HasPrefix(rel, a) {
 				return nil
@@ -302,7 +312,19 @@ func (a *App) buildOnLFS(r *forge.Ref, info *forge.Repo, rel *forge.Release) err
 		ui.Warn("the build runs as root: no sudo, doas or pkexec user to run it as (only the install needs root)")
 	}
 	// 1. sources
+	// Builds run side by side: each holds a lock for its build tree (and below
+	// one for its /opt name) and takes lpm's state lock only to install.
 	id := strings.NewReplacer("/", "-", ":", "-", "@", "-").Replace(r.Key())
+	if !dry {
+		if err := checkBuildRoot(); err != nil {
+			return err
+		}
+		l, err := a.buildLock("build-"+id, r.Key())
+		if err != nil {
+			return err
+		}
+		defer l.Release()
+	}
 	work := filepath.Join(buildRoot, id)
 	srcDir := filepath.Join(work, "src")
 	os.RemoveAll(work)
@@ -381,6 +403,14 @@ func (a *App) buildOnLFS(r *forge.Ref, info *forge.Repo, rel *forge.Release) err
 		return fmt.Errorf("%q cannot be a name in /opt; set package = \"…\" in %s", name, userOverride)
 	}
 	ver := optVersion(version)
+	if !dry {
+		nl, err := a.buildLock("opt-"+name, "/opt/"+name)
+		if err != nil {
+			cleanup()
+			return err
+		}
+		defer nl.Release()
+	}
 	l := a.optLayout()
 	prefix := filepath.Join(l.Opt, name, ver)
 	rebuild := false
@@ -500,7 +530,16 @@ func (a *App) buildOnLFS(r *forge.Ref, info *forge.Repo, rel *forge.Release) err
 	if err := os.WriteFile(filepath.Join(staged, "BUILD-INFO"), []byte(infoText), 0o644); err != nil {
 		return err
 	}
-	// 5. install into /opt
+	// 5. install into /opt, holding the state lock (other builds wait here
+	// for seconds, not for this build)
+	release, err := a.lockState()
+	if err != nil {
+		return fmt.Errorf("%w\n(the build is kept at %s)", err, work)
+	}
+	defer release()
+	if _, err := os.Lstat(prefix); err != nil && rebuild {
+		rebuild = false // removed while it was building
+	}
 	if rebuild {
 		res, err := l.Reinstall(name, ver, staged, bu.drop)
 		if err != nil {
@@ -528,9 +567,41 @@ func (a *App) buildOnLFS(r *forge.Ref, info *forge.Repo, rel *forge.Release) err
 	if err != nil {
 		return err
 	}
+	release()
 	if len(kept) == 0 {
 		cleanup()
 	}
 	ui.Info("built %s %s in %s → %s", r.Key(), version, time.Since(start).Round(time.Second), prefix)
+	return nil
+}
+
+// buildLock takes the lock locks/NAME.lock without waiting: the same build
+// (or two builds of one /opt package) twice at a time fails at once instead.
+func (a *App) buildLock(name, what string) (*db.Lock, error) {
+	l, err := db.TryAcquire(filepath.Join(a.Cfg.Paths.Data, "locks", name+".lock"), "lpm build "+what)
+	if errors.Is(err, db.ErrLocked) {
+		return nil, fmt.Errorf("%s is already being built: %v", what, err)
+	}
+	return l, err
+}
+
+// checkBuildRoot refuses a build root root did not make: a user who created
+// /var/tmp/lpm-build (world-writable /var/tmp) could change a build tree
+// between the build and root copying it into /opt.
+func checkBuildRoot() error {
+	if os.Geteuid() != 0 {
+		return nil
+	}
+	if err := os.MkdirAll(buildRoot, 0o755); err != nil {
+		return err
+	}
+	fi, err := os.Lstat(buildRoot)
+	if err != nil {
+		return err
+	}
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	if !fi.IsDir() || !ok || st.Uid != 0 || fi.Mode().Perm()&0o022 != 0 {
+		return fmt.Errorf("%s must be a directory owned by root and writable only by root (%s): another user could change what is installed; remove it and build again", buildRoot, fi.Mode())
+	}
 	return nil
 }
