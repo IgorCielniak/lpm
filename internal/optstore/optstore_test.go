@@ -87,7 +87,7 @@ func TestPlanCoversTheLayout(t *testing.T) {
 	L := l.Local
 	want := []string{
 		L + "/bin/foo",
-		L + "/include/foo", L + "/include/foo.h",
+		L + "/include/foo.h", L + "/include/foo/bar.h",
 		L + "/lib/libfoo.so", L + "/lib/libfoo.so.1", L + "/lib/libfoo.so.1.2",
 		L + "/lib/pkgconfig/foo-data.pc", L + "/lib/pkgconfig/foo.pc",
 		L + "/share/applications/foo.desktop",
@@ -378,5 +378,83 @@ func TestRemove(t *testing.T) {
 	}
 	if _, err := l.Remove("foo", ""); err == nil {
 		t.Error("removing a missing package: no error")
+	}
+}
+
+// TestSharedHeaderDirs: two packages put headers into include/X11; an old
+// whole-directory link is split into per-file links (owner's record updated);
+// optlink.skip can name a directory; unlinking prunes emptied header dirs.
+func TestSharedHeaderDirs(t *testing.T) {
+	l, _ := newLayout(t)
+	inc := l.Local + "/include"
+	version(t, l, "xss", "1", "include/X11/extensions/scrnsaver.h", "lib/libXss.so.1")
+	version(t, l, "xp", "1", "include/X11/extensions/Xpresent.h", "lib/libXpresent.so.1")
+
+	// xss linked the old way: include/X11 is one link to its directory
+	os.MkdirAll(inc, 0o755)
+	old := filepath.Join(l.Opt, "xss", "current", "include", "X11")
+	if err := os.Symlink(old, inc+"/X11"); err != nil {
+		t.Fatal(err)
+	}
+	os.MkdirAll(l.Local+"/lib", 0o755)
+	os.Symlink(filepath.Join(l.Opt, "xss", "current", "lib", "libXss.so.1"), l.Local+"/lib/libXss.so.1")
+	if err := l.writeRecord("xss", map[string]bool{inc + "/X11": true, l.Local + "/lib/libXss.so.1": true}); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := l.Link("xp"); err != nil {
+		t.Fatal(err)
+	}
+	if fi, err := os.Lstat(inc + "/X11"); err != nil || !fi.IsDir() {
+		t.Fatalf("include/X11 is still a link: %v", err)
+	}
+	for _, h := range []string{"scrnsaver.h", "Xpresent.h"} {
+		if _, err := os.Stat(inc + "/X11/extensions/" + h); err != nil {
+			t.Errorf("%s not reachable: %v", h, err)
+		}
+	}
+	rec, _ := l.Recorded("xss")
+	if contains(rec, inc+"/X11") || !contains(rec, inc+"/X11/extensions/scrnsaver.h") {
+		t.Errorf("xss record not updated: %v", rec)
+	}
+	if probs, _ := l.Check(); len(probs) != 0 {
+		t.Errorf("check: %v", probs)
+	}
+	// relinking xss (now planned per file) is a no-op
+	if res, err := l.Link("xss"); err != nil || res.Made != 0 {
+		t.Errorf("relink xss: %v %+v", err, res)
+	}
+
+	// unlinking xp keeps xss's header and the directory
+	if _, err := l.Unlink("xp"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(inc + "/X11/extensions/Xpresent.h"); err == nil {
+		t.Error("Xpresent.h link left behind")
+	}
+	if _, err := os.Stat(inc + "/X11/extensions/scrnsaver.h"); err != nil {
+		t.Error("xss header lost")
+	}
+	// unlinking xss empties and prunes include/X11, but not include itself
+	if _, err := l.Unlink("xss"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(inc + "/X11"); err == nil {
+		t.Error("empty include/X11 not pruned")
+	}
+	if !isDir(inc) {
+		t.Error("include itself was removed")
+	}
+
+	// optlink.skip naming a directory skips the files below it
+	write(t, filepath.Join(l.Opt, "xp", "1", "optlink.skip"), "include/X11\n")
+	_, links, skipped, err := l.Plan("xp")
+	if err != nil || len(skipped) != 1 || skipped[0] != "include/X11/extensions/Xpresent.h" {
+		t.Errorf("skip by directory: %v %v", skipped, err)
+	}
+	for _, k := range links {
+		if strings.Contains(k.Rel, "include/") {
+			t.Errorf("skipped header planned: %s", k.Rel)
+		}
 	}
 }
