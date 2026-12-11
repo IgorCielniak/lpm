@@ -20,7 +20,7 @@ import (
 // that lpm build recipe:NAME rebuilds it after the source tree is gone.
 
 func init() {
-	register(&command{name: "recipes", args: "[list] | show NAME | check [NAME...]",
+	register(&command{name: "recipes", args: "[list] | show NAME | check [NAME...] | bump NAME [VERSION] [--unverified] [-n]",
 		help: "Machine recipes: how this machine builds a package, kept for rebuilding it later\n\n" +
 			"A recipe lives in <config>/recipes/NAME (/etc/lpm/recipes/NAME for root): recipe.toml\n" +
 			"says where the source comes from (an archive with its sha256 and an optional local\n" +
@@ -30,11 +30,14 @@ func init() {
 			"  sudo lpm build --native recipe:NAME     (into /opt on Linux From Scratch)\n\n" +
 			"  list         recipes, their version and source\n" +
 			"  show NAME    the recipe, its patches and its build steps\n" +
-			"  check        patches, files and local archive copies present and matching\n\n" +
+			"  check        patches, files and local archive copies present and matching\n" +
+			"  bump NAME [VERSION]  point an archive recipe at a new release (default: the one\n" +
+			"               lpm upgrade reports), after checking the download (see below)\n\n" +
 			"Run as a user, list, show, check and the lpm upgrade report also read the machine's\n" +
 			"recipes in /etc/lpm/recipes (your own ~/.config/lpm/recipes come first).\n\n" +
 			"recipe.toml keys: version, source, sha256, cache, git, commit, patches, files,\n" +
-			"installed, notes, upstream, track, upgrade, and an [extra] table: NAME = [url,\n" +
+			"installed, notes, upstream, track, upgrade, checksums, signature, signing_key, and\n" +
+			"an [extra] table: NAME = [url,\n" +
 			"sha256, cache], unpacked next to the source tree (../NAME from the build steps).\n\n" +
 			"Following upstream (git recipes): upstream = the repository new commits come from,\n" +
 			"track = its branch. git may then be a bare mirror in /sources (git clone --bare;\n" +
@@ -51,8 +54,18 @@ func init() {
 			"\"github:OWNER/REPO\" (gitlab:, codeberg:), \"blfs:ID\" (the BLFS book) or\n" +
 			"\"mozilla:firefox\" (-esr, -beta, -devedition, -nightly: Mozilla's release list) for\n" +
 			"other sources, and reports one newer than the installed version (1.6.12-bt, a\n" +
-			"local revision, counts as newer than 1.6.12). It is never built for you: a new\n" +
-			"release needs a new source and sha256 in recipe.toml.",
+			"local revision, counts as newer than 1.6.12). It is never built for you.\n\n" +
+			"lpm recipes bump NAME [VERSION] moves an archive recipe to a release: the version in\n" +
+			"the source URL and in the cache file name is replaced, the file is downloaded and\n" +
+			"checked, and version, source, sha256 and cache are rewritten (the old file stays as\n" +
+			"recipe.toml.prev). The check comes from the recipe ({version} is filled in):\n" +
+			"  checksums   = \"URL\"   a list of sha256/sha512 lines naming the file (matched on the\n" +
+			"                        longest path suffix of the download URL)\n" +
+			"  signature   = \"URL\"   a detached OpenPGP signature over that list (or over the file)\n" +
+			"  signing_key = \"FPR\"   the signer's fingerprint; the key comes from keys.openpgp.org\n" +
+			"                        and is checked with sqv: a key with another fingerprint fails\n" +
+			"Without checksums or signature, bump refuses unless --unverified (you checked the\n" +
+			"download yourself). On any failure the download is deleted and the recipe is kept.",
 		run: cmdRecipes})
 }
 
@@ -283,6 +296,8 @@ func cmdRecipes(a *App) error {
 			}
 		}
 		return nil
+	case "bump":
+		return a.recipeBump(args)
 	case "check":
 		recs, errs := a.listRecipes()
 		bad := len(errs)
