@@ -167,13 +167,22 @@ func lfsBuildUser() buildUser {
 	if os.Geteuid() != 0 {
 		return u
 	}
-	uid, err1 := strconv.ParseUint(os.Getenv("SUDO_UID"), 10, 32)
-	gid, err2 := strconv.ParseUint(os.Getenv("SUDO_GID"), 10, 32)
-	if err1 != nil || err2 != nil || uid == 0 {
+	// the user who ran sudo, doas or pkexec
+	var su *user.User
+	switch {
+	case os.Getenv("SUDO_UID") != "":
+		su, _ = user.LookupId(os.Getenv("SUDO_UID"))
+	case os.Getenv("DOAS_USER") != "":
+		su, _ = user.Lookup(os.Getenv("DOAS_USER"))
+	case os.Getenv("PKEXEC_UID") != "":
+		su, _ = user.LookupId(os.Getenv("PKEXEC_UID"))
+	}
+	if su == nil {
 		return u
 	}
-	su, err := user.LookupId(strconv.FormatUint(uid, 10))
-	if err != nil {
+	uid, err1 := strconv.ParseUint(su.Uid, 10, 32)
+	gid, err2 := strconv.ParseUint(su.Gid, 10, 32)
+	if err1 != nil || err2 != nil || uid == 0 {
 		return u
 	}
 	return buildUser{uid: uint32(uid), gid: uint32(gid), home: su.HomeDir, name: su.Username, drop: true}
@@ -262,6 +271,9 @@ func (a *App) buildOnLFS(r *forge.Ref, info *forge.Repo, rel *forge.Release) err
 		version = time.Now().Format("20060102")
 	}
 	bu := lfsBuildUser()
+	if os.Geteuid() == 0 && !bu.drop && !dry {
+		ui.Warn("the build runs as root: no sudo, doas or pkexec user to run it as (only the install needs root)")
+	}
 	// 1. sources
 	id := strings.NewReplacer("/", "-", ":", "-", "@", "-").Replace(r.Key())
 	work := filepath.Join(buildRoot, id)

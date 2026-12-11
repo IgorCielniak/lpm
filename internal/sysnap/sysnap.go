@@ -124,7 +124,7 @@ func run(argv []string) (string, error) {
 
 // Create takes a snapshot now and returns a message describing it.
 func (m *Manager) Create(reason string) (string, error) {
-	reason = CleanReason(reason)
+	reason = strings.TrimPrefix(CleanReason(reason), "lpm-") // every name gets "lpm-" below
 	switch m.Kind {
 	case Snap:
 		return run(m.privileged([]string{m.snapTool, "auto", "lpm-" + reason}))

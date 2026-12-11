@@ -339,3 +339,44 @@ func TestInstallAndRollbackOnConflict(t *testing.T) {
 		t.Error("no snapshot taken")
 	}
 }
+
+func TestRemove(t *testing.T) {
+	l, c := newLayout(t)
+	version(t, l, "foo", "1.0", "bin/foo")
+	version(t, l, "foo", "2.0", "bin/foo")
+	if _, err := l.Link("foo"); err != nil { // current is 2.0 (the last one made)
+		t.Fatal(err)
+	}
+	cur, _ := os.Readlink(filepath.Join(l.Opt, "foo/current"))
+	old := map[string]string{"1.0": "2.0", "2.0": "1.0"}[cur]
+	if _, err := l.Remove("foo", cur); err == nil {
+		t.Error("removed the current version")
+	}
+	for _, v := range []string{"3.0", "current", "../x"} {
+		if _, err := l.Remove("foo", v); err == nil {
+			t.Errorf("remove version %q: no error", v)
+		}
+	}
+	if _, err := l.Remove("foo", old); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(l.Opt, "foo", old)); !os.IsNotExist(err) {
+		t.Errorf("old version still there: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(l.Local, "bin/foo")); err != nil {
+		t.Errorf("removing an old version touched the links: %v", err)
+	}
+	before := c.snaps
+	res, err := l.Remove("foo", "")
+	if err != nil || res.Removed != 1 || c.snaps != before+1 {
+		t.Fatalf("%+v %v snapshots %d", res, err, c.snaps)
+	}
+	for _, p := range []string{filepath.Join(l.Opt, "foo"), filepath.Join(l.Local, "bin/foo"), l.recordPath("foo")} {
+		if _, err := os.Lstat(p); !os.IsNotExist(err) {
+			t.Errorf("%s still there", p)
+		}
+	}
+	if _, err := l.Remove("foo", ""); err == nil {
+		t.Error("removing a missing package: no error")
+	}
+}
