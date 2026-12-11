@@ -11,7 +11,6 @@ import (
 	"github.com/IgorCielniak/lpm/internal/blfs"
 	"github.com/IgorCielniak/lpm/internal/forge"
 	"github.com/IgorCielniak/lpm/internal/optstore"
-	"github.com/IgorCielniak/lpm/internal/recipe"
 	"github.com/IgorCielniak/lpm/internal/ui"
 )
 
@@ -88,7 +87,7 @@ func (a *App) upgradeOptBuilds(rebuild bool) {
 			continue
 		}
 		if r.Host == "recipe" { // rebuilt when the recipe changes version, or follows upstream
-			rec, err := recipe.Load(a.recipeRoot(), r.Repo)
+			rec, err := a.findRecipe(r.Repo)
 			switch {
 			case err != nil:
 			case rec.Version != b.Ref:
