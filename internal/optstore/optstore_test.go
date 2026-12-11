@@ -73,7 +73,9 @@ func TestPlanCoversTheLayout(t *testing.T) {
 		"share/applications/foo.desktop", "share/bash-completion/completions/foo",
 		"share/glib-2.0/schemas/org.foo.gschema.xml", "share/glib-2.0/schemas/gschemas.compiled",
 		"share/icons/hicolor/48x48/apps/foo.png", "share/icons/hicolor/icon-theme.cache",
-		"share/doc/foo/README", "lib/udev/rules.d/90-foo.rules")
+		"share/doc/foo/README", "lib/udev/rules.d/90-foo.rules",
+		"share/polkit-1/actions/org.foo.policy", "share/polkit-1/rules.d/50-foo.rules",
+		"share/gettext/its/foo.its", "share/gettext/its/foo.loc", "share/thumbnailers/foo.thumbnailer")
 	write(t, filepath.Join(dir, "optlink.extra"), "# fixed paths\nlib/udev/rules.d/90-foo.rules /usr/lib/udev/rules.d/90-foo.rules\n")
 	write(t, filepath.Join(dir, "optlink.skip"), "# taken\nsbin/food\n")
 
@@ -95,6 +97,9 @@ func TestPlanCoversTheLayout(t *testing.T) {
 		L + "/share/glib-2.0/schemas/org.foo.gschema.xml",
 		L + "/share/icons/hicolor/48x48/apps/foo.png",
 		L + "/share/man/man1/foo.1", L + "/share/man/man8/food.8",
+		L + "/share/polkit-1/actions/org.foo.policy", L + "/share/polkit-1/rules.d/50-foo.rules",
+		L + "/share/gettext/its/foo.its", L + "/share/gettext/its/foo.loc",
+		L + "/share/thumbnailers/foo.thumbnailer",
 		"/usr/lib/udev/rules.d/90-foo.rules",
 	}
 	sort.Strings(want)
