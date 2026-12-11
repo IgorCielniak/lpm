@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/IgorCielniak/lpm/internal/build"
@@ -30,6 +31,8 @@ func init() {
 			"  list         recipes, their version and source\n" +
 			"  show NAME    the recipe, its patches and its build steps\n" +
 			"  check        patches, files and local archive copies present and matching\n\n" +
+			"Run as a user, list, show, check and the lpm upgrade report also read the machine's\n" +
+			"recipes in /etc/lpm/recipes (your own ~/.config/lpm/recipes come first).\n\n" +
 			"recipe.toml keys: version, source, sha256, cache, git, commit, patches, files,\n" +
 			"installed, notes, upstream, track, upgrade, and an [extra] table: NAME = [url,\n" +
 			"sha256, cache], unpacked next to the source tree (../NAME from the build steps).\n\n" +
@@ -47,6 +50,62 @@ func init() {
 }
 
 func (a *App) recipeRoot() string { return filepath.Join(a.Cfg.Paths.Config, "recipes") }
+
+// systemRecipeRoot is where the machine's recipes are (root's recipeRoot).
+// LPM_SYSTEM_RECIPES overrides it (tests); with LPM_ROOT there is none.
+func systemRecipeRoot() string {
+	if v := os.Getenv("LPM_SYSTEM_RECIPES"); v != "" {
+		return v
+	}
+	if os.Getenv("LPM_ROOT") != "" {
+		return ""
+	}
+	return "/etc/lpm/recipes"
+}
+
+// recipeRoots are the directories recipes are read from, first match wins:
+// your own, then (when that is not the same directory) the machine's.
+func (a *App) recipeRoots() []string {
+	own, sys := a.recipeRoot(), systemRecipeRoot()
+	if sys == "" || filepath.Clean(sys) == filepath.Clean(own) {
+		return []string{own}
+	}
+	return []string{own, sys}
+}
+
+// findRecipe loads recipe name from the first root that has it.
+func (a *App) findRecipe(name string) (*recipe.Recipe, error) {
+	roots := a.recipeRoots()
+	for _, root := range roots {
+		if _, err := os.Stat(filepath.Join(root, name, "recipe.toml")); err == nil {
+			return recipe.Load(root, name)
+		}
+	}
+	if !recipe.ValidName(name) {
+		return nil, fmt.Errorf("invalid recipe name %q", name)
+	}
+	return nil, fmt.Errorf("no recipe %s (looked in %s; lpm recipes lists them)", name, strings.Join(roots, ", "))
+}
+
+// listRecipes lists the recipes of all roots; a name in an earlier root hides
+// the same name in a later one.
+func (a *App) listRecipes() ([]*recipe.Recipe, []error) {
+	var out []*recipe.Recipe
+	var errs []error
+	seen := map[string]bool{}
+	for _, root := range a.recipeRoots() {
+		recs, es := recipe.List(root)
+		errs = append(errs, es...)
+		for _, r := range recs {
+			if !seen[r.Name] {
+				seen[r.Name] = true
+				out = append(out, r)
+			}
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out, errs
+}
 
 // recipeArchive returns a verified local copy of an archive: the recipe's
 // cache when it matches, else a download checked against sha256.
@@ -76,7 +135,7 @@ func (a *App) recipeArchive(arc recipe.Archive) (string, error) {
 }
 
 func (a *App) loadRecipe(r *forge.Ref) (*recipe.Recipe, error) {
-	rec, err := recipe.Load(a.recipeRoot(), r.Repo)
+	rec, err := a.findRecipe(r.Repo)
 	if err != nil {
 		return nil, err
 	}
@@ -159,15 +218,15 @@ func cmdRecipes(a *App) error {
 	if len(a.Opts.Pos) > 0 {
 		sub, args = a.Opts.Pos[0], a.Opts.Pos[1:]
 	}
-	root := a.recipeRoot()
+	roots := a.recipeRoots()
 	switch sub {
 	case "list":
-		recs, errs := recipe.List(root)
+		recs, errs := a.listRecipes()
 		for _, e := range errs {
 			ui.Warn("%v", e)
 		}
 		if len(recs) == 0 {
-			ui.Info("no recipes in %s", root)
+			ui.Info("no recipes in %s", strings.Join(roots, " or "))
 			return nil
 		}
 		w := ui.Table(os.Stdout)
@@ -188,14 +247,18 @@ func cmdRecipes(a *App) error {
 			if n := len(r.Files); n > 0 {
 				extra += fmt.Sprintf(" +%d file(s)", n)
 			}
-			fmt.Fprintf(w, "%s\t%s\t%s%s\n", ui.Bold(r.Name), ui.Green(r.Version), ui.Dim(src), extra)
+			where := ""
+			if len(roots) > 1 {
+				where = "\t" + ui.Dim(filepath.Dir(r.Dir))
+			}
+			fmt.Fprintf(w, "%s\t%s\t%s%s%s\n", ui.Bold(r.Name), ui.Green(r.Version), ui.Dim(src), extra, where)
 		}
 		return w.Flush()
 	case "show":
 		if len(args) != 1 {
 			return errors.New("usage: lpm recipes show NAME")
 		}
-		r, err := recipe.Load(root, args[0])
+		r, err := a.findRecipe(args[0])
 		if err != nil {
 			return err
 		}
@@ -214,15 +277,17 @@ func cmdRecipes(a *App) error {
 		}
 		return nil
 	case "check":
-		recs, errs := recipe.List(root)
+		recs, errs := a.listRecipes()
 		bad := len(errs)
 		for _, e := range errs {
 			ui.Error("%v", e)
 		}
+		found := map[string]bool{}
 		for _, r := range recs {
 			if len(args) > 0 && !contains(args, r.Name) {
 				continue
 			}
+			found[r.Name] = true
 			if probs := r.Check(); len(probs) > 0 {
 				bad++
 				for _, p := range probs {
@@ -230,6 +295,12 @@ func cmdRecipes(a *App) error {
 				}
 			} else {
 				fmt.Printf("%s %s %s\n", mark(true), r.Name, r.Version)
+			}
+		}
+		for _, n := range args {
+			if !found[n] {
+				bad++
+				fmt.Printf("%s %s: no recipe (looked in %s)\n", mark(false), n, strings.Join(roots, ", "))
 			}
 		}
 		if bad > 0 {
