@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"strings"
 
 	"github.com/IgorCielniak/lpm/internal/native"
 	"github.com/IgorCielniak/lpm/internal/optstore"
@@ -32,7 +33,7 @@ func (a *App) optLayout() *optstore.Layout {
 }
 
 func init() {
-	register(&command{name: "snapshots", aliases: []string{"snapshot"}, args: "[list | create [REASON] | delete NAME... | prune [--keep N]]",
+	register(&command{name: "snapshots", aliases: []string{"snapshot"}, args: "[list | diff NAME [PATH...] | create [REASON] | delete NAME... | prune [--keep N]]",
 		help: "btrfs snapshots of the root filesystem\n\n" +
 			"Before lpm changes the host (installing, removing or upgrading with the native package\n" +
 			"manager, lpm opt, lpm build --native on LFS) it takes one read-only snapshot of /, when /\n" +
@@ -40,6 +41,9 @@ func init() {
 			"else snapper with a \"root\" configuration, else its own snapshots in /.lpm-snapshots\n" +
 			"(settings: snapshots = auto|off, snapshot_dir, snapshot_keep; LPM_NOSNAP=1 skips once).\n\n" +
 			"  list               the backend and lpm's own snapshots (snap/snapper list theirs)\n" +
+			"  diff NAME          packages added, removed or changed since snapshot NAME (/opt, dpkg,\n" +
+			"                     pacman, apk, xbps, rpm); NAME may be any snapshot in /.snapshots or a path\n" +
+			"  diff NAME PATH...  files added (A), deleted (D) or modified (M) under PATH since then\n" +
 			"  create [REASON]    take one now\n" +
 			"  delete NAME...     delete lpm snapshots\n" +
 			"  prune [--keep N]   keep the newest N lpm snapshots (default: snapshot_keep)\n\n" +
@@ -91,6 +95,54 @@ func cmdSnapshots(a *App) error {
 			fmt.Fprintf(w, "%s\t%s\t%s\n", s.Name, s.Time.Format("2006-01-02 15:04:05"), s.Reason)
 		}
 		return w.Flush()
+	case "diff":
+		if len(args) == 0 {
+			return errors.New("usage: lpm snapshots diff NAME [PATH...]")
+		}
+		snap, err := m.Resolve(args[0])
+		if err != nil {
+			return err
+		}
+		if len(args) == 1 {
+			changes := sysnap.DiffPackages(sysnap.ReadPackages(snap), sysnap.ReadPackages(m.Root))
+			if len(changes) == 0 {
+				ui.Info("no package changes since %s", args[0])
+				return nil
+			}
+			fmt.Printf("packages, %s → now:\n", args[0])
+			w := ui.Table(os.Stdout)
+			for _, c := range changes {
+				switch {
+				case c.From == "":
+					fmt.Fprintf(w, "  %s\t%s\t%s\t%s\n", c.DB, ui.Green("+"), c.Name, c.To)
+				case c.To == "":
+					fmt.Fprintf(w, "  %s\t%s\t%s\t%s\n", c.DB, ui.Red("-"), c.Name, c.From)
+				default:
+					fmt.Fprintf(w, "  %s\t%s\t%s\t%s → %s\n", c.DB, ui.Cyan("~"), c.Name, c.From, c.To)
+				}
+			}
+			return w.Flush()
+		}
+		total := 0
+		for _, p := range args[1:] {
+			fc, err := sysnap.DiffFiles(snap, m.Root, p)
+			if err != nil {
+				return err
+			}
+			for _, c := range fc {
+				col := map[byte]func(string) string{'A': ui.Green, 'D': ui.Red, 'M': ui.Cyan}[c.Kind]
+				how := ""
+				if c.How != "" {
+					how = ui.Dim(" (" + c.How + ")")
+				}
+				fmt.Printf("%s %s%s\n", col(string(c.Kind)), c.Path, how)
+			}
+			total += len(fc)
+		}
+		if total == 0 {
+			ui.Info("no changes under %s since %s", strings.Join(args[1:], " "), args[0])
+		}
+		return nil
 	case "create":
 		if m.Kind == sysnap.None {
 			return errors.New("no snapshots: " + m.Reason)
