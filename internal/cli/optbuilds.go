@@ -95,7 +95,7 @@ func (a *App) upgradeOptBuilds(rebuild bool) {
 			case rec.Tracked():
 				a.upgradeTrackedRecipe(r.Repo, b.Ref, rec, rebuild)
 			case rec.Git == "":
-				a.reportRecipeRelease(r.Repo, b.Ref, rec)
+				a.upgradeArchiveRecipe(r.Repo, b.Ref, rec, rebuild)
 			}
 			continue
 		}

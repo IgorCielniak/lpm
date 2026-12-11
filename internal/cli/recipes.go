@@ -54,7 +54,10 @@ func init() {
 			"\"github:OWNER/REPO\" (gitlab:, codeberg:), \"blfs:ID\" (the BLFS book) or\n" +
 			"\"mozilla:firefox\" (-esr, -beta, -devedition, -nightly: Mozilla's release list) for\n" +
 			"other sources, and reports one newer than the installed version (1.6.12-bt, a\n" +
-			"local revision, counts as newer than 1.6.12). It is never built for you.\n\n" +
+			"local revision, counts as newer than 1.6.12). sudo lpm upgrade --builds [NAME] then moves\n" +
+			"the recipe to it and builds it (as lpm recipes bump + lpm build; a failed build puts\n" +
+			"the recipe back), but only for recipes that can verify the download (checksums,\n" +
+			"signature, signing_key below) and, with upgrade = \"manual\", only when named.\n\n" +
 			"lpm recipes bump NAME [VERSION] moves an archive recipe to a release: the version in\n" +
 			"the source URL and in the cache file name is replaced, the file is downloaded and\n" +
 			"checked, and version, source, sha256 and cache are rewritten (the old file stays as\n" +

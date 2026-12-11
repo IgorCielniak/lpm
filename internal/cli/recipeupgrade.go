@@ -154,10 +154,12 @@ func (a *App) buildTrackedRecipe(name, cur string, rec *recipe.Recipe, next stri
 	return nil
 }
 
-// Archive recipes (source + sha256) are not rebuilt by lpm upgrade: a new
-// release needs a new checksum, which only the recipe's author can vouch for.
-// lpm upgrade reports a newer release where the recipe's ReleaseSource
-// publishes one (GitHub/GitLab/Codeberg releases, or the BLFS book).
+// Archive recipes (source + sha256): lpm upgrade reports a newer release where
+// the recipe's ReleaseSource publishes one (GitHub/GitLab/Codeberg releases, the
+// BLFS book, Mozilla). lpm upgrade --builds moves the recipe to it and builds it
+// (lpm recipes bump, then lpm build) only when the recipe says how to verify a
+// new download (checksums/signature/signing_key): an unverified new sha256 is
+// never written for you.
 
 // latestRecipeRelease returns the newest released version of an archive
 // recipe and where it was found; "" when there is none to compare.
@@ -195,10 +197,12 @@ func (a *App) latestRecipeRelease(name string, rec *recipe.Recipe) (string, stri
 	return recipe.ReleaseVersion(rel.Tag, project), src, nil
 }
 
-// reportRecipeRelease tells about a release of an archive recipe newer than
-// the installed version cur (version comparison as dpkg: 1.6.12-bt, a local
-// revision of 1.6.12, is older than 1.6.13 and newer than 1.6.12).
-func (a *App) reportRecipeRelease(name, cur string, rec *recipe.Recipe) {
+// upgradeArchiveRecipe reports, or with --builds builds, a release of an
+// archive recipe newer than the installed version cur (version comparison as
+// dpkg: 1.6.12-bt, a local revision of 1.6.12, is older than 1.6.13 and newer
+// than 1.6.12). Building needs a verifiable recipe; upgrade = "manual" builds
+// only when the recipe is named.
+func (a *App) upgradeArchiveRecipe(name, cur string, rec *recipe.Recipe, rebuild bool) {
 	if _, held := a.Global.Holds["opt:"+name]; held {
 		return
 	}
@@ -211,7 +215,54 @@ func (a *App) reportRecipeRelease(name, cur string, rec *recipe.Recipe) {
 		a.Env.Logf("%s: %s is the newest release (%s)", name, cur, src)
 		return
 	}
-	ui.Info("%s (/opt build from a recipe): %s installed, %s released %s (sudo lpm recipes bump %s, then sudo lpm build --native recipe:%s)", name, cur, src, latest, rec.Name, rec.Name)
+	verifiable := rec.Checksums != "" || rec.Signature != ""
+	named := contains(a.Opts.Pos, name) || contains(a.Opts.Pos, "opt:"+name)
+	if !rebuild || !verifiable || (rec.Upgrade == "manual" && !named) {
+		how := "sudo lpm upgrade --builds " + name
+		switch {
+		case !verifiable:
+			how = "the recipe cannot verify a new download: check it, then sudo lpm recipes bump " + rec.Name +
+				" --unverified && sudo lpm build --native recipe:" + rec.Name +
+				"; or give the recipe checksums/signature/signing_key for automatic upgrades"
+		case rec.Upgrade == "manual":
+			how += "; recipe upgrade = \"manual\": built only when named"
+		}
+		ui.Info("%s (/opt build from a recipe): %s installed, %s released %s (%s)", name, cur, src, latest, how)
+		return
+	}
+	if err := a.buildArchiveRecipe(name, cur, rec, latest); err != nil {
+		ui.Error("%s: %v", name, err)
+	}
+}
+
+// buildArchiveRecipe moves an archive recipe to release next (verified) and
+// builds it into /opt/NAME/NEXT, which becomes current. A failed build puts the
+// previous recipe back; the previous version stays installed.
+func (a *App) buildArchiveRecipe(name, cur string, rec *recipe.Recipe, next string) error {
+	if os.Geteuid() != 0 && os.Getenv("LPM_OPT_ROOT") == "" {
+		return errors.New("building into /opt needs root (sudo lpm upgrade --builds …)")
+	}
+	prev := rec.Version
+	if _, err := a.applyBump(rec, next); err != nil {
+		return err
+	}
+	ui.Info("%s: building %s, was %s", name, next, cur)
+	r, ok := forge.Parse("recipe:" + name)
+	if !ok {
+		return fmt.Errorf("recipe:%s: not a build spec", name)
+	}
+	a.Opts.Bools["native"], a.Opts.Bools["build"] = true, true
+	if err := a.installForge(r); err != nil {
+		if rerr := rec.RestorePrev(); rerr != nil {
+			ui.Warn("%s: restoring the recipe: %v (the previous one is recipe.toml.prev)", name, rerr)
+		} else {
+			ui.Info("%s: the recipe points at %s again", name, prev)
+		}
+		return err
+	}
+	ui.Info("%s: the previous version stays in /opt/%s/%s (`lpm opt switch %s %s` goes back, `lpm opt remove %s %s` deletes it)",
+		name, name, cur, name, cur, name, cur)
+	return nil
 }
 
 // mozillaProductDetails is Mozilla's list of current Firefox versions;
