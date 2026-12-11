@@ -529,6 +529,7 @@ func cmdDoctor(a *App) error {
 	} else {
 		fmt.Printf("%s native package manager: none (%s)\n", ok(false), d.Reason)
 	}
+	doctorKernel()
 	if sm := a.Snapshots(); sm.Kind != sysnap.None {
 		fmt.Printf("%s snapshots before host changes: %s (%s)\n", ok(true), sm.Kind, sm.Reason)
 	} else {
