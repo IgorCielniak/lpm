@@ -176,12 +176,14 @@ func TestReleaseSource(t *testing.T) {
 		{"https://www.kernel.org/pub/linux/bluetooth/bluez-5.87.tar.xz", "", ""},
 		{"https://www.kernel.org/pub/linux/bluetooth/bluez-5.87.tar.xz", `upstream = "blfs:bluez"`, "blfs:bluez"},
 		{"https://github.com/a/b/archive/v1.tar.gz", `upstream = "github:c/d"`, "github:c/d"},
+		{"https://archive.mozilla.org/pub/firefox/releases/162.0/linux-x86_64/en-US/firefox-162.0.tar.xz", `upstream = "mozilla:firefox"`, "mozilla:firefox"},
+		{"https://example.org/x.tar.gz", `upstream = "mozilla:firefox-esr"`, "mozilla:firefox-esr"},
 	} {
 		if got := arch(c.src, c.extra).ReleaseSource(); got != c.want {
 			t.Errorf("ReleaseSource(%s %s) = %q, want %q", c.src, c.extra, got, c.want)
 		}
 	}
-	for _, bad := range []string{`upstream = "https://github.com/a/b"`, `upstream = "github:a"`, `upstream = "blfs:"`, `track = "main"`} {
+	for _, bad := range []string{`upstream = "https://github.com/a/b"`, `upstream = "github:a"`, `upstream = "blfs:"`, `upstream = "mozilla:thunderbird"`, `track = "main"`} {
 		if _, err := Parse("x", `version = "1"`+"\n"+`source = "https://example.org/x.tar.gz"`+"\n"+`sha256 = "`+h+`"`+"\n"+bad); err == nil {
 			t.Errorf("accepted archive recipe with %s", bad)
 		}

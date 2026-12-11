@@ -48,7 +48,8 @@ func init() {
 			"recipe back.\n\n" +
 			"New releases (archive recipes): lpm upgrade asks where the source URL comes from\n" +
 			"(github.com, gitlab.com, codeberg.org) for the latest release, or upstream =\n" +
-			"\"github:OWNER/REPO\" (gitlab:, codeberg:) or \"blfs:ID\" (the BLFS book) for\n" +
+			"\"github:OWNER/REPO\" (gitlab:, codeberg:), \"blfs:ID\" (the BLFS book) or\n" +
+			"\"mozilla:firefox\" (-esr, -beta, -devedition, -nightly: Mozilla's release list) for\n" +
 			"other sources, and reports one newer than the installed version (1.6.12-bt, a\n" +
 			"local revision, counts as newer than 1.6.12). It is never built for you: a new\n" +
 			"release needs a new source and sha256 in recipe.toml.",

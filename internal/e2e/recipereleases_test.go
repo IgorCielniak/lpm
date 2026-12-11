@@ -103,3 +103,56 @@ chmod 755 $DESTDIR$PREFIX/bin/tool
 	e.run("build", "--native", "recipe:tool", "-y")
 	mustLack(t, e.run("upgrade", "--no-native"), "released")
 }
+
+// TestMozillaReleaseReport: upstream = "mozilla:firefox" makes lpm upgrade read
+// Mozilla's version list (product-details) and report a newer Firefox release.
+func TestMozillaReleaseReport(t *testing.T) {
+	for _, tool := range []string{"tar", "cc", "make", "pkg-config"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skipf("needs %s", tool)
+		}
+	}
+	var mu sync.Mutex
+	latest := "162.0"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		json.NewEncoder(w).Encode(map[string]string{"LATEST_FIREFOX_VERSION": latest, "FIREFOX_ESR": "153.9.0esr", "FIREFOX_NIGHTLY": "164.0a1"})
+	}))
+	defer srv.Close()
+	e := newEnv(t, "LPM_MOZILLA_PRODUCT_DETAILS="+srv.URL+"/1.0/firefox_versions.json")
+	osr := filepath.Join(e.Root, "os-release")
+	os.WriteFile(osr, []byte("ID=lfs\nNAME=\"Linux From Scratch\"\n"), 0o644)
+	sys := filepath.Join(e.Root, "sys")
+	e.vars = append(e.vars, "LPM_OS_RELEASE="+osr, "LPM_NATIVE=lfs", "LPM_OPT_ROOT="+sys, "LPM_BUILD_ROOT="+filepath.Join(e.Root, "build"))
+
+	src := filepath.Join(e.Root, "src", "firefox")
+	os.MkdirAll(src, 0o755)
+	os.WriteFile(filepath.Join(src, "firefox"), []byte("#!/bin/sh\necho firefox\n"), 0o755)
+	archive := filepath.Join(e.Root, "firefox-162.0.tar.xz")
+	if out, err := e.exec("tar", "-C", filepath.Dir(src), "-czf", archive, "firefox"); err != nil {
+		t.Fatalf("tar: %v\n%s", err, out)
+	}
+	b, _ := os.ReadFile(archive)
+	sum := sha256.Sum256(b)
+	rdir := filepath.Join(e.Root, "etc", "recipes", "firefox")
+	os.MkdirAll(rdir, 0o755)
+	os.WriteFile(filepath.Join(rdir, "recipe.toml"), []byte(`version = "162.0"
+source = "https://archive.mozilla.org/pub/firefox/releases/162.0/linux-x86_64/en-US/firefox-162.0.tar.xz"
+sha256 = "`+hex.EncodeToString(sum[:])+`"
+cache = "`+archive+`"
+upstream = "mozilla:firefox"
+`), 0o644)
+	os.WriteFile(filepath.Join(rdir, "build.toml"), []byte(`steps = """
+install -Dm755 firefox $DESTDIR$PREFIX/bin/firefox
+"""
+`), 0o644)
+	e.run("build", "--native", "recipe:firefox", "-y")
+
+	mustLack(t, e.run("upgrade", "--no-native"), "released")
+	mu.Lock()
+	latest = "162.0.1"
+	mu.Unlock()
+	out := e.run("upgrade", "--no-native")
+	mustContain(t, out, "Mozilla (firefox) released 162.0.1")
+}
