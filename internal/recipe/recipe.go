@@ -62,7 +62,7 @@ type Recipe struct {
 	Track       string  // the upstream branch lpm upgrade follows
 	Upgrade     string  // "" (auto) or "manual": rebuilt by lpm upgrade --builds only when named
 	// lpm recipes bump: how a new release is verified ({version} in the URLs)
-	Checksums  string // URL of a checksum list (sha256/sha512 lines naming the source file)
+	Checksums  string // URL of a checksum list (sha256/sha512 lines naming the source file), or gentoo:CAT/PN
 	Signature  string // URL of a detached OpenPGP signature over Checksums (or over the source)
 	SigningKey string // fingerprint of the key that must have made Signature
 	Patches    []string
@@ -77,6 +77,8 @@ var (
 	sha256RE = regexp.MustCompile(`^[0-9a-f]{64}$`)
 	commitRE = regexp.MustCompile(`^[0-9a-f]{40}$`)
 	branchRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]*$`)
+	// a Gentoo package: checksums = "gentoo:CATEGORY/PACKAGE"
+	gentooAtomRE = regexp.MustCompile(`^gentoo:[A-Za-z0-9][A-Za-z0-9+_.-]*/[A-Za-z0-9][A-Za-z0-9+_.-]*$`)
 	// an OpenPGP v4 fingerprint (spaces allowed, as gpg prints it; removed by Fingerprint)
 	fingerprintRE = regexp.MustCompile(`^([0-9A-Fa-f][ \t]*){40}$`)
 	// where an archive recipe's releases are published
@@ -177,6 +179,10 @@ func Parse(name, src string) (*Recipe, error) {
 		return nil, fmt.Errorf("upgrade: %q (want \"manual\" or nothing)", r.Upgrade)
 	case (r.Checksums != "" || r.Signature != "" || r.SigningKey != "") && r.Git != "":
 		return nil, errors.New("checksums, signature and signing_key are for archive recipes")
+	case strings.HasPrefix(r.Checksums, "gentoo:") && !gentooAtomRE.MatchString(r.Checksums):
+		return nil, fmt.Errorf("checksums: %q (want gentoo:CATEGORY/PACKAGE, e.g. gentoo:media-video/mpv)", r.Checksums)
+	case strings.HasPrefix(r.Checksums, "gentoo:") && r.Signature != "":
+		return nil, errors.New("checksums = gentoo:… is checked against Gentoo's Manifest: no signature/signing_key with it")
 	case r.Signature != "" && !fingerprintRE.MatchString(r.SigningKey):
 		return nil, errors.New("signature needs signing_key = the signer's full fingerprint (40 hex digits)")
 	case r.SigningKey != "" && r.Signature == "":
@@ -420,6 +426,14 @@ func (r *Recipe) SetCommit(commit, version string) error {
 // Fingerprint is SigningKey without spaces, in upper case.
 func (r *Recipe) Fingerprint() string {
 	return strings.ToUpper(strings.Join(strings.Fields(r.SigningKey), ""))
+}
+
+// GentooAtom is the CATEGORY/PACKAGE of checksums = "gentoo:…", or "".
+func (r *Recipe) GentooAtom() string {
+	if a, ok := strings.CutPrefix(r.Checksums, "gentoo:"); ok {
+		return a
+	}
+	return ""
 }
 
 // ReleaseURL fills {version} in a URL template (checksums, signature).

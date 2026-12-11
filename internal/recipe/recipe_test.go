@@ -183,7 +183,8 @@ func TestReleaseSource(t *testing.T) {
 			t.Errorf("ReleaseSource(%s %s) = %q, want %q", c.src, c.extra, got, c.want)
 		}
 	}
-	for _, bad := range []string{`upstream = "https://github.com/a/b"`, `upstream = "github:a"`, `upstream = "blfs:"`, `upstream = "mozilla:thunderbird"`, `track = "main"`} {
+	for _, bad := range []string{`upstream = "https://github.com/a/b"`, `upstream = "github:a"`, `upstream = "blfs:"`, `upstream = "mozilla:thunderbird"`, `track = "main"`,
+		`checksums = "gentoo:mpv"`, "checksums = \"gentoo:media-video/mpv\"\nsignature = \"https://x/sig\"\nsigning_key = \"14F26682D0916CDD81E37B6D61B7B526D98F0353\""} {
 		if _, err := Parse("x", `version = "1"`+"\n"+`source = "https://example.org/x.tar.gz"`+"\n"+`sha256 = "`+h+`"`+"\n"+bad); err == nil {
 			t.Errorf("accepted archive recipe with %s", bad)
 		}
@@ -203,5 +204,13 @@ func TestReleaseVersion(t *testing.T) {
 		if got := ReleaseVersion(c.tag, c.project); got != c.want {
 			t.Errorf("ReleaseVersion(%q, %q) = %q, want %q", c.tag, c.project, got, c.want)
 		}
+	}
+}
+
+func TestGentooChecksums(t *testing.T) {
+	h := strings.Repeat("a", 64)
+	r, err := Parse("x", `version = "1"`+"\n"+`source = "https://example.org/x-1.tar.gz"`+"\n"+`sha256 = "`+h+`"`+"\n"+`checksums = "gentoo:media-video/mpv"`)
+	if err != nil || r.GentooAtom() != "media-video/mpv" {
+		t.Fatalf("%v %q", err, r.GentooAtom())
 	}
 }

@@ -18,7 +18,9 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/IgorCielniak/lpm/internal/fetch"
 	"github.com/IgorCielniak/lpm/internal/recipe"
@@ -78,6 +80,8 @@ func (a *App) recipeBump(args []string) error {
 	newURL, dest := a.bumpTargets(rec, next)
 	fmt.Printf("%s %s → %s\n  source  %s\n  saved   %s\n", ui.Bold(rec.Name), rec.Version, ui.Green(next), newURL, dest)
 	switch {
+	case rec.GentooAtom() != "":
+		fmt.Printf("  check   SHA512 and size in Gentoo's Manifest for %s\n", rec.GentooAtom())
 	case rec.Signature != "":
 		fmt.Printf("  check   signature by %s over %s\n", rec.Fingerprint(), firstNonEmpty(recipe.ReleaseURL(rec.Checksums, next), "the download"))
 	case rec.Checksums != "":
@@ -168,6 +172,23 @@ func (a *App) verifyRelease(rec *recipe.Recipe, version, srcURL, file string) (s
 		}
 		return "", errors.New("the recipe has no checksums or signature to check a new release against " +
 			"(add checksums/signature/signing_key to it, or check the download yourself and run again with --unverified)")
+	}
+	if atom := rec.GentooAtom(); atom != "" {
+		dists, err := a.gentooManifest(atom)
+		if err != nil {
+			return "", err
+		}
+		size, sum, err := fileSizeSHA512(file)
+		if err != nil {
+			return "", err
+		}
+		for _, d := range dists {
+			if d.SHA512 == sum && d.Size == size {
+				return "SHA512 in Gentoo's Manifest for " + atom + " (as " + d.Name + ")", nil
+			}
+		}
+		return "", fmt.Errorf("Gentoo's Manifest for %s has no file with this SHA512 and size (%d bytes); it lists %s",
+			atom, size, distNames(dists))
 	}
 	tmp, err := os.MkdirTemp("", "lpm-verify-")
 	if err != nil {
@@ -312,4 +333,89 @@ func fileHash(p string, h hash.Hash) (string, error) {
 		return "", err
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+// gentooRepo serves the Gentoo ebuild repository's files (Manifests);
+// LPM_GENTOO_REPO overrides it (tests).
+var gentooRepo = func() string {
+	if u := os.Getenv("LPM_GENTOO_REPO"); u != "" {
+		return strings.TrimRight(u, "/")
+	}
+	return "https://gitweb.gentoo.org/repo/gentoo.git/plain"
+}()
+
+// gentooDist is one DIST line of a Gentoo Manifest.
+type gentooDist struct {
+	Name   string
+	Size   int64
+	SHA512 string
+}
+
+// gentooManifest fetches the Manifest of a Gentoo package (CATEGORY/PACKAGE);
+// gitweb answers with short-lived errors now and then, so it is retried.
+func (a *App) gentooManifest(atom string) ([]gentooDist, error) {
+	u := gentooRepo + "/" + atom + "/Manifest"
+	var b []byte
+	var err error
+	for i := 0; i < 5; i++ {
+		if b, err = a.Env.Fetch.Get(a.Ctx, u, nil); err == nil {
+			break
+		}
+		select {
+		case <-a.Ctx.Done():
+			return nil, a.Ctx.Err()
+		case <-time.After(time.Duration(2+2*i) * time.Second):
+		}
+	}
+	if err != nil {
+		return nil, fmt.Errorf("Gentoo's Manifest for %s: %w", atom, err)
+	}
+	var out []gentooDist
+	for _, l := range strings.Split(string(b), "\n") {
+		f := strings.Fields(l)
+		if len(f) < 3 || f[0] != "DIST" {
+			continue
+		}
+		d := gentooDist{Name: f[1]}
+		d.Size, _ = strconv.ParseInt(f[2], 10, 64)
+		for i := 3; i+1 < len(f); i += 2 {
+			if f[i] == "SHA512" {
+				d.SHA512 = strings.ToLower(f[i+1])
+			}
+		}
+		if d.SHA512 != "" {
+			out = append(out, d)
+		}
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("Gentoo's Manifest for %s lists no files", atom)
+	}
+	return out, nil
+}
+
+// gentooLists reports whether a Manifest names a file of version v.
+func gentooLists(dists []gentooDist, v string) bool {
+	for _, d := range dists {
+		if strings.Contains(d.Name, v) {
+			return true
+		}
+	}
+	return false
+}
+
+func distNames(dists []gentooDist) string {
+	var n []string
+	for _, d := range dists {
+		n = append(n, d.Name)
+	}
+	return strings.Join(n, ", ")
+}
+
+func fileSizeSHA512(p string) (int64, string, error) {
+	fi, err := os.Stat(p)
+	if err != nil {
+		return 0, "", err
+	}
+	sum, err := fileHash(p, sha512.New())
+	return fi.Size(), sum, err
 }
