@@ -35,7 +35,7 @@ import (
 
 func init() {
 	register(&command{name: "build", lock: true,
-		args: "<github:owner/repo[@ref] | gitlab:… | codeberg:… | git+URL[@ref] | ./dir> [--in SOURCE] [--native [--no-install]] [--with pkg,…] [--keep-build] [--override] [-y]",
+		args: "<github:owner/repo[@ref] | gitlab:… | codeberg:… | git+URL[@ref] | ./dir | gentoo:CAT/PN[@VER] | recipe:NAME> [--in SOURCE] [--native [--no-install]] [--with pkg,…] [--keep-build] [--override] [-y]",
 		help: `Build software from source inside a store
 
 The build system and language are detected (Cargo, Go, Meson, CMake, Autotools,
@@ -43,6 +43,9 @@ Make, Python, Node, Zig). The toolchain and the libraries named in the build fil
 (pkg-config modules, CMake packages, Rust -sys crates) are installed into the build
 store first; --with adds packages the detection missed. The result is installed
 into the store under /usr/local and its commands are exported.
+
+gentoo:CAT/PN builds from Gentoo's ebuild repository (lpm help gentoo); recipe:NAME
+from a machine recipe in <config>/recipes (lpm help recipes).
 
 An override file changes what detection decided: the project's own
 .lpm-build.toml, and yours, which wins field by field, at
@@ -140,6 +143,13 @@ func cmdForge(a *App, specs []string) error {
 // installForge installs one repository: a prebuilt release binary when
 // available (and not --build), else a source build.
 func (a *App) installForge(r *forge.Ref) error {
+	if r.Host == "recipe" {
+		rec, err := a.loadRecipe(r)
+		if err != nil {
+			return err
+		}
+		return a.buildFromSource(r, &forge.Repo{Description: strings.TrimSpace(strings.SplitN(rec.Notes, "\n", 2)[0])}, nil)
+	}
 	if r.Host == "gentoo" {
 		_, p, _, err := a.gentooResolve(r)
 		if err != nil {
@@ -514,6 +524,10 @@ func (a *App) buildFromSource(r *forge.Ref, info *forge.Repo, rel *forge.Release
 		needGit = true
 	case "gentoo":
 		if err := a.gentooSources(r, work, srcDir); err != nil {
+			return err
+		}
+	case "recipe":
+		if err := a.recipeSources(r, work, srcDir); err != nil {
 			return err
 		}
 	default:

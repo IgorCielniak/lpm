@@ -11,6 +11,7 @@ import (
 	"github.com/IgorCielniak/lpm/internal/blfs"
 	"github.com/IgorCielniak/lpm/internal/forge"
 	"github.com/IgorCielniak/lpm/internal/optstore"
+	"github.com/IgorCielniak/lpm/internal/recipe"
 	"github.com/IgorCielniak/lpm/internal/ui"
 )
 
@@ -84,6 +85,12 @@ func (a *App) upgradeOptBuilds(rebuild bool) {
 		}
 		r, ok := forge.Parse(b.Origin)
 		if !ok || r.Host == "dir" || r.Host == "git" {
+			continue
+		}
+		if r.Host == "recipe" { // rebuilt when the recipe changes version
+			if rec, err := recipe.Load(a.recipeRoot(), r.Repo); err == nil && rec.Version != b.Ref {
+				ui.Info("%s (/opt build from a recipe): %s installed, the recipe builds %s (sudo lpm build --native recipe:%s)", b.Name, b.Ref, rec.Version, r.Repo)
+			}
 			continue
 		}
 		if r.Host == "gentoo" {

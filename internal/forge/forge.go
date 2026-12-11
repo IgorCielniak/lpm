@@ -33,6 +33,8 @@ func (r *Ref) Key() string {
 		return "git:" + r.URL
 	case "dir":
 		return "dir:" + r.URL
+	case "recipe":
+		return "recipe:" + r.Repo
 	}
 	return r.Host + ":" + r.Owner + "/" + r.Repo
 }
@@ -51,7 +53,7 @@ var hostRe = lazyre.New(`^https?://(github\.com|gitlab\.com|codeberg\.org)/([^/]
 //
 //	github:owner/repo[@ref]  gitlab:owner/repo[@ref]  codeberg:owner/repo[@ref]
 //	https://github.com/owner/repo[/tree/ref]  git+https://host/repo.git[@ref]
-//	./dir  /abs/dir  dir:/path  gentoo:[category/]name[@version]
+//	./dir  /abs/dir  dir:/path  gentoo:[category/]name[@version]  recipe:name
 func Parse(spec string) (*Ref, bool) {
 	at := func(s string) (string, string) {
 		if i := strings.LastIndexByte(s, '@'); i > 0 {
@@ -78,6 +80,12 @@ func Parse(spec string) (*Ref, bool) {
 			return nil, false
 		}
 		return &Ref{Host: "gentoo", Owner: cat, Repo: pn, Ref: ref}, true
+	case strings.HasPrefix(spec, "recipe:"):
+		name, ref := at(strings.TrimPrefix(spec, "recipe:"))
+		if name == "" || strings.ContainsAny(name, "/:") {
+			return nil, false
+		}
+		return &Ref{Host: "recipe", Repo: name, Ref: ref}, true
 	case strings.HasPrefix(spec, "git+"):
 		u, ref := strings.TrimPrefix(spec, "git+"), ""
 		if i := strings.LastIndexByte(u, '@'); i > strings.Index(u, "://")+3 && !strings.Contains(u[i:], "/") {
