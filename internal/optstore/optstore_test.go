@@ -1,0 +1,295 @@
+package optstore
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"testing"
+)
+
+type calls struct{ ldconfig, caches, snaps int }
+
+func newLayout(t *testing.T) (*Layout, *calls) {
+	t.Helper()
+	root := t.TempDir()
+	c := &calls{}
+	l := &Layout{
+		Opt:       root + "/opt",
+		Local:     root + "/usr/local",
+		DB:        root + "/var/lib/optlink",
+		CheckDirs: []string{root + "/etc"},
+		Hooks: Hooks{
+			Ldconfig:      func() error { c.ldconfig++; return nil },
+			RefreshCaches: func(string) { c.caches++ },
+			Snapshot:      func(string) string { c.snaps++; return "" },
+		},
+	}
+	return l, c
+}
+
+func write(t *testing.T, p, data string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(data), 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// version creates /opt/NAME/VER with the given files and makes it current.
+func version(t *testing.T, l *Layout, name, ver string, files ...string) string {
+	t.Helper()
+	dir := filepath.Join(l.Opt, name, ver)
+	for _, f := range files {
+		write(t, filepath.Join(dir, f), f)
+	}
+	os.MkdirAll(dir, 0o755)
+	if err := l.setCurrent(name, ver); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+func targets(links []Link) []string {
+	var out []string
+	for _, k := range links {
+		out = append(out, k.Target)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func TestPlanCoversTheLayout(t *testing.T) {
+	l, _ := newLayout(t)
+	dir := version(t, l, "foo", "1.0",
+		"bin/foo", "bin/.hidden", "sbin/food",
+		"lib/libfoo.so", "lib/libfoo.so.1", "lib/libfoo.so.1.2", "lib/libfoo.a",
+		"lib/pkgconfig/foo.pc", "share/pkgconfig/foo-data.pc",
+		"include/foo.h", "include/foo/bar.h",
+		"share/man/man1/foo.1", "share/man/man8/food.8",
+		"share/applications/foo.desktop", "share/bash-completion/completions/foo",
+		"share/glib-2.0/schemas/org.foo.gschema.xml", "share/glib-2.0/schemas/gschemas.compiled",
+		"share/icons/hicolor/48x48/apps/foo.png", "share/icons/hicolor/icon-theme.cache",
+		"share/doc/foo/README", "lib/udev/rules.d/90-foo.rules")
+	write(t, filepath.Join(dir, "optlink.extra"), "# fixed paths\nlib/udev/rules.d/90-foo.rules /usr/lib/udev/rules.d/90-foo.rules\n")
+	write(t, filepath.Join(dir, "optlink.skip"), "# taken\nsbin/food\n")
+
+	root, links, skipped, err := l.Plan("foo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if root != filepath.Join(l.Opt, "foo/current") {
+		t.Errorf("root = %s", root)
+	}
+	L := l.Local
+	want := []string{
+		L + "/bin/foo",
+		L + "/include/foo", L + "/include/foo.h",
+		L + "/lib/libfoo.so", L + "/lib/libfoo.so.1", L + "/lib/libfoo.so.1.2",
+		L + "/lib/pkgconfig/foo-data.pc", L + "/lib/pkgconfig/foo.pc",
+		L + "/share/applications/foo.desktop",
+		L + "/share/bash-completion/completions/foo",
+		L + "/share/glib-2.0/schemas/org.foo.gschema.xml",
+		L + "/share/icons/hicolor/48x48/apps/foo.png",
+		L + "/share/man/man1/foo.1", L + "/share/man/man8/food.8",
+		"/usr/lib/udev/rules.d/90-foo.rules",
+	}
+	sort.Strings(want)
+	if got := targets(links); strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("plan:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	if len(skipped) != 1 || skipped[0] != "sbin/food" {
+		t.Errorf("skipped = %v", skipped)
+	}
+}
+
+func TestExtraIsValidated(t *testing.T) {
+	for _, line := range []string{
+		"lib/x /relative/ok/but/missing-source",
+		"/abs/rel /usr/x",
+		"lib/../x /usr/x",
+		"lib/x relative/target",
+	} {
+		l, _ := newLayout(t)
+		dir := version(t, l, "foo", "1.0", "bin/foo")
+		write(t, filepath.Join(dir, "optlink.extra"), line+"\n")
+		if _, _, _, err := l.Plan("foo"); err == nil {
+			t.Errorf("%q: no error", line)
+		}
+	}
+}
+
+func TestLinkRecordsAndIsIdempotent(t *testing.T) {
+	l, c := newLayout(t)
+	version(t, l, "foo", "1.0", "bin/foo", "lib/libfoo.so.1")
+	res, err := l.Link("foo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Made != 2 || res.Total != 2 {
+		t.Errorf("made %d total %d", res.Made, res.Total)
+	}
+	dest, err := os.Readlink(filepath.Join(l.Local, "bin/foo"))
+	if err != nil || dest != filepath.Join(l.Opt, "foo/current/bin/foo") {
+		t.Errorf("link -> %q, %v", dest, err)
+	}
+	rec, _ := l.Recorded("foo")
+	if len(rec) != 2 {
+		t.Errorf("recorded %v", rec)
+	}
+	if c.ldconfig != 1 || c.snaps != 1 {
+		t.Errorf("hooks: %+v", c)
+	}
+	res, err = l.Link("foo")
+	if err != nil || res.Made != 0 || res.Total != 2 {
+		t.Errorf("second link: %+v %v", res, err)
+	}
+}
+
+func TestLinkConflictChangesNothing(t *testing.T) {
+	l, c := newLayout(t)
+	version(t, l, "foo", "1.0", "bin/foo", "bin/bar")
+	write(t, filepath.Join(l.Local, "bin/bar"), "someone else's")
+	_, err := l.Link("foo")
+	var ce *ConflictError
+	if !errors.As(err, &ce) || len(ce.Conflicts) != 1 || ce.Conflicts[0].Is != "regular file" {
+		t.Fatalf("err = %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(l.Local, "bin/foo")); err == nil {
+		t.Error("bin/foo was linked despite the conflict")
+	}
+	if _, err := l.Recorded("foo"); err == nil {
+		t.Error("a record was written")
+	}
+	if c.snaps != 0 {
+		t.Error("snapshot taken for a refused change")
+	}
+	// another package's link is a conflict too
+	os.Remove(filepath.Join(l.Local, "bin/bar"))
+	os.Symlink("/opt/other/current/bin/bar", filepath.Join(l.Local, "bin/bar"))
+	if _, err := l.Link("foo"); !errors.As(err, &ce) {
+		t.Errorf("foreign link: %v", err)
+	}
+}
+
+func TestUnlinkRemovesOnlyOwnLinks(t *testing.T) {
+	l, _ := newLayout(t)
+	version(t, l, "foo", "1.0", "bin/foo", "bin/bar")
+	if _, err := l.Link("foo"); err != nil {
+		t.Fatal(err)
+	}
+	// bin/bar was replaced by something else since
+	bar := filepath.Join(l.Local, "bin/bar")
+	os.Remove(bar)
+	write(t, bar, "replaced")
+	res, err := l.Unlink("foo")
+	if err != nil || res.Removed != 1 {
+		t.Fatalf("%+v %v", res, err)
+	}
+	if _, err := os.Stat(bar); err != nil {
+		t.Error("unlink removed a file that is not ours")
+	}
+	if _, err := l.Recorded("foo"); err == nil {
+		t.Error("record kept")
+	}
+	if _, err := l.Unlink("foo"); err == nil {
+		t.Error("second unlink: no error")
+	}
+}
+
+func TestSwitchLinksNewFiles(t *testing.T) {
+	l, _ := newLayout(t)
+	version(t, l, "foo", "1.0", "bin/foo")
+	if _, err := l.Link("foo"); err != nil {
+		t.Fatal(err)
+	}
+	version(t, l, "foo", "2.0", "bin/foo", "bin/foo-new")
+	l.setCurrent("foo", "1.0")
+	res, err := l.Switch("foo", "2.0")
+	if err != nil || res.Made != 1 {
+		t.Fatalf("%+v %v", res, err)
+	}
+	if cur, _ := os.Readlink(filepath.Join(l.Opt, "foo/current")); cur != "2.0" {
+		t.Errorf("current -> %s", cur)
+	}
+	if _, err := os.Stat(filepath.Join(l.Local, "bin/foo-new")); err != nil {
+		t.Error(err)
+	}
+	for _, v := range []string{"3.0", "current", "../x", ""} {
+		if _, err := l.Switch("foo", v); err == nil {
+			t.Errorf("switch to %q: no error", v)
+		}
+	}
+	// back to 1.0: bin/foo-new is now broken, and Check says so
+	if _, err := l.Switch("foo", "1.0"); err != nil {
+		t.Fatal(err)
+	}
+	probs, _ := l.Check()
+	if len(probs) != 1 || probs[0].Kind != "broken" || !strings.HasSuffix(probs[0].Path, "bin/foo-new") {
+		t.Errorf("problems: %v", probs)
+	}
+}
+
+func TestScriptsListOwnerCheck(t *testing.T) {
+	l, _ := newLayout(t)
+	write(t, filepath.Join(l.Opt, "scripts/snap/bin/snap"), "#!/bin/sh")
+	version(t, l, "foo", "1.0", "bin/foo")
+	version(t, l, "foo", "0.9", "bin/foo")
+	l.setCurrent("foo", "1.0")
+	os.MkdirAll(filepath.Join(l.Opt, "firefox"), 0o755) // not a layout package
+
+	if _, err := l.Link("snap"); err != nil {
+		t.Fatal(err)
+	}
+	dest, _ := os.Readlink(filepath.Join(l.Local, "bin/snap"))
+	if dest != filepath.Join(l.Opt, "scripts/snap/bin/snap") {
+		t.Errorf("script link -> %s", dest)
+	}
+	probs, _ := l.Check()
+	if len(probs) != 1 || probs[0].Kind != "not-linked" || probs[0].Path != "foo" {
+		t.Errorf("problems: %v", probs)
+	}
+
+	pkgs, err := l.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, p := range pkgs {
+		got = append(got, p.Name+":"+p.Current+":"+strings.Join(p.Versions, ","))
+	}
+	if strings.Join(got, " ") != "firefox:: foo:1.0:0.9,1.0 snap::" {
+		t.Errorf("list: %v", got)
+	}
+
+	name, script, err := l.Owner(filepath.Join(l.Local, "bin/snap"))
+	if err != nil || name != "snap" || !script {
+		t.Errorf("owner: %s %v %v", name, script, err)
+	}
+	if _, err := l.Link("foo"); err != nil {
+		t.Fatal(err)
+	}
+	name, script, err = l.Owner(filepath.Join(l.Local, "bin/foo"))
+	if err != nil || name != "foo" || script {
+		t.Errorf("owner: %s %v %v", name, script, err)
+	}
+	if probs, _ := l.Check(); len(probs) != 0 {
+		t.Errorf("problems after linking: %v", probs)
+	}
+	os.Remove(filepath.Join(l.Local, "bin/foo"))
+	if probs, _ := l.Check(); len(probs) != 1 || probs[0].Kind != "missing-link" {
+		t.Errorf("problems: %v", probs)
+	}
+}
+
+func TestValidName(t *testing.T) {
+	for n, ok := range map[string]bool{"gtk4": true, "libsigc++3": true, "json-glib": true,
+		"scripts": false, "": false, "../x": false, ".hidden": false, "a b": false} {
+		if ValidName(n) != ok {
+			t.Errorf("ValidName(%q) != %v", n, ok)
+		}
+	}
+}

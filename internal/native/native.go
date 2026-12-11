@@ -186,6 +186,7 @@ type Detection struct {
 	Manager *Manager
 	OS      OSRelease
 	Termux  bool
+	LFS     bool // Linux From Scratch: no distribution package manager; software in /opt (lpm opt)
 	Reason  string
 }
 
@@ -209,6 +210,13 @@ func Detect(termux bool) *Detection {
 	// immutable systems first: rpm-ostree based Fedora variants
 	if lookPath("rpm-ostree") && fileExists("/run/ostree-booted") {
 		d.Manager, d.Reason = managers["rpm-ostree"], "ostree-booted system"
+		return d
+	}
+	// Linux From Scratch has no package manager of its own; a stray apt-get or
+	// dnf binary in PATH must not be taken for one. Software lives in /opt.
+	if osr.ID == "lfs" || fileExists("/etc/lfs-release") {
+		d.LFS = true
+		d.Reason = "Linux From Scratch: no distribution package manager; software built from source lives in /opt (lpm opt)"
 		return d
 	}
 	ids := append([]string{osr.ID}, strings.Fields(osr.IDLike)...)
