@@ -84,3 +84,74 @@ files = ["config.h"]
 		t.Error("loaded ../etc")
 	}
 }
+
+func TestTracking(t *testing.T) {
+	c1, c2 := h[:40], strings.Repeat("f", 40)
+	base := `version = "0.18.0-dev-` + c1[:8] + `"` + "\n" + `git = "/sources/x.git"` + "\n" + `commit = "` + c1 + `"` + "\n"
+	r, err := Parse("x", base+`upstream = "https://example.org/x"`+"\n"+`track = "master"`+"\n"+`upgrade = "manual"`)
+	if err != nil || !r.Tracked() || r.Upgrade != "manual" {
+		t.Fatalf("%v %+v", err, r)
+	}
+	if r, _ := Parse("x", base); r.Tracked() {
+		t.Error("untracked recipe reported as tracked")
+	}
+	for _, bad := range []string{
+		base + `track = "master"`,                             // no upstream
+		base + `upstream = "u"` + "\n" + `track = "-x"`,       // not a branch
+		base + `upstream = "u"` + "\n" + `upgrade = "always"`, // unknown mode
+		`version = "1"` + "\n" + `source = "u"` + "\n" + `sha256 = "` + h + `"` + "\n" + `upstream = "u"`,
+	} {
+		if _, err := Parse("x", bad); err == nil {
+			t.Errorf("accepted:\n%s", bad)
+		}
+	}
+	for _, c := range []struct{ old, want string }{
+		{"0.18.0-dev-" + c1[:8], "0.18.0-dev-" + c2[:8]},
+		{"1.2-" + c1[:7], "1.2-" + c2[:7]},
+		{"162.0a1-20261119175147", "git-20261210-" + c2[:8]}, // tail is not the old commit
+		{"1.0", "git-20261210-" + c2[:8]},
+	} {
+		if got := NextVersion(c.old, c1, c2, "20261210"); got != c.want {
+			t.Errorf("NextVersion(%s) = %s, want %s", c.old, got, c.want)
+		}
+	}
+}
+
+func TestSetCommit(t *testing.T) {
+	c1, c2 := h[:40], strings.Repeat("f", 40)
+	root := t.TempDir()
+	dir := filepath.Join(root, "x")
+	os.MkdirAll(dir, 0o755)
+	src := "# keep this comment\nversion = \"1-" + c1[:8] + "\"\ngit = \"/sources/x.git\"\ncommit = \"" + c1 + "\"\nnotes = \"\"\"\nversion = \"not this\"\n\"\"\"\n"
+	os.WriteFile(filepath.Join(dir, "recipe.toml"), []byte(src), 0o644)
+	r, err := Load(root, "x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// the notes contain a second version line: refuse rather than guess
+	if err := r.SetCommit(c2, "1-"+c2[:8]); err == nil {
+		t.Fatal("changed a file with two version lines")
+	}
+	src = strings.Replace(src, "version = \"not this\"\n", "", 1)
+	os.WriteFile(filepath.Join(dir, "recipe.toml"), []byte(src), 0o644)
+	if err := r.SetCommit(c2, "1-"+c2[:8]); err != nil {
+		t.Fatal(err)
+	}
+	r2, err := Load(root, "x")
+	if err != nil || r2.Commit != c2 || r2.Version != "1-"+c2[:8] {
+		t.Fatalf("%v %+v", err, r2)
+	}
+	b, _ := os.ReadFile(filepath.Join(dir, "recipe.toml"))
+	if !strings.HasPrefix(string(b), "# keep this comment\n") {
+		t.Error("comment lost")
+	}
+	if err := r2.RestorePrev(); err != nil {
+		t.Fatal(err)
+	}
+	if r3, _ := Load(root, "x"); r3.Commit != c1 {
+		t.Error("RestorePrev did not restore")
+	}
+	if err := r.SetCommit("abc", "2"); err == nil {
+		t.Error("accepted a short commit")
+	}
+}

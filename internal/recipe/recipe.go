@@ -18,6 +18,9 @@
 //	cache   = "/sources/dmenu-5.4.tar.gz"   # a local copy, used when its hash matches
 //	git     = "https://github.com/htop-dev/htop.git"           # … or a git commit
 //	commit  = "21bbc80…"                                       # (full hash)
+//	upstream = "https://github.com/htop-dev/htop"  # with git: where new commits come from
+//	track   = "main"           # the upstream branch `lpm upgrade` follows (needs upstream)
+//	upgrade = "manual"         # tracked, but rebuilt only when named (long builds)
 //	patches = ["local.patch", "/sources/unzip-6.0-consolidated_fixes-1.patch"]
 //	files   = ["config.mak"]
 //	installed = "/opt/dmenu (lpm opt)"      # where the running copy lives
@@ -55,6 +58,9 @@ type Recipe struct {
 	Version     string
 	Archive     Archive // when the source is an archive
 	Git, Commit string  // when it is a git commit
+	Upstream    string  // the repository new commits are fetched from (git recipes)
+	Track       string  // the upstream branch lpm upgrade follows
+	Upgrade     string  // "" (auto) or "manual": rebuilt by lpm upgrade --builds only when named
 	Patches     []string
 	Files       []string
 	Extra       []Archive
@@ -66,6 +72,7 @@ var (
 	nameRE   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]*$`)
 	sha256RE = regexp.MustCompile(`^[0-9a-f]{64}$`)
 	commitRE = regexp.MustCompile(`^[0-9a-f]{40}$`)
+	branchRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]*$`)
 )
 
 // ValidName reports whether name can be a recipe.
@@ -105,7 +112,8 @@ func Parse(name, src string) (*Recipe, error) {
 		}
 	}
 	strs := map[string]*string{"version": &r.Version, "source": &r.Archive.URL, "sha256": &r.Archive.SHA256,
-		"cache": &r.Archive.Cache, "git": &r.Git, "commit": &r.Commit, "installed": &r.Installed, "notes": &r.Notes}
+		"cache": &r.Archive.Cache, "git": &r.Git, "commit": &r.Commit, "installed": &r.Installed, "notes": &r.Notes,
+		"upstream": &r.Upstream, "track": &r.Track, "upgrade": &r.Upgrade}
 	lists := map[string]*[]string{"patches": &r.Patches, "files": &r.Files}
 	for k, v := range tabs[""] {
 		if p, ok := strs[k]; ok {
@@ -146,6 +154,14 @@ func Parse(name, src string) (*Recipe, error) {
 		return nil, errors.New("git needs commit = the full 40-character hash")
 	case r.Git == "" && r.Archive.URL == "" && r.Archive.Cache == "":
 		return nil, errors.New("no source: give source (and sha256) or git and commit")
+	case (r.Upstream != "" || r.Track != "") && r.Git == "":
+		return nil, errors.New("upstream and track are for git recipes")
+	case r.Track != "" && r.Upstream == "":
+		return nil, errors.New("track needs upstream = the repository to follow")
+	case r.Track != "" && !branchRE.MatchString(r.Track):
+		return nil, fmt.Errorf("track: %q is not a branch name", r.Track)
+	case r.Upgrade != "" && r.Upgrade != "manual":
+		return nil, fmt.Errorf("upgrade: %q (want \"manual\" or nothing)", r.Upgrade)
 	}
 	archives := r.Extra
 	if r.Git == "" {
@@ -273,4 +289,79 @@ func VerifySHA256(path, want string) error {
 		return fmt.Errorf("%s: sha256 %s, the recipe says %s", path, got, want)
 	}
 	return nil
+}
+
+// Tracked reports whether lpm upgrade follows an upstream branch for r.
+func (r *Recipe) Tracked() bool { return r.Git != "" && r.Track != "" }
+
+// IsCommit reports whether s is a full commit hash.
+func IsCommit(s string) bool { return commitRE.MatchString(s) }
+
+// NextVersion names the build of commit next for a recipe whose version is
+// old at commit prev: a version ending in "-" plus a prefix of prev (7 to 40
+// characters) keeps its base and gets the same length of next; any other
+// version becomes git-DATE-SHORT (date = the commit's, YYYYMMDD).
+func NextVersion(old, prev, next, date string) string {
+	if i := strings.LastIndexByte(old, '-'); i >= 0 {
+		tail := old[i+1:]
+		if len(tail) >= 7 && len(tail) <= 40 && strings.HasPrefix(prev, tail) && len(next) >= len(tail) {
+			return old[:i+1] + next[:len(tail)]
+		}
+	}
+	return "git-" + date + "-" + next[:8]
+}
+
+var (
+	versionLine = regexp.MustCompile(`(?m)^version[ \t]*=[ \t]*"[^"\n]*"[ \t]*$`)
+	commitLine  = regexp.MustCompile(`(?m)^commit[ \t]*=[ \t]*"[0-9a-f]{40}"[ \t]*$`)
+)
+
+// SetCommit points the recipe at another commit and version, editing only
+// those two lines of recipe.toml (comments and notes stay). The previous file
+// is kept as recipe.toml.prev.
+func (r *Recipe) SetCommit(commit, version string) error {
+	if r.Git == "" || !commitRE.MatchString(commit) {
+		return fmt.Errorf("%s: not a git recipe or not a full commit hash", r.Name)
+	}
+	p := filepath.Join(r.Dir, "recipe.toml")
+	b, err := os.ReadFile(p)
+	if err != nil {
+		return err
+	}
+	src := string(b)
+	if len(versionLine.FindAllStringIndex(src, -1)) != 1 || len(commitLine.FindAllStringIndex(src, -1)) != 1 {
+		return fmt.Errorf("%s: want exactly one version = \"…\" and one commit = \"…\" line to change", p)
+	}
+	src = versionLine.ReplaceAllLiteralString(src, `version = "`+version+`"`)
+	src = commitLine.ReplaceAllLiteralString(src, `commit = "`+commit+`"`)
+	nr, err := Parse(r.Name, src)
+	if err != nil {
+		return fmt.Errorf("%s after the change: %w", p, err)
+	}
+	if nr.Version != version || nr.Commit != commit {
+		return fmt.Errorf("%s: the change did not take", p)
+	}
+	fi, err := os.Stat(p)
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(p+".prev", b, fi.Mode().Perm()); err != nil {
+		return err
+	}
+	tmp := p + ".tmp"
+	if err := os.WriteFile(tmp, []byte(src), fi.Mode().Perm()); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, p); err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	r.Version, r.Commit = version, commit
+	return nil
+}
+
+// RestorePrev puts recipe.toml.prev back (after a failed upgrade build).
+func (r *Recipe) RestorePrev() error {
+	p := filepath.Join(r.Dir, "recipe.toml")
+	return os.Rename(p+".prev", p)
 }

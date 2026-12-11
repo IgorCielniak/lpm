@@ -31,8 +31,18 @@ func init() {
 			"  show NAME    the recipe, its patches and its build steps\n" +
 			"  check        patches, files and local archive copies present and matching\n\n" +
 			"recipe.toml keys: version, source, sha256, cache, git, commit, patches, files,\n" +
-			"installed, notes, and an [extra] table: NAME = [url, sha256, cache], unpacked\n" +
-			"next to the source tree (../NAME from the build steps).",
+			"installed, notes, upstream, track, upgrade, and an [extra] table: NAME = [url,\n" +
+			"sha256, cache], unpacked next to the source tree (../NAME from the build steps).\n\n" +
+			"Following upstream (git recipes): upstream = the repository new commits come from,\n" +
+			"track = its branch. git may then be a bare mirror in /sources (git clone --bare;\n" +
+			"--depth 1 keeps only one commit). lpm upgrade reports a newer commit on the branch;\n" +
+			"sudo lpm upgrade --builds [NAME] fetches it into the mirror (as the mirror's owner),\n" +
+			"sets commit and version in recipe.toml (the old file stays as recipe.toml.prev),\n" +
+			"builds it into /opt/NAME/NEWVERSION and makes that current; the old version stays\n" +
+			"for lpm opt switch. A version ending in -SHORTHASH keeps its base (0.18.0-dev-aa5d942f\n" +
+			"becomes 0.18.0-dev-3eb15387), others become git-DATE-HASH. upgrade = \"manual\" builds\n" +
+			"only when the recipe is named (for builds that take hours). A failed build puts the\n" +
+			"recipe back.",
 		run: cmdRecipes})
 }
 

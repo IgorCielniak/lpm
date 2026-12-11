@@ -87,9 +87,14 @@ func (a *App) upgradeOptBuilds(rebuild bool) {
 		if !ok || r.Host == "dir" || r.Host == "git" {
 			continue
 		}
-		if r.Host == "recipe" { // rebuilt when the recipe changes version
-			if rec, err := recipe.Load(a.recipeRoot(), r.Repo); err == nil && rec.Version != b.Ref {
+		if r.Host == "recipe" { // rebuilt when the recipe changes version, or follows upstream
+			rec, err := recipe.Load(a.recipeRoot(), r.Repo)
+			switch {
+			case err != nil:
+			case rec.Version != b.Ref:
 				ui.Info("%s (/opt build from a recipe): %s installed, the recipe builds %s (sudo lpm build --native recipe:%s)", b.Name, b.Ref, rec.Version, r.Repo)
+			case rec.Tracked():
+				a.upgradeTrackedRecipe(r.Repo, b.Ref, rec, rebuild)
 			}
 			continue
 		}

@@ -251,7 +251,7 @@ func installSystemFiles(stage string) (installed, kept []string, err error) {
 func (a *App) buildOnLFS(r *forge.Ref, info *forge.Repo, rel *forge.Release) error {
 	c := a.forgeClient()
 	dry := a.Opts.Bool("dry-run", "n")
-	if !dry && os.Geteuid() != 0 {
+	if !dry && os.Geteuid() != 0 && os.Getenv("LPM_OPT_ROOT") == "" { // LPM_OPT_ROOT: a private /opt (tests)
 		return errors.New("lpm build --native installs into /opt on Linux From Scratch: run it as root (sudo lpm build --native …); the build itself runs as you")
 	}
 	// which revision

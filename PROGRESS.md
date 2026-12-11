@@ -227,6 +227,16 @@ v0.3.x and went back to lpm in v0.4.0.
   failure cases, GRUB parsing/generation checked with grub-script-check, plans and refusals
   on a fake root) and an e2e install/default/upgrade/clean/remove with a fake kbuild tree;
   the real 7.3.8 .tar.sign verified once by hand. Not yet run on the LFS.
+- Recipes follow upstream: git recipes take `upstream`, `track` (branch) and
+  `upgrade = "manual"`; `git` may be a bare (optionally shallow) mirror in /sources.
+  `lpm upgrade` asks upstream (git ls-remote) and reports a newer commit; `lpm upgrade
+  --builds [NAME]` fetches it into the mirror as the mirror's owner, rewrites only the
+  `commit`/`version` lines of recipe.toml (recipe.toml.prev kept; `-SHORTHASH` versions
+  keep their base), builds into /opt/NAME/NEW (current; old version kept) and puts the
+  recipe back if the build fails. `lpm upgrade NAME` with /opt package names no longer
+  takes them for package sources. Test hooks LPM_NATIVE=lfs, LPM_BUILD_ROOT; private
+  LPM_OPT_ROOT builds need no root. Tested: unit tests and an e2e (report, build, manual,
+  named, failed build) on a faked LFS with a private /opt.
 - Next ideas: soname tracking and rebuilds for /opt; BLFS dependency resolution (install
   required deps first); Gentoo USE flags for configure options.
 
