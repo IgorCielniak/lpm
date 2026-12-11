@@ -211,8 +211,7 @@ func (a *App) reportRecipeRelease(name, cur string, rec *recipe.Recipe) {
 		a.Env.Logf("%s: %s is the newest release (%s)", name, cur, src)
 		return
 	}
-	where := filepath.Join(rec.Dir, "recipe.toml")
-	ui.Info("%s (/opt build from a recipe): %s installed, %s released %s (update version, source and sha256 in %s)", name, cur, src, latest, where)
+	ui.Info("%s (/opt build from a recipe): %s installed, %s released %s (sudo lpm recipes bump %s, then sudo lpm build --native recipe:%s)", name, cur, src, latest, rec.Name, rec.Name)
 }
 
 // mozillaProductDetails is Mozilla's list of current Firefox versions;

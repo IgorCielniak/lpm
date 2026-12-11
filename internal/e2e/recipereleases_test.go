@@ -79,7 +79,7 @@ chmod 755 $DESTDIR$PREFIX/bin/tool
 	setTag("v1.1")
 	out = e.run("upgrade", "--no-native")
 	mustContain(t, out, "github:acme/tool released 1.1")
-	mustContain(t, out, filepath.Join(rdir, "recipe.toml"))
+	mustContain(t, out, "sudo lpm recipes bump tool")
 	out = e.run("upgrade", "--no-native", "--builds", "-y")
 	mustContain(t, out, "released 1.1")
 	if _, err := os.Stat(filepath.Join(sys, "opt", "tool", "1.1")); err == nil {
