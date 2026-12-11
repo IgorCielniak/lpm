@@ -177,6 +177,18 @@ v0.3.x and went back to lpm in v0.4.0.
   the sudo user, strays outside PREFIX//etc//var stop the install, /etc and /var files only
   when missing, install with rollback when a link target is taken. Tested end to end in the
   LFS with a meson project (library, header, .pc, program, /etc file).
+- btrfs (package `btrfs`: subvolume create/snapshot/delete by ioctl, no btrfs-progs):
+  - one read-only snapshot of / per lpm run before host changes (native installs/removals/
+    upgrades, `lpm opt`, LFS builds) via snap(1), snapper or lpm's own /.lpm-snapshots;
+    `lpm snapshots`; settings `snapshots`, `snapshot_dir`, `snapshot_keep`; `LPM_NOSNAP=1`.
+  - store roots are subvolumes and every generation keeps a snapshot: rollback/undo swap
+    trees instantly (no package cache needed); `lpm generations SRC --convert` for old stores.
+  - /opt installs copy with reflinks; staged files enter subvolume roots by FICLONE.
+  - Found by running the whole suite with TMPDIR on btrfs: EXDEV renames into subvolume
+    roots, dedupe grouping by st_dev (differs per subvolume; now the btrfs FSID).
+  - Test on a real btrfs: `LPM_BTRFS_TEST_DIR=/some/btrfs/dir go test ./internal/btrfs
+    ./internal/sysnap ./internal/store` (as a user and as root), and the whole suite with
+    `TMPDIR` on btrfs.
 - Next: `lpm remove`/`upgrade --builds` for /opt builds; Gentoo's ebuild tree as a recipe
   source (versions, SRC_URI, Manifest checksums, deps, build system from INHERIT).
 
