@@ -710,3 +710,79 @@ func deviceOf(p string) uint64 {
 	}
 	return uint64(st.Dev)
 }
+
+var versionRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+~-]*$`)
+
+// ValidVersion reports whether v can be a version directory name.
+func ValidVersion(v string) bool { return versionRE.MatchString(v) && v != "current" }
+
+// Install copies the staged prefix tree src to /opt/NAME/VERSION, makes it
+// current and links it. When linking fails (a target is taken) everything is
+// put back: the new version directory is removed and the previous current
+// version (if any) is current again. With rootOwned the copy is chowned to
+// root, for trees built by an unprivileged user.
+func (l *Layout) Install(name, version, src string, rootOwned bool) (*LinkResult, error) {
+	if err := checkName(name); err != nil {
+		return nil, err
+	}
+	if !ValidVersion(version) {
+		return nil, fmt.Errorf("invalid version %q", version)
+	}
+	if !isDir(src) {
+		return nil, fmt.Errorf("%s is not a directory", src)
+	}
+	if isDir(filepath.Join(l.Opt, "scripts", name)) {
+		return nil, fmt.Errorf("%s is a script in %s/scripts", name, l.Opt)
+	}
+	dest := filepath.Join(l.Opt, name, version)
+	if _, err := os.Lstat(dest); err == nil {
+		return nil, fmt.Errorf("%s already exists (remove it or build another version)", dest)
+	}
+	msg := ""
+	if l.Hooks.Snapshot != nil {
+		msg = l.Hooks.Snapshot("lpm-install-" + name)
+	}
+	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
+		return nil, err
+	}
+	tmp := dest + ".lpm-tmp"
+	os.RemoveAll(tmp)
+	if out, err := exec.Command("cp", "-a", "--", src, tmp).CombinedOutput(); err != nil {
+		os.RemoveAll(tmp)
+		return nil, fmt.Errorf("copying to %s: %v: %s", tmp, err, strings.TrimSpace(string(out)))
+	}
+	if rootOwned {
+		if out, err := exec.Command("chown", "-hR", "0:0", "--", tmp).CombinedOutput(); err != nil {
+			os.RemoveAll(tmp)
+			return nil, fmt.Errorf("chown %s: %v: %s", tmp, err, strings.TrimSpace(string(out)))
+		}
+	}
+	if err := os.Rename(tmp, dest); err != nil {
+		os.RemoveAll(tmp)
+		return nil, err
+	}
+	cur := filepath.Join(l.Opt, name, "current")
+	prev, prevErr := os.Readlink(cur)
+	undo := func() {
+		if prevErr == nil {
+			l.setCurrent(name, prev)
+		} else {
+			os.Remove(cur)
+		}
+		os.RemoveAll(dest)
+		if ents, _ := os.ReadDir(filepath.Dir(dest)); len(ents) == 0 {
+			os.Remove(filepath.Dir(dest))
+		}
+	}
+	if err := l.setCurrent(name, version); err != nil {
+		undo()
+		return nil, err
+	}
+	res, err := l.link(name, false)
+	if err != nil {
+		undo()
+		return nil, err
+	}
+	res.Snapshot = msg
+	return res, nil
+}

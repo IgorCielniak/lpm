@@ -166,6 +166,20 @@ v0.3.x and went back to lpm in v0.4.0.
   copy in a fresh 0755 temporary directory when the cached package is not reachable, and
   removes it afterwards. The e2e stand-in for apt-get checks the whole path.
 
+## Linux From Scratch (2026-12-11)
+- `lpm opt`: the /opt layout of LFS systems (/opt/NAME/VERSION, current, /opt/scripts/NAME)
+  linked into /usr/local; same records as the optlink shell tool (plans match optlink's
+  records for all 50 packages of a real LFS 13.1); snapshots through snap(1).
+- Native detection knows `ID=lfs`; `lpm doctor` reports the /opt layout.
+- `lpm build --native` on LFS: host toolchain, PREFIX=/opt/NAME/VERSION, libdir=lib
+  (`LPM_LIBDIR` in the meson/cmake/autotools steps; unset elsewhere, so store builds are
+  unchanged), PKG_CONFIG_PATH/LIBRARY_PATH with /usr/local and /usr/lib64, the build runs as
+  the sudo user, strays outside PREFIX//etc//var stop the install, /etc and /var files only
+  when missing, install with rollback when a link target is taken. Tested end to end in the
+  LFS with a meson project (library, header, .pc, program, /etc file).
+- Next: `lpm remove`/`upgrade --builds` for /opt builds; Gentoo's ebuild tree as a recipe
+  source (versions, SRC_URI, Manifest checksums, deps, build system from INHERIT).
+
 ## Open (priority order)
 1. Real-hardware testing: Android/Termux phone and an arm64 board.
 2. Reflink dedupe on a real btrfs/XFS filesystem (needs root to mount one here).

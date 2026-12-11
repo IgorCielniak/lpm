@@ -73,13 +73,13 @@ func DetectAs(dir, system string) (*Plan, error) {
 	case has("meson", "meson.build"):
 		p.System = "meson"
 		p.Tools = []string{"cc", "meson", "ninja", "pkgconf"}
-		p.Steps = `meson setup _lpmbuild --prefix="$PREFIX" --buildtype=release --wrap-mode=default
+		p.Steps = `meson setup _lpmbuild --prefix="$PREFIX" ${LPM_LIBDIR:+--libdir="$LPM_LIBDIR"} --buildtype=release --wrap-mode=default
 meson compile -C _lpmbuild
 meson install -C _lpmbuild --destdir "$DESTDIR"`
 	case has("cmake", "CMakeLists.txt"):
 		p.System = "cmake"
 		p.Tools = []string{"cc", "cmake", "ninja", "pkgconf"}
-		p.Steps = `cmake -S . -B _lpmbuild -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$PREFIX" -DBUILD_TESTING=OFF
+		p.Steps = `cmake -S . -B _lpmbuild -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$PREFIX" ${LPM_LIBDIR:+-DCMAKE_INSTALL_LIBDIR="$LPM_LIBDIR"} -DBUILD_TESTING=OFF
 cmake --build _lpmbuild
 DESTDIR="$DESTDIR" cmake --install _lpmbuild`
 	case has("autotools", "configure", "configure.ac", "configure.in", "autogen.sh"):
@@ -88,7 +88,7 @@ DESTDIR="$DESTDIR" cmake --install _lpmbuild`
 		p.Steps = `if [ ! -x ./configure ]; then
   if [ -x ./autogen.sh ]; then NOCONFIGURE=1 ./autogen.sh; else autoreconf -fi; fi
 fi
-./configure --prefix="$PREFIX"
+./configure --prefix="$PREFIX" ${LPM_LIBDIR:+--libdir="$PREFIX/$LPM_LIBDIR"}
 make -j"$JOBS"
 make DESTDIR="$DESTDIR" install`
 	case has("make", "Makefile", "makefile", "GNUmakefile"):

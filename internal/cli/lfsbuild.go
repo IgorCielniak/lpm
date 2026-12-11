@@ -1,0 +1,459 @@
+package cli
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"os/exec"
+	"os/user"
+	"path/filepath"
+	"regexp"
+	goruntime "runtime"
+	"sort"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/IgorCielniak/lpm/internal/build"
+	"github.com/IgorCielniak/lpm/internal/fetch"
+	"github.com/IgorCielniak/lpm/internal/forge"
+	"github.com/IgorCielniak/lpm/internal/optstore"
+	"github.com/IgorCielniak/lpm/internal/ui"
+)
+
+// Native builds on Linux From Scratch (lpm build --native on a host whose
+// os-release ID is lfs). There is no distribution store to build in and no
+// package manager to hand the result to, so the project is built with the
+// host's own toolchain and libraries into a staging directory with
+// PREFIX=/opt/NAME/VERSION, and installed into the /opt layout (lpm opt):
+// copied to /opt/NAME/VERSION, made current, linked into /usr/local. Run as
+// root; under sudo the build itself runs as the invoking user.
+
+// lfsToolBins maps the abstract build tools to the commands that provide them.
+var lfsToolBins = map[string][]string{
+	"cc":        {"cc", "gcc", "clang"},
+	"cmake":     {"cmake"},
+	"ninja":     {"ninja", "samu"},
+	"meson":     {"meson"},
+	"pkgconf":   {"pkg-config", "pkgconf"},
+	"autotools": {"autoreconf"},
+	"make":      {"make"},
+	"git":       {"git"},
+	"cargo":     {"cargo"},
+	"go":        {"go"},
+	"python":    {"python3"},
+	"node":      {"npm"},
+	"zig":       {"zig"},
+	"perl":      {"perl"},
+}
+
+// missingTools lists the tools of a plan that are not in PATH. autotools is
+// only needed when the tree has no configure script yet.
+func missingTools(tools []string, srcDir string) []string {
+	var missing []string
+	seen := map[string]bool{}
+	for _, t := range tools {
+		if seen[t] {
+			continue
+		}
+		seen[t] = true
+		if t == "autotools" {
+			if fi, err := os.Stat(filepath.Join(srcDir, "configure")); err == nil && fi.Mode()&0o111 != 0 {
+				continue
+			}
+		}
+		bins := lfsToolBins[t]
+		if bins == nil {
+			bins = []string{t}
+		}
+		found := false
+		for _, b := range bins {
+			if _, err := exec.LookPath(b); err == nil {
+				found = true
+				break
+			}
+		}
+		if !found {
+			missing = append(missing, t+" ("+strings.Join(bins, "/")+")")
+		}
+	}
+	return missing
+}
+
+var badVersionChars = regexp.MustCompile(`[^A-Za-z0-9._+~-]+`)
+
+// optVersion turns a ref or version (v1.2.3, main@abc1234) into a version
+// directory name (1.2.3, main-abc1234).
+func optVersion(v string) string {
+	if len(v) > 1 && (v[0] == 'v' || v[0] == 'V') && v[1] >= '0' && v[1] <= '9' {
+		v = v[1:]
+	}
+	v = strings.Trim(badVersionChars.ReplaceAllString(v, "-"), "-._+~")
+	if v == "" || v == "current" {
+		v = time.Now().Format("20060102")
+	}
+	return v
+}
+
+// lfsSearchPaths returns PKG_CONFIG_PATH and LIBRARY_PATH for builds on LFS:
+// /usr/local (where lpm opt links libraries and .pc files) and /usr/lib64
+// (where some BLFS packages install), which pkg-config and the linker do not
+// search by default.
+func lfsSearchPaths() (pkgConfigPath, libraryPath string) {
+	var pc, lib []string
+	for _, d := range []string{"/usr/local/lib/pkgconfig", "/usr/local/share/pkgconfig", "/usr/lib64/pkgconfig"} {
+		if isDirPath(d) {
+			pc = append(pc, d)
+		}
+	}
+	for _, d := range []string{"/usr/local/lib", "/usr/lib64"} {
+		if isDirPath(d) {
+			lib = append(lib, d)
+		}
+	}
+	if v := os.Getenv("PKG_CONFIG_PATH"); v != "" {
+		pc = append(pc, v)
+	}
+	if v := os.Getenv("LIBRARY_PATH"); v != "" {
+		lib = append(lib, v)
+	}
+	return strings.Join(pc, ":"), strings.Join(lib, ":")
+}
+
+func isDirPath(p string) bool {
+	fi, err := os.Stat(p)
+	return err == nil && fi.IsDir()
+}
+
+// missingPkgConfig lists the pkg-config modules pkg-config cannot find.
+func missingPkgConfig(mods []string, pcPath string) []string {
+	pc := ""
+	for _, b := range []string{"pkg-config", "pkgconf"} {
+		if p, err := exec.LookPath(b); err == nil {
+			pc = p
+			break
+		}
+	}
+	if pc == "" {
+		return nil
+	}
+	var missing []string
+	for _, m := range mods {
+		cmd := exec.Command(pc, "--exists", m)
+		cmd.Env = append(os.Environ(), "PKG_CONFIG_PATH="+pcPath)
+		if cmd.Run() != nil {
+			missing = append(missing, m)
+		}
+	}
+	return missing
+}
+
+// buildUser is who runs the build steps: under sudo the invoking user,
+// otherwise the current user.
+type buildUser struct {
+	uid, gid uint32
+	home     string
+	name     string
+	drop     bool // run the steps with uid/gid (we are root under sudo)
+}
+
+func lfsBuildUser() buildUser {
+	u := buildUser{uid: uint32(os.Geteuid()), gid: uint32(os.Getegid()), home: os.Getenv("HOME"), name: "root"}
+	if cu, err := user.Current(); err == nil {
+		u.name, u.home = cu.Username, cu.HomeDir
+	}
+	if os.Geteuid() != 0 {
+		return u
+	}
+	uid, err1 := strconv.ParseUint(os.Getenv("SUDO_UID"), 10, 32)
+	gid, err2 := strconv.ParseUint(os.Getenv("SUDO_GID"), 10, 32)
+	if err1 != nil || err2 != nil || uid == 0 {
+		return u
+	}
+	su, err := user.LookupId(strconv.FormatUint(uid, 10))
+	if err != nil {
+		return u
+	}
+	return buildUser{uid: uint32(uid), gid: uint32(gid), home: su.HomeDir, name: su.Username, drop: true}
+}
+
+// strayFiles lists staged paths outside PREFIX, /etc and /var.
+func strayFiles(stage, prefix string) ([]string, error) {
+	var stray []string
+	allowed := []string{prefix + "/", "/etc/", "/var/"}
+	err := filepath.WalkDir(stage, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			return nil
+		}
+		rel := strings.TrimPrefix(p, stage)
+		for _, a := range allowed {
+			if strings.HasPrefix(rel, a) {
+				return nil
+			}
+		}
+		stray = append(stray, rel)
+		return nil
+	})
+	sort.Strings(stray)
+	return stray, err
+}
+
+// installSystemFiles copies staged /etc and /var files that do not exist yet;
+// existing ones (your configuration, state) are kept and reported.
+func installSystemFiles(stage string) (installed, kept []string, err error) {
+	for _, top := range []string{"etc", "var"} {
+		base := filepath.Join(stage, top)
+		if !isDirPath(base) {
+			continue
+		}
+		err = filepath.WalkDir(base, func(p string, d fs.DirEntry, err error) error {
+			if err != nil || d.IsDir() {
+				return err
+			}
+			dest := strings.TrimPrefix(p, stage)
+			if _, err := os.Lstat(dest); err == nil {
+				kept = append(kept, dest)
+				return nil
+			}
+			if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
+				return err
+			}
+			if out, err := exec.Command("cp", "-a", "--", p, dest).CombinedOutput(); err != nil {
+				return fmt.Errorf("installing %s: %v: %s", dest, err, strings.TrimSpace(string(out)))
+			}
+			if out, err := exec.Command("chown", "-h", "0:0", "--", dest).CombinedOutput(); err != nil {
+				return fmt.Errorf("chown %s: %v: %s", dest, err, strings.TrimSpace(string(out)))
+			}
+			installed = append(installed, dest)
+			return nil
+		})
+		if err != nil {
+			return
+		}
+	}
+	return
+}
+
+func (a *App) buildOnLFS(r *forge.Ref, info *forge.Repo, rel *forge.Release) error {
+	c := a.forgeClient()
+	dry := a.Opts.Bool("dry-run", "n")
+	if !dry && os.Geteuid() != 0 {
+		return errors.New("lpm build --native installs into /opt on Linux From Scratch: run it as root (sudo lpm build --native …); the build itself runs as you")
+	}
+	// which revision
+	ref, version := r.Ref, r.Ref
+	if ref == "" && rel != nil {
+		ref, version = rel.Tag, rel.Tag
+	}
+	if ref == "" && info != nil {
+		ref = info.DefaultBranch
+		if sha, err := c.Commit(a.Ctx, r, ref); err == nil && len(sha) >= 7 {
+			version = ref + "@" + sha[:7]
+		} else {
+			version = ref
+		}
+	}
+	if version == "" {
+		version = time.Now().Format("20060102")
+	}
+	bu := lfsBuildUser()
+	// 1. sources
+	id := strings.NewReplacer("/", "-", ":", "-", "@", "-").Replace(r.Key())
+	work := filepath.Join(buildRoot, id)
+	srcDir := filepath.Join(work, "src")
+	os.RemoveAll(work)
+	if err := os.MkdirAll(work, 0o755); err != nil {
+		return err
+	}
+	cleanup := func() {
+		if !a.Opts.Bool("keep-build") {
+			os.RemoveAll(work)
+		}
+	}
+	needGit := false
+	switch r.Host {
+	case "dir":
+		os.MkdirAll(srcDir, 0o755)
+		if out, err := exec.Command("cp", "-a", r.URL+"/.", srcDir).CombinedOutput(); err != nil {
+			return fmt.Errorf("copying %s: %v: %s", r.URL, err, out)
+		}
+	case "git":
+		needGit = true
+	default:
+		tgz := filepath.Join(a.Cfg.Paths.BuildDir(), id+"-"+strings.ReplaceAll(ref, "/", "_")+".tar.gz")
+		ui.Info("downloading %s %s", r.Key(), ref)
+		if _, err := a.Env.Fetch.Fetch(a.Ctx, []string{r.Tarball(ref)}, tgz, fetch.Opts{Label: r.Key()}); err != nil {
+			return err
+		}
+		if err := unpackAsset(tgz, "src.tar.gz", srcDir, r.Repo); err != nil {
+			return err
+		}
+		if _, err := os.Stat(filepath.Join(srcDir, ".gitmodules")); err == nil {
+			ui.Info("the project uses git submodules; cloning instead of using the archive")
+			os.RemoveAll(srcDir)
+			needGit = true
+		}
+	}
+	if needGit {
+		if _, err := exec.LookPath("git"); err != nil {
+			return errors.New("this build needs git, which is not installed")
+		}
+		args := []string{"clone", "--depth", "1", "--recursive", "--shallow-submodules"}
+		if ref != "" {
+			args = append(args, "--branch", ref)
+		}
+		cmd := exec.Command("git", append(args, r.CloneURL(), srcDir)...)
+		cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
+		if err := cmd.Run(); err != nil {
+			return fmt.Errorf("git clone failed: %v", err)
+		}
+	}
+	// 2. detect
+	userOverride := build.UserOverridePath(a.Cfg.Paths.Config, r.Key())
+	ov, err := build.LoadOverride(filepath.Join(srcDir, build.TreeOverrideFile), userOverride)
+	if err != nil {
+		return err
+	}
+	plan, err := ov.Plan(srcDir)
+	if err != nil {
+		return fmt.Errorf("%w\n(an override file can name the build system or the steps: %s)", err, userOverride)
+	}
+	if info != nil && info.MainLanguage() != "" {
+		plan.Language = info.MainLanguage()
+	}
+	name, err := nativePackageName(r, ov)
+	if err != nil {
+		return err
+	}
+	if !optstore.ValidName(name) {
+		return fmt.Errorf("%q cannot be a name in /opt; set package = \"…\" in %s", name, userOverride)
+	}
+	ver := optVersion(version)
+	l := optstore.Default()
+	prefix := filepath.Join(l.Opt, name, ver)
+	if _, err := os.Lstat(prefix); err == nil {
+		cleanup()
+		return fmt.Errorf("%s is already installed (lpm opt switch %s %s makes it current)", prefix, name, ver)
+	}
+	pcPath, libPath := lfsSearchPaths()
+	missing := missingTools(plan.Tools, filepath.Join(srcDir, ov.Subdir))
+	missingPC := missingPkgConfig(plan.PkgConfig, pcPath)
+	if !ui.Quiet {
+		fmt.Printf("%s %s %s\n", ui.Bold(r.Key()), ui.Green(version), ui.Dim("(native build on Linux From Scratch)"))
+		if info != nil && info.Description != "" {
+			fmt.Printf("  %s\n", info.Description)
+		}
+		fmt.Printf("  language      %s\n", plan.Language)
+		fmt.Printf("  build system  %s\n", plan.System)
+		for _, f := range ov.Files {
+			fmt.Printf("  override      %s\n", f)
+		}
+		if len(plan.PkgConfig) > 0 {
+			fmt.Printf("  pkg-config    %s\n", strings.Join(plan.PkgConfig, " "))
+		}
+		fmt.Printf("  installs to   %s (linked into /usr/local)\n", prefix)
+		if bu.drop {
+			fmt.Printf("  builds as     %s\n", bu.name)
+		}
+	}
+	if len(missing) > 0 {
+		cleanup()
+		return fmt.Errorf("missing build tools: %s\n(install them first; on LFS they come from BLFS)", strings.Join(missing, ", "))
+	}
+	if len(missingPC) > 0 {
+		ui.Warn("pkg-config cannot find %s; the build may fail (detection can also name optional modules)", strings.Join(missingPC, ", "))
+	}
+	if dry {
+		cleanup()
+		return nil
+	}
+	if !ui.Confirm("Build and install into " + prefix + "?") {
+		cleanup()
+		return &exitError{code: 1}
+	}
+	// 3. build
+	stage := filepath.Join(work, "stage")
+	if err := os.MkdirAll(stage, 0o755); err != nil {
+		return err
+	}
+	if bu.drop {
+		if out, err := exec.Command("chown", "-R", fmt.Sprintf("%d:%d", bu.uid, bu.gid), "--", work).CombinedOutput(); err != nil {
+			return fmt.Errorf("chown %s: %v: %s", work, err, out)
+		}
+	}
+	env := []string{"PATH=" + os.Getenv("PATH"), "HOME=" + bu.home, "USER=" + bu.name, "LOGNAME=" + bu.name,
+		"TERM=" + os.Getenv("TERM"), "LANG=" + firstNonEmpty(os.Getenv("LANG"), "C.UTF-8"),
+		"PREFIX=" + prefix, "DESTDIR=" + stage, "LPM_LIBDIR=lib",
+		fmt.Sprintf("JOBS=%d", goruntime.NumCPU()), fmt.Sprintf("MAKEFLAGS=-j%d", goruntime.NumCPU()),
+		fmt.Sprintf("CMAKE_BUILD_PARALLEL_LEVEL=%d", goruntime.NumCPU()),
+		"GOTOOLCHAIN=local", "PIP_DISABLE_PIP_VERSION_CHECK=1", "PYTHONDONTWRITEBYTECODE=1"}
+	if pcPath != "" {
+		env = append(env, "PKG_CONFIG_PATH="+pcPath)
+	}
+	if libPath != "" {
+		env = append(env, "LIBRARY_PATH="+libPath)
+	}
+	env = append(env, ov.Environ()...)
+	ui.Info("building %s with %s", r.Key(), plan.System)
+	start := time.Now()
+	cmd := exec.Command("/bin/sh", "-c", "set -e\n"+plan.Steps) // plan includes the override's pre and post
+	cmd.Dir = filepath.Join(srcDir, ov.Subdir)
+	cmd.Env = env
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = nil, os.Stdout, os.Stderr
+	if bu.drop {
+		cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: bu.uid, Gid: bu.gid}}
+	}
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("build failed (%v); the tree is kept at %s for inspection\n(extra steps or environment go in %s, see `lpm help build`)", err, srcDir, userOverride)
+	}
+	// 4. check what was installed
+	staged := stage + prefix
+	if !isDirPath(staged) || empty(staged) {
+		return fmt.Errorf("the build installed nothing under %s (tree kept at %s)", prefix, srcDir)
+	}
+	stray, err := strayFiles(stage, prefix)
+	if err != nil {
+		return err
+	}
+	if len(stray) > 0 {
+		if len(stray) > 10 {
+			stray = append(stray[:10], fmt.Sprintf("… and %d more", len(stray)-10))
+		}
+		return fmt.Errorf("the build installed files outside %s, /etc and /var (it may ignore PREFIX; fix the steps in %s):\n  %s\n(tree kept at %s)",
+			prefix, userOverride, strings.Join(stray, "\n  "), srcDir)
+	}
+	infoText := fmt.Sprintf("built by lpm build --native on %s\norigin   %s\nref      %s\nsystem   %s\nbuilt as %s\n",
+		time.Now().Format(time.RFC3339), r.Key(), version, plan.System, bu.name)
+	for _, f := range ov.Files {
+		infoText += "override " + f + "\n"
+	}
+	if err := os.WriteFile(filepath.Join(staged, "BUILD-INFO"), []byte(infoText), 0o644); err != nil {
+		return err
+	}
+	// 5. install into /opt
+	res, err := l.Install(name, ver, staged, bu.drop)
+	if err != nil {
+		return fmt.Errorf("%w\n(tree kept at %s)", err, work)
+	}
+	reportLink(name, res)
+	installed, kept, err := installSystemFiles(stage)
+	for _, f := range installed {
+		ui.Info("installed %s", f)
+	}
+	for _, f := range kept {
+		ui.Info("kept existing %s (the build's version: %s%s)", f, stage, f)
+	}
+	if err != nil {
+		return err
+	}
+	if len(kept) == 0 {
+		cleanup()
+	}
+	ui.Info("built %s %s in %s → %s", r.Key(), version, time.Since(start).Round(time.Second), prefix)
+	return nil
+}
