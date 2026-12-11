@@ -11,11 +11,9 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
-	"time"
 
 	"github.com/IgorCielniak/lpm/internal/backend"
 	"github.com/IgorCielniak/lpm/internal/config"
-	"github.com/IgorCielniak/lpm/internal/db"
 	"github.com/IgorCielniak/lpm/internal/export"
 	"github.com/IgorCielniak/lpm/internal/fetch"
 	"github.com/IgorCielniak/lpm/internal/pkg"
@@ -721,14 +719,11 @@ func cmdExtract(a *App) error {
 
 // locked runs fn holding lpm's global lock (unless the command already does).
 func (a *App) locked(fn func() error) error {
-	if a.lock != nil {
-		return fn()
-	}
-	l, err := db.Acquire(a.Cfg.Paths.LockFile(), 30*time.Second)
+	release, err := a.lockState()
 	if err != nil {
 		return err
 	}
-	defer l.Release()
+	defer release()
 	return fn()
 }
 

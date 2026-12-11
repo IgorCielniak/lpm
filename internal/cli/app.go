@@ -15,7 +15,6 @@ import (
 	"strings"
 	"sync"
 	"syscall"
-	"time"
 
 	"github.com/IgorCielniak/lpm/internal/backend"
 	_ "github.com/IgorCielniak/lpm/internal/backend/all"
@@ -238,12 +237,14 @@ func Main(args []string) int {
 	}
 	defer app.close()
 	if c.lock {
-		l, err := db.Acquire(app.Cfg.Paths.LockFile(), 30*time.Second)
-		if err != nil {
+		if _, err := app.lockState(); err != nil {
+			if errors.Is(err, context.Canceled) {
+				ui.Error("interrupted")
+				return 130
+			}
 			ui.Error("%v", err)
 			return 1
 		}
-		app.lock = l
 	}
 	if err := c.run(app); err != nil {
 		var ee *exitError
@@ -289,6 +290,39 @@ func newApp(fl *Flags) (*App, error) {
 		return nil, err
 	}
 	return &App{Cfg: cfg, Env: env, Ctx: ctx, Global: g, Opts: fl, indexes: map[string]*pkg.Index{}}, nil
+}
+
+// lockState takes lpm's state lock (Paths.LockFile) for this process,
+// waiting while another lpm holds it (Ctrl-C stops waiting). Commands that
+// change state hold it from start to end (command.lock); lpm build --native on
+// LFS holds it only while installing, so builds run side by side. Already held:
+// a no-op. The returned function releases it (if this call took it).
+func (a *App) lockState() (func(), error) {
+	if a.lock != nil {
+		return func() {}, nil
+	}
+	what := "lpm " + strings.Join(os.Args[1:], " ")
+	l, err := db.Wait(a.Ctx, a.Cfg.Paths.LockFile(), what, 0, func(holder string) {
+		ui.Info("waiting for %s to finish (Ctrl-C stops)", holderText(holder))
+	})
+	if err != nil {
+		return func() {}, err
+	}
+	a.lock = l
+	return func() {
+		if a.lock == l {
+			l.Release()
+			a.lock = nil
+		}
+	}, nil
+}
+
+// holderText turns a lock's "PID what" into "what (PID n)".
+func holderText(h string) string {
+	if pid, what, ok := strings.Cut(h, " "); ok {
+		return fmt.Sprintf("%s (PID %s)", what, pid)
+	}
+	return h
 }
 
 func (a *App) close() {
