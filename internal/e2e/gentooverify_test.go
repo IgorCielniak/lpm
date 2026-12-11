@@ -123,3 +123,77 @@ chmod 755 $DESTDIR$PREFIX/bin/tool
 		t.Fatal("the refused download was kept")
 	}
 }
+
+// TestGentooReleaseSource: upstream = "gentoo:CAT/PN" finds new versions in
+// Gentoo's Manifest, using Gentoo's name for the recipe's current file as the
+// pattern (pre-releases left out); --builds then builds the newest one. A
+// recipe whose extra archive carries the version too is refused.
+func TestGentooReleaseSource(t *testing.T) {
+	for _, tool := range []string{"tar", "cc", "make", "pkg-config"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skipf("needs %s", tool)
+		}
+	}
+	dist := func(name string, b []byte) string {
+		s := sha512.Sum512(b)
+		return fmt.Sprintf("DIST %s %d BLAKE2B 00 SHA512 %s\n", name, len(b), hex.EncodeToString(s[:]))
+	}
+	t10 := tgz(t, "tool-1.0", map[string]string{"version": "1.0\n"})
+	t11 := tgz(t, "tool-1.1", map[string]string{"version": "1.1\n"})
+	// Gentoo names the files gentoo-tool-V.tgz; 1.3_rc1 is a pre-release, othertool unrelated
+	manifest := dist("gentoo-tool-1.0.tgz", t10) + dist("gentoo-tool-1.1.tgz", t11) +
+		dist("gentoo-tool-1.3_rc1.tgz", []byte("rc")) + dist("othertool-9.0.tgz", []byte("other"))
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/gentoo/app-misc/tool/Manifest":
+			w.Write([]byte(manifest))
+		case "/dl/tool-1.1.tar.gz":
+			w.Write(t11)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	e := newEnv(t, "LPM_GENTOO_REPO="+srv.URL+"/gentoo")
+	osr := filepath.Join(e.Root, "os-release")
+	os.WriteFile(osr, []byte("ID=lfs\nNAME=\"Linux From Scratch\"\n"), 0o644)
+	sys := filepath.Join(e.Root, "sys")
+	e.vars = append(e.vars, "LPM_OS_RELEASE="+osr, "LPM_NATIVE=lfs", "LPM_OPT_ROOT="+sys, "LPM_BUILD_ROOT="+filepath.Join(e.Root, "build"))
+	sources := filepath.Join(e.Root, "sources")
+	os.MkdirAll(sources, 0o755)
+	os.WriteFile(filepath.Join(sources, "tool-1.0.tar.gz"), t10, 0o644)
+	s0 := sha256.Sum256(t10)
+	rdir := filepath.Join(e.Root, "etc", "recipes", "tool")
+	os.MkdirAll(rdir, 0o755)
+	recipe := `version = "1.0"
+source = "` + srv.URL + `/dl/tool-1.0.tar.gz"
+sha256 = "` + hex.EncodeToString(s0[:]) + `"
+cache = "` + filepath.Join(sources, "tool-1.0.tar.gz") + `"
+upstream = "gentoo:app-misc/tool"
+checksums = "gentoo:app-misc/tool"
+`
+	os.WriteFile(filepath.Join(rdir, "recipe.toml"), []byte(recipe), 0o644)
+	os.WriteFile(filepath.Join(rdir, "build.toml"), []byte(`steps = """
+v=$(cat version)
+mkdir -p $DESTDIR$PREFIX/bin
+printf '#!/bin/sh\necho %s\n' "$v" > $DESTDIR$PREFIX/bin/tool
+chmod 755 $DESTDIR$PREFIX/bin/tool
+"""
+`), 0o644)
+	e.run("build", "--native", "recipe:tool", "-y")
+	out := e.run("upgrade", "--no-native")
+	mustContain(t, out, "Gentoo (app-misc/tool) released 1.1")
+	mustLack(t, out, "1.3")
+	e.run("upgrade", "--no-native", "--builds", "-y")
+	if l, _ := os.Readlink(filepath.Join(sys, "opt", "tool", "current")); l != "1.1" {
+		t.Fatalf("current %q after --builds", l)
+	}
+
+	// an extra archive with the same version: bump refuses
+	b, _ := os.ReadFile(filepath.Join(rdir, "recipe.toml"))
+	os.WriteFile(filepath.Join(rdir, "recipe.toml"), []byte(string(b)+"\n[extra]\nplugin = [\""+srv.URL+"/dl/plugin-1.1.tar.gz\", \""+strings.Repeat("0", 64)+"\"]\n"), 0o644)
+	out, err := e.try("recipes", "bump", "tool", "1.2")
+	if err == nil || !strings.Contains(out, "extra archive plugin") {
+		t.Fatalf("bump with a versioned extra archive was not refused:\n%s", out)
+	}
+}

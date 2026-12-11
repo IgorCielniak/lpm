@@ -82,7 +82,7 @@ var (
 	// an OpenPGP v4 fingerprint (spaces allowed, as gpg prints it; removed by Fingerprint)
 	fingerprintRE = regexp.MustCompile(`^([0-9A-Fa-f][ \t]*){40}$`)
 	// where an archive recipe's releases are published
-	releaseRE = regexp.MustCompile(`^((github|codeberg):[A-Za-z0-9._-]+/[A-Za-z0-9._-]+|gitlab:[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)+|blfs:[A-Za-z0-9._+-]+|mozilla:(firefox|firefox-esr|firefox-beta|firefox-devedition|firefox-nightly))$`)
+	releaseRE = regexp.MustCompile(`^((github|codeberg):[A-Za-z0-9._-]+/[A-Za-z0-9._-]+|gitlab:[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)+|blfs:[A-Za-z0-9._+-]+|mozilla:(firefox|firefox-esr|firefox-beta|firefox-devedition|firefox-nightly)|gentoo:[A-Za-z0-9][A-Za-z0-9+_.-]*/[A-Za-z0-9][A-Za-z0-9+_.-]*)$`)
 	// archive and release download URLs on the forges lpm can ask for releases
 	forgeURLRE = regexp.MustCompile(`^https://(github\.com|gitlab\.com|codeberg\.org)/([A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)+?)/(?:-/)?(?:archive|releases)/`)
 )
@@ -170,7 +170,7 @@ func Parse(name, src string) (*Recipe, error) {
 	case r.Track != "" && r.Git == "":
 		return nil, errors.New("track is for git recipes")
 	case r.Upstream != "" && r.Git == "" && !releaseRE.MatchString(r.Upstream):
-		return nil, fmt.Errorf("upstream: %q; for an archive recipe give where releases are published: github:OWNER/REPO, gitlab:GROUP/PROJECT, codeberg:OWNER/REPO, blfs:ID or mozilla:firefox (-esr, -beta, -devedition, -nightly)", r.Upstream)
+		return nil, fmt.Errorf("upstream: %q; for an archive recipe give where releases are published: github:OWNER/REPO, gitlab:GROUP/PROJECT, codeberg:OWNER/REPO, blfs:ID, gentoo:CATEGORY/PACKAGE or mozilla:firefox (-esr, -beta, -devedition, -nightly)", r.Upstream)
 	case r.Track != "" && r.Upstream == "":
 		return nil, errors.New("track needs upstream = the repository to follow")
 	case r.Track != "" && !branchRE.MatchString(r.Track):

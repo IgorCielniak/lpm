@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"os/user"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"syscall"
@@ -171,6 +172,9 @@ func (a *App) latestRecipeRelease(name string, rec *recipe.Recipe) (string, stri
 	if prod, ok := strings.CutPrefix(src, "mozilla:"); ok {
 		return a.mozillaRelease(prod)
 	}
+	if atom, ok := strings.CutPrefix(src, "gentoo:"); ok {
+		return a.gentooRelease(atom, rec)
+	}
 	if id, ok := strings.CutPrefix(src, "blfs:"); ok {
 		book, err := blfs.Load(filepath.Join(a.blfsDir(), "index.gob.gz"))
 		if err != nil {
@@ -313,3 +317,51 @@ func (a *App) mozillaRelease(prod string) (string, string, error) {
 	}
 	return versions[key], where, nil
 }
+
+// gentooRelease finds the newest version of an archive recipe in Gentoo's
+// Manifest: the file Gentoo lists for the recipe's current source (same SHA512
+// and size, under Gentoo's name for it) is the pattern, and the other files
+// of that pattern are its other versions. Pre-releases (rc, alpha, beta, pre,
+// dev, git, snapshot) are left out.
+func (a *App) gentooRelease(atom string, rec *recipe.Recipe) (string, string, error) {
+	where := "Gentoo (" + atom + ")"
+	local := rec.Archive.Cache
+	if local == "" {
+		return "", where, errors.New("needs the recipe's cache file to find its file in Gentoo's Manifest")
+	}
+	size, sum, err := fileSizeSHA512(local)
+	if err != nil {
+		return "", where, err
+	}
+	dists, err := a.gentooManifest(atom)
+	if err != nil {
+		return "", where, err
+	}
+	mine := ""
+	for _, d := range dists {
+		if d.SHA512 == sum && d.Size == size {
+			mine = d.Name
+		}
+	}
+	if mine == "" || !strings.Contains(mine, rec.Version) {
+		return "", where, fmt.Errorf("Gentoo's Manifest does not list %s (version %s)", filepath.Base(local), rec.Version)
+	}
+	i := strings.Index(mine, rec.Version)
+	pat, err := regexp.Compile("^" + regexp.QuoteMeta(mine[:i]) + `([0-9][0-9A-Za-z.+_~-]*?)` + regexp.QuoteMeta(mine[i+len(rec.Version):]) + "$")
+	if err != nil {
+		return "", where, err
+	}
+	best := ""
+	for _, d := range dists {
+		m := pat.FindStringSubmatch(d.Name)
+		if m == nil || gentooPreRE.MatchString(m[1]) {
+			continue
+		}
+		if best == "" || (version.Dpkg{}).Compare(m[1], best) > 0 {
+			best = m[1]
+		}
+	}
+	return best, where, nil
+}
+
+var gentooPreRE = regexp.MustCompile(`(?i)(rc|alpha|beta|pre|dev|git|snap)`)
