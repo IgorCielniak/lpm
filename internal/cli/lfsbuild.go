@@ -213,7 +213,9 @@ func strayFiles(stage, prefix string) ([]string, error) {
 }
 
 // installSystemFiles copies staged /etc and /var files that do not exist yet;
-// existing ones (your configuration, state) are kept and reported.
+// existing ones (your configuration, state) are kept and reported. Staged
+// directories that do not exist yet are created with their staged mode, so an
+// empty state directory (/var/lib/NAME, often 0700) is not lost.
 func installSystemFiles(stage string) (installed, kept []string, err error) {
 	for _, top := range []string{"etc", "var"} {
 		base := filepath.Join(stage, top)
@@ -221,8 +223,33 @@ func installSystemFiles(stage string) (installed, kept []string, err error) {
 			continue
 		}
 		err = filepath.WalkDir(base, func(p string, d fs.DirEntry, err error) error {
-			if err != nil || d.IsDir() {
+			if err != nil {
 				return err
+			}
+			if d.IsDir() {
+				if p == base {
+					return nil
+				}
+				dest := strings.TrimPrefix(p, stage)
+				if _, err := os.Lstat(dest); err == nil {
+					return nil
+				}
+				fi, err := d.Info()
+				if err != nil {
+					return err
+				}
+				mode := fi.Mode().Perm()
+				if err := os.Mkdir(dest, mode); err != nil {
+					return err
+				}
+				if err := os.Chmod(dest, mode); err != nil { // umask
+					return err
+				}
+				if err := os.Lchown(dest, 0, 0); err != nil {
+					return err
+				}
+				installed = append(installed, dest+"/")
+				return nil
 			}
 			dest := strings.TrimPrefix(p, stage)
 			if _, err := os.Lstat(dest); err == nil {
