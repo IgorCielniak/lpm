@@ -155,3 +155,51 @@ func TestSetCommit(t *testing.T) {
 		t.Error("accepted a short commit")
 	}
 }
+
+// TestReleaseSource: archive recipes find their releases through upstream or
+// their source URL; git recipes have none (they track a branch).
+func TestReleaseSource(t *testing.T) {
+	h := strings.Repeat("a", 64)
+	arch := func(src, extra string) *Recipe {
+		t.Helper()
+		r, err := Parse("x", `version = "1"`+"\n"+`source = "`+src+`"`+"\n"+`sha256 = "`+h+`"`+"\n"+extra)
+		if err != nil {
+			t.Fatalf("%s %s: %v", src, extra, err)
+		}
+		return r
+	}
+	for _, c := range []struct{ src, extra, want string }{
+		{"https://github.com/flameshot-org/flameshot/archive/refs/tags/v15.0.0.tar.gz", "", "github:flameshot-org/flameshot"},
+		{"https://github.com/KDAB/KDSingleApplication/releases/download/v1.2.1/kdsingleapplication-1.2.1.tar.gz", "", "github:KDAB/KDSingleApplication"},
+		{"https://gitlab.com/mattbas/Qt-Color-Widgets/-/archive/5d52e9/Qt-Color-Widgets-5d52e9.tar.bz2", "", "gitlab:mattbas/Qt-Color-Widgets"},
+		{"https://codeberg.org/dnkl/foot/archive/1.20.0.tar.gz", "", "codeberg:dnkl/foot"},
+		{"https://www.kernel.org/pub/linux/bluetooth/bluez-5.87.tar.xz", "", ""},
+		{"https://www.kernel.org/pub/linux/bluetooth/bluez-5.87.tar.xz", `upstream = "blfs:bluez"`, "blfs:bluez"},
+		{"https://github.com/a/b/archive/v1.tar.gz", `upstream = "github:c/d"`, "github:c/d"},
+	} {
+		if got := arch(c.src, c.extra).ReleaseSource(); got != c.want {
+			t.Errorf("ReleaseSource(%s %s) = %q, want %q", c.src, c.extra, got, c.want)
+		}
+	}
+	for _, bad := range []string{`upstream = "https://github.com/a/b"`, `upstream = "github:a"`, `upstream = "blfs:"`, `track = "main"`} {
+		if _, err := Parse("x", `version = "1"`+"\n"+`source = "https://example.org/x.tar.gz"`+"\n"+`sha256 = "`+h+`"`+"\n"+bad); err == nil {
+			t.Errorf("accepted archive recipe with %s", bad)
+		}
+	}
+}
+
+func TestReleaseVersion(t *testing.T) {
+	for _, c := range []struct{ tag, project, want string }{
+		{"v15.0.0", "flameshot", "15.0.0"},
+		{"15.0.0", "flameshot", "15.0.0"},
+		{"bluez-5.87", "bluez", "5.87"},
+		{"KDSingleApplication_1.2.1", "kdsingleapplication", "1.2.1"},
+		{"V2.0", "x", "2.0"},
+		{"nightly", "x", ""},
+		{"release-candidate", "x", ""},
+	} {
+		if got := ReleaseVersion(c.tag, c.project); got != c.want {
+			t.Errorf("ReleaseVersion(%q, %q) = %q, want %q", c.tag, c.project, got, c.want)
+		}
+	}
+}

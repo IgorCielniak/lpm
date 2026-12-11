@@ -94,6 +94,8 @@ func (a *App) upgradeOptBuilds(rebuild bool) {
 				ui.Info("%s (/opt build from a recipe): %s installed, the recipe builds %s (sudo lpm build --native recipe:%s)", b.Name, b.Ref, rec.Version, r.Repo)
 			case rec.Tracked():
 				a.upgradeTrackedRecipe(r.Repo, b.Ref, rec, rebuild)
+			case rec.Git == "":
+				a.reportRecipeRelease(r.Repo, b.Ref, rec)
 			}
 			continue
 		}
