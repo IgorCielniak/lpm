@@ -564,6 +564,16 @@ func (a app) otherDistros(rec *recipe.Recipe) []distroMatch {
 			out = append(out, m)
 		}
 	}
+	// Arch's PKGBUILDs keep each release's checksums (looked up by version, at the bump)
+	var archNames []string
+	for _, n := range lookupNames(rec.Name, base) { // libx11 for libX11-1.8.12.tar.xz
+		archNames = append(archNames, strings.ToLower(n))
+	}
+	for _, n := range uniq(archNames) {
+		if c := "arch:" + n; c != rec.Checksums && recipe.ValidArchName(n) {
+			out = append(out, distroMatch{Checksums: c, How: "Arch's PKGBUILD of " + n})
+		}
+	}
 	return out
 }
 

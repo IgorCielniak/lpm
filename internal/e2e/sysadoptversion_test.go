@@ -32,10 +32,13 @@ func TestSysAdoptVersion(t *testing.T) {
 	l31 := tgz(t, "libz-3.1", map[string]string{"v": "3.1\n"})
 	old20 := tgz(t, "old-2.0", map[string]string{"v": "2.0\n"})
 	old19 := tgz(t, "old-1.9", map[string]string{"v": "1.9\n"})
+	arc10 := tgz(t, "arc-1.0", map[string]string{"v": "1.0\n"})
+	arc11 := tgz(t, "arc-1.1", map[string]string{"v": "1.1\n"})
 	var missingManifest atomic.Int32 // requests for a Manifest Gentoo does not have
 	var libz31 atomic.Int32          // downloads of libz-3.1 (the copy in the sources directory is used)
 	files := map[string][]byte{"/dl/tool-1.0.tar.gz": t10, "/dl/tool-1.1.tar.gz": t11, "/dl/other-1.0.tar.gz": o10, "/dl/other-1.1.tar.gz": o11,
-		"/dl/libz-3.0.tar.gz": l30, "/dl/libz-3.1.tar.gz": l31, "/dl/old-2.0.tar.gz": old20, "/dl/old-1.9.tar.gz": old19}
+		"/dl/libz-3.0.tar.gz": l30, "/dl/libz-3.1.tar.gz": l31, "/dl/old-2.0.tar.gz": old20, "/dl/old-1.9.tar.gz": old19,
+		"/dl/arc-1.0.tar.gz": arc10, "/dl/arc-1.1.tar.gz": arc11}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/search":
@@ -46,6 +49,8 @@ func TestSysAdoptVersion(t *testing.T) {
 			fmt.Fprintf(w, "DIST other-1.0.tar.gz %d SHA512 %s\n", len(o10), sha(o10))
 		case "/fedora/old/raw/rawhide/f/sources": // the book's 2.0; the installed 1.9 is in an older Fedora's branch
 			fmt.Fprintf(w, "SHA512 (old-2.0.tar.gz) = %s\n", sha(old20))
+		case "/arch/arc/-/raw/1.1-2/PKGBUILD": // only Arch has the installed 1.1 (its second build)
+			fmt.Fprintf(w, "pkgname=arc\npkgver=1.1\npkgrel=2\nsha512sums=('%s'\n            'SKIP')\n", sha(arc11))
 		case "/fedora/api/0/rpms/old/git/branches":
 			fmt.Fprint(w, `{"branches": ["f39", "f41", "f42", "rawhide", "epel9"]}`)
 		case "/fedora/old/raw/f41/f/sources":
@@ -69,11 +74,12 @@ func TestSysAdoptVersion(t *testing.T) {
 	defer srv.Close()
 	sources := t.TempDir()
 	os.WriteFile(filepath.Join(sources, "libz-3.1.tar.gz"), l31, 0o644)
-	e := newEnv(t, "LPM_NATIVE=lfs", "LPM_LFS_SOURCES="+sources, "LPM_GENTOO_SEARCH="+srv.URL+"/search", "LPM_GENTOO_REPO="+srv.URL+"/gentoo", "LPM_FEDORA_SRC="+srv.URL+"/fedora")
+	e := newEnv(t, "LPM_NATIVE=lfs", "LPM_LFS_SOURCES="+sources, "LPM_GENTOO_SEARCH="+srv.URL+"/search", "LPM_GENTOO_REPO="+srv.URL+"/gentoo", "LPM_FEDORA_SRC="+srv.URL+"/fedora", "LPM_ARCH_PKG="+srv.URL+"/arch")
 	root := t.TempDir()
 	e.vars = append(e.vars, "LPM_SYS_ROOT="+root)
 	for _, p := range []string{"/usr/bin/tool", "/usr/bin/other", "/usr/bin/plain", "/usr/share/doc/tool-1.1/README", "/usr/share/doc/other-1.1/README",
-		"/usr/bin/libz", "/usr/share/doc/libz-3.1/README", "/usr/bin/old", "/usr/share/doc/old-1.9/README"} {
+		"/usr/bin/libz", "/usr/share/doc/libz-3.1/README", "/usr/bin/old", "/usr/share/doc/old-1.9/README",
+		"/usr/bin/arc", "/usr/share/doc/arc-1.1/README"} {
 		os.MkdirAll(filepath.Join(root, filepath.Dir(p)), 0o755)
 		os.WriteFile(filepath.Join(root, p), []byte(p), 0o755)
 	}
@@ -84,6 +90,7 @@ func TestSysAdoptVersion(t *testing.T) {
 		"other": {ID: "other", Name: "Other", Version: "1.0", URL: srv.URL + "/dl/other-1.0.tar.gz", MD5: md(o10), Programs: []string{"other"}, Steps: steps},
 		"plain": {ID: "plain", Name: "Plain", Version: "2.0", URL: srv.URL + "/dl/plain-2.0.tar.gz", Programs: []string{"plain"}, Steps: steps},
 		"libz":  {ID: "libz", Name: "Libz", Version: "3.0", URL: srv.URL + "/dl/libz-3.0.tar.gz", MD5: md(l30), Programs: []string{"libz"}, Steps: steps},
+		"arc":   {ID: "arc", Name: "Arc", Version: "1.0", URL: srv.URL + "/dl/arc-1.0.tar.gz", MD5: md(arc10), Programs: []string{"arc"}, Steps: steps},
 		"old":   {ID: "old", Name: "Old", Version: "2.0", URL: srv.URL + "/dl/old-2.0.tar.gz", MD5: md(old20), Programs: []string{"old"}, Steps: steps},
 	}}
 	for _, b := range []*blfs.Book{book, {Release: "1", Kind: "blfs", Parser: blfs.ParserVersion, Pkgs: map[string]*blfs.Package{}}} {
@@ -155,6 +162,11 @@ func TestSysAdoptVersion(t *testing.T) {
 	out = e.run("sys", "adopt", "--from", "book", "old")
 	mustContain(t, out, "Fedora's sources for old (f41)")
 	mustContain(t, e.run("sys", "info", "old"), "1.9")
+	// only Arch's PKGBUILD of that release (tagged 1.1-2) has its checksum
+	out = e.run("sys", "adopt", "--from", "book", "arc")
+	mustContain(t, out, "Arch's PKGBUILD of arc (1.1-2)")
+	rec, _ = os.ReadFile(filepath.Join(e.Root, "etc", "recipes", "arc", "recipe.toml"))
+	mustContain(t, string(rec), `checksums = "arch:arc"`)
 	// looked up twice (writing the recipe, then the fallback), not retried
 	if n := missingManifest.Load(); n > 2 {
 		t.Errorf("a Manifest Gentoo does not have was asked for %d times (retried)", n)

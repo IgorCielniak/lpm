@@ -281,7 +281,7 @@ func (a app) verifyRelease(rec *recipe.Recipe, version, srcURL, file string) (st
 		return "", errors.New("the recipe has no checksums or signature to check a new release against " +
 			"(add checksums/signature/signing_key to it, or check the download yourself and run again with --unverified)")
 	}
-	if where, files, ok, err := a.distroFiles(rec); ok {
+	if where, files, ok, err := a.distroFiles(rec, version); ok {
 		if err != nil {
 			return "", err
 		}

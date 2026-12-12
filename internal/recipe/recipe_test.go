@@ -433,3 +433,17 @@ func TestReleaseURL(t *testing.T) {
 		}
 	}
 }
+
+func TestArchChecksums(t *testing.T) {
+	base := `version = "1.8.12"` + "\n" + `source = "https://x/libX11-1.8.12.tar.xz"` + "\n" + `sha256 = "` + h + `"` + "\n"
+	r, err := Parse("libx11", base+`checksums = "arch:libx11"`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if k, id := r.DistroChecksums(); k != "arch" || id != "libx11" {
+		t.Errorf("DistroChecksums = %q %q", k, id)
+	}
+	if _, err := Parse("libx11", base+`checksums = "arch:libX11"`); err == nil {
+		t.Error("accepted an Arch name with capitals")
+	}
+}

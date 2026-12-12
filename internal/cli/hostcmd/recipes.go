@@ -106,7 +106,9 @@ func init() {
 			"                        the file's SHA512 and size (any file name); until Gentoo\n" +
 			"                        lists a release, lpm upgrade waits and downloads nothing\n" +
 			"  checksums   = \"fedora:PACKAGE\"   the same against Fedora's sources file of the\n" +
-			"                        package (rawhide, SHA512)\n" +
+			"                        package (rawhide, then the newest release branches, SHA512)\n" +
+			"  checksums   = \"arch:PACKAGE\"   the same against the sha256sums/sha512sums of Arch's\n" +
+			"                        PKGBUILD of that release (its tag VERSION-1..3 in Arch's packaging)\n" +
 			"  checksums   = \"blfs:ID\"   the same against the BLFS book's MD5 (a weak hash; the\n" +
 			"                        book from lpm blfs update)\n" +
 			"  signature   = \"URL\"   a detached OpenPGP signature over that list (or over the file)\n" +

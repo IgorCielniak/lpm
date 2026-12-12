@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/IgorCielniak/lpm/internal/fetch"
 	"github.com/IgorCielniak/lpm/internal/recipe"
 )
 
@@ -102,9 +103,34 @@ func (a app) fedoraBranchMatch(pkg, file string) (string, *distFile) {
 
 // distroFiles returns what the recipe's checksum distribution lists for it;
 // ok is false when the recipe does not use one.
-func (a app) distroFiles(rec *recipe.Recipe) (where string, files []distFile, ok bool, err error) {
+func (a app) distroFiles(rec *recipe.Recipe, version string) (where string, files []distFile, ok bool, err error) {
 	kind, id := rec.DistroChecksums()
 	switch kind {
+	case "arch":
+		where = "Arch's PKGBUILD of " + id
+		if version == "" {
+			return where, nil, true, errors.New("no version to look up")
+		}
+		// the packaging repository tags each release VERSION-PKGREL
+		var lastErr error
+		for rel := 1; rel <= 3; rel++ {
+			tag := version + "-" + strconv.Itoa(rel)
+			b, err := a.Env.Fetch.Get(a.Ctx, archPKGBUILD(id, tag), nil)
+			if err != nil {
+				lastErr = err
+				continue
+			}
+			files = parseArchSums(string(b), id+"-"+version)
+			where += " (" + tag + ")"
+			if len(files) == 0 {
+				return where, nil, true, errors.New("its PKGBUILD has no sha256sums or sha512sums")
+			}
+			return where, files, true, nil
+		}
+		if errors.Is(lastErr, fetch.ErrNotFound) {
+			return where, nil, true, nil // no such release in Arch: lists nothing
+		}
+		return where, nil, true, lastErr
 	case "gentoo":
 		where = "Gentoo's Manifest for " + id
 		dists, err := a.gentooManifest(id)
@@ -146,6 +172,32 @@ func (a app) distroFiles(rec *recipe.Recipe) (where string, files []distFile, ok
 		return where, files, true, nil
 	}
 	return "", nil, false, nil
+}
+
+// archPKGBUILD is a PKGBUILD at a tag of Arch's packaging repository;
+// LPM_ARCH_PKG replaces the base (tests).
+func archPKGBUILD(pkg, tag string) string {
+	base := strings.TrimSuffix(cmp.Or(os.Getenv("LPM_ARCH_PKG"), "https://gitlab.archlinux.org/archlinux/packaging/packages"), "/")
+	return base + "/" + pkg + "/-/raw/" + tag + "/PKGBUILD"
+}
+
+var archSumsRE = regexp.MustCompile(`(?s)\b(sha256|sha512)sums(?:_[A-Za-z0-9_]+)?=\(([^)]*)\)`)
+var archHexRE = regexp.MustCompile(`['"]?([0-9a-fA-F]{128}|[0-9a-fA-F]{64})['"]?`)
+
+// parseArchSums reads the sha256sums/sha512sums arrays of a PKGBUILD (the
+// files are matched by hash; name labels them).
+func parseArchSums(s, name string) []distFile {
+	var out []distFile
+	for _, m := range archSumsRE.FindAllStringSubmatch(s, -1) {
+		algo := strings.ToUpper(m[1])
+		for _, h := range archHexRE.FindAllStringSubmatch(m[2], -1) {
+			if (algo == "SHA256") != (len(h[1]) == 64) {
+				continue
+			}
+			out = append(out, distFile{Name: name, Algo: algo, Hex: strings.ToLower(h[1])})
+		}
+	}
+	return out
 }
 
 var (

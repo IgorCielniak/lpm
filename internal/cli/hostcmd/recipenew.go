@@ -65,7 +65,7 @@ func (a app) findDistroMatches(names []string, file, fileName string) (out, cand
 			return
 		}
 		tried[rec.Checksums] = true
-		where, files, _, err := a.distroFiles(rec)
+		where, files, _, err := a.distroFiles(rec, versionFromFile(fileName))
 		if err != nil {
 			a.Env.Logf("%s: %v", where, err)
 			return

@@ -262,7 +262,7 @@ func (a app) upgradeArchiveRecipe(name, cur string, rec *recipe.Recipe, rebuild 
 	}
 	verifiable := rec.Checksums != "" || rec.Signature != ""
 	named := slices.Contains(a.Opts.Pos, name) || slices.Contains(a.Opts.Pos, kindOf(rec).prefix+":"+name) || slices.Contains(namedBuilds, name)
-	if where, files, ok, err := a.distroFiles(rec); ok {
+	if where, files, ok, err := a.distroFiles(rec, latest); ok {
 		// verified against a distribution: wait until it lists the release (no download before)
 		if err != nil {
 			ui.Info("%s (%s): %s installed, %s released %s (%s, which verifies it, is unavailable: %v)", name, kindOf(rec).label, cur, src, latest, where, err)

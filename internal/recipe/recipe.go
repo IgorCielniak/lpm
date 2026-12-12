@@ -106,8 +106,9 @@ var (
 	gentooAtomRE = regexp.MustCompile(`^gentoo:[A-Za-z0-9][A-Za-z0-9+_.-]*/[A-Za-z0-9][A-Za-z0-9+_.-]*$`)
 	// checksums = "fedora:PACKAGE" (Fedora's dist-git sources) or "blfs:ID" (the BLFS book's MD5)
 	fedoraPkgRE       = regexp.MustCompile(`^fedora:[A-Za-z0-9][A-Za-z0-9+_.-]*$`)
+	archPkgRE         = regexp.MustCompile(`^arch:[a-z0-9@_+][a-z0-9@._+-]*$`)
 	blfsIDRE          = regexp.MustCompile(`^blfs:[A-Za-z0-9._+-]+$|^lfs:[a-z0-9._+-]+$`)
-	distroChecksumsRE = regexp.MustCompile(`^(gentoo|fedora|blfs|lfs):`)
+	distroChecksumsRE = regexp.MustCompile(`^(gentoo|fedora|arch|blfs|lfs):`)
 	// an OpenPGP v4 fingerprint (spaces allowed, as gpg prints it; removed by Fingerprint)
 	fingerprintRE = regexp.MustCompile(`^([0-9A-Fa-f][ \t]*){40}$`)
 	// where an archive recipe's releases are published
@@ -187,7 +188,7 @@ func Parse(name, src string) (*Recipe, error) {
 			a.Checksums = l[3]
 			if c := (&Recipe{Checksums: a.Checksums}); strings.Contains(a.Checksums, ":") && !strings.Contains(a.Checksums, "://") {
 				if kind, _ := c.DistroChecksums(); kind == "" {
-					return nil, fmt.Errorf("extra.%s: checksums %q (want gentoo:, fedora:, blfs:, lfs: or a URL)", k, a.Checksums)
+					return nil, fmt.Errorf("extra.%s: checksums %q (want gentoo:, fedora:, arch:, blfs:, lfs: or a URL)", k, a.Checksums)
 				}
 			}
 		}
@@ -226,10 +227,12 @@ func Parse(name, src string) (*Recipe, error) {
 		return nil, fmt.Errorf("checksums: %q (want gentoo:CATEGORY/PACKAGE, e.g. gentoo:media-video/mpv)", r.Checksums)
 	case strings.HasPrefix(r.Checksums, "fedora:") && !fedoraPkgRE.MatchString(r.Checksums):
 		return nil, fmt.Errorf("checksums: %q (want fedora:PACKAGE, Fedora's package name, e.g. fedora:bluez)", r.Checksums)
+	case strings.HasPrefix(r.Checksums, "arch:") && !archPkgRE.MatchString(r.Checksums):
+		return nil, fmt.Errorf("checksums: %q (want arch:PACKAGE, Arch Linux's package name, e.g. arch:libx11)", r.Checksums)
 	case (strings.HasPrefix(r.Checksums, "blfs:") || strings.HasPrefix(r.Checksums, "lfs:")) && !blfsIDRE.MatchString(r.Checksums):
 		return nil, fmt.Errorf("checksums: %q (want blfs:ID or lfs:ID, the book's package id, e.g. blfs:bluez, lfs:gzip)", r.Checksums)
 	case r.Signature != "" && distroChecksumsRE.MatchString(r.Checksums):
-		return nil, errors.New("checksums = gentoo:/fedora:/blfs:… are checked against the distribution's list: no signature/signing_key with them")
+		return nil, errors.New("checksums = gentoo:/fedora:/arch:/blfs:… are checked against the distribution's list: no signature/signing_key with them")
 	case r.Signature != "" && !fingerprintRE.MatchString(r.SigningKey):
 		return nil, errors.New("signature needs signing_key = the signer's full fingerprint (40 hex digits)")
 	case r.SignaturePolicy != "" && (r.SignaturePolicy != "sha1-bindings" || r.Signature == ""):
@@ -526,6 +529,9 @@ func (r *Recipe) DistroChecksums() (kind, id string) {
 	kind, id, _ = strings.Cut(r.Checksums, ":")
 	return kind, id
 }
+
+// ValidArchName reports whether n can name an Arch Linux package.
+func ValidArchName(n string) bool { return archPkgRE.MatchString("arch:" + n) }
 
 // ReleaseURL fills {version} in a URL template (checksums, signature), and
 // {series}: its major.minor (GNOME's directories: /sources/gtk/4.24/).
