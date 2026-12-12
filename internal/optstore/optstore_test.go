@@ -20,6 +20,7 @@ func newLayout(t *testing.T) (*Layout, *calls) {
 		Local:     root + "/usr/local",
 		DB:        root + "/var/lib/optlink",
 		CheckDirs: []string{root + "/etc"},
+		System:    root, // never the real /usr/share/dbus-1 or /usr/lib/udev
 		Hooks: Hooks{
 			Ldconfig:      func() error { c.ldconfig++; return nil },
 			RefreshCaches: func(string) { c.caches++ },
@@ -537,5 +538,62 @@ func TestInstallPrunesOldLinks(t *testing.T) {
 	}
 	if probs, _ := l.Check(); len(probs) != 0 {
 		t.Errorf("problems after a link vanished: %v", probs)
+	}
+}
+
+// TestSystemIntegration: a package's D-Bus services and policies, udev rules,
+// gdk-pixbuf loaders and GIO modules are linked into the system directories
+// that exist (no optlink.extra needed; an extra line for the same target is
+// merged), and the system is told when links there change.
+func TestSystemIntegration(t *testing.T) {
+	l, _ := newLayout(t)
+	root := l.System
+	var told [][]string
+	l.Hooks.System = func(changed []string) { told = append(told, changed) }
+	l.PixbufLoaders = filepath.Join(root, "usr/lib64/gdk-pixbuf-2.0/2.10.0/loaders")
+	l.GIOModules = filepath.Join(root, "usr/lib64/gio/modules")
+	for _, d := range []string{"usr/share/dbus-1/services", "usr/share/dbus-1/system.d", "usr/lib/udev/rules.d",
+		"usr/lib64/gdk-pixbuf-2.0/2.10.0/loaders", "usr/lib64/gio/modules"} {
+		os.MkdirAll(filepath.Join(root, d), 0o755)
+	}
+	dir := version(t, l, "foo", "1.0", "bin/foo",
+		"share/dbus-1/services/org.foo.service", "share/dbus-1/system.d/org.foo.conf",
+		"lib/udev/rules.d/90-foo.rules", "lib/udev/hwdb.d/90-foo.hwdb",
+		"lib/gdk-pixbuf-2.0/2.10.0/loaders/libpixbufloader_foo.so", "lib/gio/modules/libgiofoo.so")
+	write(t, filepath.Join(dir, "optlink.extra"), "share/dbus-1/services/org.foo.service "+root+"/usr/share/dbus-1/services/org.foo.service\n")
+	res, err := l.Link("foo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"usr/share/dbus-1/services/org.foo.service", "usr/share/dbus-1/system.d/org.foo.conf",
+		"usr/lib/udev/rules.d/90-foo.rules", "usr/lib64/gdk-pixbuf-2.0/2.10.0/loaders/libpixbufloader_foo.so",
+		"usr/lib64/gio/modules/libgiofoo.so",
+	}
+	for _, w := range want {
+		if _, err := os.Stat(filepath.Join(root, w)); err != nil {
+			t.Errorf("%s not linked: %v", w, err)
+		}
+	}
+	// no hwdb.d directory on this system: not linked
+	if _, err := os.Lstat(filepath.Join(root, "usr/lib/udev/hwdb.d/90-foo.hwdb")); err == nil {
+		t.Error("linked into a hwdb.d that did not exist")
+	}
+	if res.Total != 6 { // bin/foo + 5 (the extra line merged)
+		t.Errorf("total %d", res.Total)
+	}
+	if len(told) != 1 || len(told[0]) != 6 {
+		t.Fatalf("system told %v", told)
+	}
+	if _, err := l.Unlink("foo"); err != nil {
+		t.Fatal(err)
+	}
+	if len(told) != 2 || len(told[1]) != 6 {
+		t.Fatalf("unlink: system told %v", told)
+	}
+	for _, w := range want {
+		if _, err := os.Lstat(filepath.Join(root, w)); err == nil {
+			t.Errorf("%s still linked after unlink", w)
+		}
 	}
 }

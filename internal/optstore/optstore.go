@@ -42,6 +42,12 @@ type Layout struct {
 	DB    string // /var/lib/optlink
 	// CheckDirs are searched for broken links into Opt (Local is always searched).
 	CheckDirs []string
+	// System prefixes the system directories packages are integrated into
+	// (/usr/share/dbus-1, /usr/lib/udev; "" = /). PixbufLoaders and GIOModules
+	// are gdk-pixbuf's loader and GIO's module directories ("" = none).
+	System        string
+	PixbufLoaders string
+	GIOModules    string
 
 	Hooks Hooks
 }
@@ -50,6 +56,7 @@ type Layout struct {
 type Hooks struct {
 	Ldconfig      func() error               // after shared libraries were linked or unlinked
 	RefreshCaches func(local string)         // GSettings schemas, icon caches
+	System        func(changed []string)     // after links in system directories changed (see systemRefresh)
 	Snapshot      func(reason string) string // before a change; returns a message to show
 }
 
@@ -63,10 +70,46 @@ func Default() *Layout {
 		DB:        root + "/var/lib/optlink",
 		CheckDirs: []string{root + "/etc", root + "/usr/lib/udev"},
 	}
+	l.System = root
+	l.PixbufLoaders = detectDir(root, "gdk-pixbuf-2.0", "gdk_pixbuf_moduledir",
+		"/usr/lib64/gdk-pixbuf-2.0/2.10.0/loaders", "/usr/lib/gdk-pixbuf-2.0/2.10.0/loaders")
+	l.GIOModules = detectDir(root, "gio-2.0", "giomoduledir", "/usr/lib64/gio/modules", "/usr/lib/gio/modules")
 	if root == "" {
 		l.Hooks = SystemHooks()
 	}
 	return l
+}
+
+// detectDir finds a system directory: pkg-config's variable of pkg, else the
+// first fallback that exists (both under root); "" when there is none.
+func detectDir(root, pkg, variable string, fallback ...string) string {
+	if root == "" {
+		if out, err := exec.Command("pkg-config", "--variable="+variable, pkg).Output(); err == nil {
+			if d := strings.TrimSpace(string(out)); d != "" && isDir(d) {
+				return d
+			}
+		}
+	}
+	for _, d := range fallback {
+		if isDir(root + d) {
+			return root + d
+		}
+	}
+	return ""
+}
+
+// systemDirs are the system directories files of a package are linked into
+// (besides /usr/local) when the directory exists: D-Bus services and policies,
+// udev rules and hwdb, gdk-pixbuf loaders, GIO modules.
+func (l *Layout) systemDirs() [][2]string {
+	return [][2]string{
+		{"share/dbus-1/services/*.service", l.System + "/usr/share/dbus-1/services"},
+		{"share/dbus-1/system.d/*.conf", l.System + "/usr/share/dbus-1/system.d"},
+		{"lib/udev/rules.d/*.rules", l.System + "/usr/lib/udev/rules.d"},
+		{"lib/udev/hwdb.d/*.hwdb", l.System + "/usr/lib/udev/hwdb.d"},
+		{"lib/gdk-pixbuf-2.0/2.10.0/loaders/*.so", l.PixbufLoaders},
+		{"lib/gio/modules/*.so", l.GIOModules},
+	}
 }
 
 // SystemHooks runs ldconfig and refreshes the schema and icon caches under
@@ -81,6 +124,44 @@ func SystemHooks() Hooks {
 			return nil
 		},
 		RefreshCaches: refreshCaches,
+		System:        systemRefresh,
+	}
+}
+
+// systemRefresh tells the system about changed links in its directories:
+// the system bus rereads its policies, udev its rules and hwdb, gdk-pixbuf and
+// GIO their module caches. Missing tools are skipped; failures are reported.
+func systemRefresh(changed []string) {
+	run := func(argv ...string) {
+		if _, err := exec.LookPath(argv[0]); err != nil {
+			return
+		}
+		if out, err := exec.Command(argv[0], argv[1:]...).CombinedOutput(); err != nil {
+			fmt.Fprintf(os.Stderr, "lpm: %s: %v: %s\n", strings.Join(argv, " "), err, strings.TrimSpace(string(out)))
+		}
+	}
+	has := func(part string) string {
+		for _, c := range changed {
+			if strings.Contains(c, part) {
+				return c
+			}
+		}
+		return ""
+	}
+	if has("/dbus-1/system.d/") != "" {
+		run("dbus-send", "--system", "--type=method_call", "--dest=org.freedesktop.DBus", "/", "org.freedesktop.DBus.ReloadConfig")
+	}
+	if has("/udev/rules.d/") != "" {
+		run("udevadm", "control", "--reload")
+	}
+	if has("/udev/hwdb.d/") != "" {
+		run("udevadm", "hwdb", "--update")
+	}
+	if has("/gdk-pixbuf-2.0/") != "" {
+		run("gdk-pixbuf-query-loaders", "--update-cache")
+	}
+	if c := has("/gio/modules/"); c != "" {
+		run("gio-querymodules", filepath.Dir(c))
 	}
 }
 
@@ -277,11 +358,28 @@ func (l *Layout) plan(real string) ([]Link, error) {
 			add(rel(f), filepath.Join(l.Local, rel(f)))
 		}
 	}
+	for _, sd := range l.systemDirs() {
+		if sd[1] == "" || !isDir(sd[1]) {
+			continue
+		}
+		for _, f := range glob(real, sd[0]) {
+			add(rel(f), filepath.Join(sd[1], filepath.Base(f)))
+		}
+	}
 	extra, err := readExtra(real)
 	if err != nil {
 		return nil, err
 	}
-	return append(links, extra...), nil
+	// optlink.extra may name a target the automatic links already have
+	seen := map[string]bool{}
+	var out []Link
+	for _, k := range append(links, extra...) {
+		if !seen[k.Target] {
+			seen[k.Target] = true
+			out = append(out, k)
+		}
+	}
+	return out, nil
 }
 
 // readExtra parses optlink.extra: "RELATIVE-PATH /ABSOLUTE/TARGET" per line.
@@ -420,12 +518,9 @@ func (l *Layout) link(name string, snapshot bool) (*LinkResult, error) {
 	for _, t := range recorded {
 		set[t] = true
 	}
-	libs := false
+	var made []string
 	for _, k := range plan {
 		set[k.Target] = true
-		if isLib(l.Local, k.Target) {
-			libs = true
-		}
 		if _, err := os.Lstat(k.Target); err == nil {
 			continue
 		}
@@ -436,11 +531,12 @@ func (l *Layout) link(name string, snapshot bool) (*LinkResult, error) {
 			return res, fmt.Errorf("could not create %s: %w", k.Target, err)
 		}
 		res.Made++
+		made = append(made, k.Target)
 	}
 	if err := l.writeRecord(name, set); err != nil {
 		return res, err
 	}
-	l.afterChange(libs)
+	l.afterChange(made)
 	return res, nil
 }
 
@@ -523,7 +619,13 @@ func isLib(local, target string) bool {
 	return filepath.Dir(target) == filepath.Join(local, "lib") && strings.Contains(filepath.Base(target), ".so")
 }
 
-func (l *Layout) afterChange(libs bool) {
+func (l *Layout) afterChange(changed []string) {
+	libs := false
+	for _, c := range changed {
+		if isLib(l.Local, c) {
+			libs = true
+		}
+	}
 	if libs && l.Hooks.Ldconfig != nil {
 		if err := l.Hooks.Ldconfig(); err != nil {
 			fmt.Fprintln(os.Stderr, "lpm:", err)
@@ -531,6 +633,9 @@ func (l *Layout) afterChange(libs bool) {
 	}
 	if l.Hooks.RefreshCaches != nil {
 		l.Hooks.RefreshCaches(l.Local)
+	}
+	if len(changed) > 0 && l.Hooks.System != nil {
+		l.Hooks.System(changed)
 	}
 }
 
@@ -592,6 +697,7 @@ func (l *Layout) Unlink(name string) (*UnlinkResult, error) {
 	}
 	pkgDir := filepath.Join(l.Opt, name) + "/"
 	scriptDir := filepath.Join(l.Opt, "scripts", name) + "/"
+	var removed []string
 	for _, t := range recorded {
 		fi, err := os.Lstat(t)
 		if err != nil || fi.Mode()&fs.ModeSymlink == 0 {
@@ -601,6 +707,7 @@ func (l *Layout) Unlink(name string) (*UnlinkResult, error) {
 		if strings.HasPrefix(dest, pkgDir) || strings.HasPrefix(dest, scriptDir) {
 			if os.Remove(t) == nil {
 				res.Removed++
+				removed = append(removed, t)
 				l.pruneIncludeDirs(t)
 			}
 		}
@@ -608,7 +715,7 @@ func (l *Layout) Unlink(name string) (*UnlinkResult, error) {
 	if err := os.Remove(l.recordPath(name)); err != nil {
 		return res, err
 	}
-	l.afterChange(true)
+	l.afterChange(removed)
 	return res, nil
 }
 
@@ -1033,6 +1140,7 @@ func (l *Layout) pruneDangling(name string) (int, error) {
 	pkgDir := filepath.Join(l.Opt, name) + "/"
 	set := map[string]bool{}
 	n, gone := 0, 0
+	var removed []string
 	for _, t := range recorded {
 		set[t] = true
 		fi, err := os.Lstat(t)
@@ -1054,6 +1162,7 @@ func (l *Layout) pruneDangling(name string) (int, error) {
 			if os.Remove(t) == nil {
 				delete(set, t)
 				n++
+				removed = append(removed, t)
 				l.pruneIncludeDirs(t)
 			}
 		}
@@ -1065,7 +1174,7 @@ func (l *Layout) pruneDangling(name string) (int, error) {
 		return n, err
 	}
 	if n > 0 {
-		l.afterChange(true)
+		l.afterChange(removed)
 	}
 	return n, nil
 }
