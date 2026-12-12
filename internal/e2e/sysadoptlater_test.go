@@ -42,8 +42,9 @@ func TestSysAdoptBookLater(t *testing.T) {
 		"/usr/include/dbus-1.0/dbus/dbus-bus.h":           install.Add(-60 * 24 * time.Hour),  // its archive's time: in its archive
 		"/usr/share/dbus-1/its/gtkbuilder.its":            install.Add(-200 * 24 * time.Hour), // gtk3's, its own time
 		"/usr/share/man/man8/dbus-daemon.8":               install,
-		"/usr/share/man/man2/dbus-daemon.2":               install, // a man-pages page of the same name
-		"/boot/dbus/grubenv":                              install, // /boot: grub-install's, the kernels'
+		"/usr/share/man/man2/dbus-daemon.2":               install,                          // a man-pages page of the same name
+		"/boot/dbus/grubenv":                              install,                          // /boot: grub-install's, the kernels'
+		"/usr/share/dbus-1/early.conf":                    install.Add(-3 * 24 * time.Hour), // installed in two goes: its own
 	}
 	for p, mt := range files {
 		full := filepath.Join(root, p)
@@ -100,7 +101,7 @@ verified = "test"
 	}
 	dbus := e.run("sys", "files", "dbus")
 	for _, want := range []string{"/usr/bin/dbus-daemon", "/usr/bin/dbus-late-named", "/usr/share/dbus-1/session.conf", "/usr/share/dbus-1/system.conf",
-		"/usr/include/dbus-1.0/dbus/dbus-bus.h", "/usr/share/man/man8/dbus-daemon.8"} {
+		"/usr/include/dbus-1.0/dbus/dbus-bus.h", "/usr/share/man/man8/dbus-daemon.8", "/usr/share/dbus-1/early.conf"} {
 		mustContain(t, dbus, want)
 	}
 	mustLack(t, dbus, "gtkbuilder.its")

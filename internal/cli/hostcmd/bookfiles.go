@@ -229,13 +229,14 @@ func (x *sysIndex) bookFiles(p *blfs.Package, ver string) []string {
 	return out
 }
 
-// olderSlack is how much older than the files a book package's lists name a
-// file below one of its directories may be and still count as its own
-// without more: an older one kept the time of its source archive (headers
+// olderSlack is how much older than the files a book package's lists name
+// (the median of their times) a file below one of its directories may be
+// and still count as its own without more (GCC was installed in two goes,
+// three days apart; a release's files are dated months before it): an older one kept the time of its source archive (headers
 // gcc copies, data an install copies with its time) or is other software's
 // (gtk3's gtkbuilder.its in gettext's /usr/share/gettext/its): it is the
 // package's when the package's source archive has it (archiveSums).
-const olderSlack = 2 * 24 * time.Hour
+const olderSlack = 30 * 24 * time.Hour
 
 // laterSlack is how much newer than the files a book package's lists name
 // (the median of their times) a file below one of its directories may be
