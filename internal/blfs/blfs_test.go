@@ -343,15 +343,26 @@ func TestTestSteps(t *testing.T) {
 <p>It is recommended to shut down the server during the tests:</p>
 <pre class="userinput"><kbd class="command">killall httpd</kbd></pre>
 <p>The test suite uses diff. Some tests are known to fail.</p>
-<p>Install the package:</p>
-<pre class="userinput"><kbd class="command">make install</kbd></pre>
+<p>Before running tests, build a support program:</p>
+<pre class="userinput"><kbd class="command">make fssum</kbd></pre>
+<p>Now, remove tests that are known to fail. As root:</p>
+<pre class="userinput"><kbd class="command">rm -rf tests/x</kbd></pre>
+<p>To test the results, issue (as the root user):</p>
+<pre class="root"><kbd class="command">pushd tests; ./cli-tests.sh; popd</kbd></pre>
+<p>Install the package as the root user:</p>
+<pre class="root"><kbd class="command">make install</kbd></pre>
+<p>If the tests of the server are wanted, install as the root user:</p>
+<pre class="root"><kbd class="command">make install-tests</kbd></pre>
 </div></body></html>`
 	b, err := Parse(pg)
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := map[string]bool{"sed -i '/catch2/d' meson.build": false, "./configure --prefix=/usr": false, "chown -R tester .": true,
-		"make check": true, "killall httpd": true, "make install": false}
+		"make check": true, "killall httpd": true, "make install": false,
+		// btrfs-progs: the root block "To test the results" is a test (it makes loop devices);
+		// a root block after a looser mention of tests is not
+		"make fssum": true, "rm -rf tests/x": true, "pushd tests; ./cli-tests.sh; popd": true, "make install-tests": false}
 	for _, s := range b.Pkgs["pkg"].Steps {
 		if w, ok := want[s.Cmd]; !ok || w != s.Test {
 			t.Errorf("%q: test %v, want %v", s.Cmd, s.Test, w)

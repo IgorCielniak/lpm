@@ -82,13 +82,19 @@ type Package struct {
 // 7: no section number in an LFS package's name ("8.80. Procps-ng").
 // 8: pages of several packages are split into them (Package.Parts); two
 // names without a comma in a list ("cxpm and sxpm") are both read.
-const ParserVersion = 8
+const ParserVersion = 9
 
 // testParaRE: a paragraph that introduces a test block ("To test the
 // results", "the test suite", "shut down the server during the tests",
 // "the number of tests which passed"); not one that only mentions tests
 // ("a dependency only used if you are running the unit tests" is a build fix).
-var testParaRE = regexp.MustCompile(`test.*results|results.*test|test ?suite|\bthe tests\b|\btests which\b|\brun the test`)
+var testParaRE = regexp.MustCompile(`test.*results|results.*test|test ?suite|\bthe tests\b|\btests which\b|\brun the test|\brunning (the )?tests\b|\btests that are known to fail\b`)
+
+// rootTestParaRE: a paragraph that says outright that the block runs the
+// tests, a root block too ("To test the results, issue (as the root user):",
+// btrfs-progs' suite, which makes loop devices and filesystems); a root
+// block after a looser mention of tests is an install step.
+var rootTestParaRE = regexp.MustCompile(`^to test the (results|package)\b`)
 
 // admonRE: a note, tip, warning or caution box (no nested divs inside).
 var admonRE = regexp.MustCompile(`(?s)<div class="admon [a-z]+">.*?</div>`)
@@ -423,7 +429,8 @@ func parseSection(id, titleHTML, sec, chapter string) *Package {
 			body := inst[m[4]:m[5]]
 			st := Step{Root: inst[m[2]:m[3]] == "root", Cmd: strings.TrimSpace(Text(body)),
 				Placeholder: replRE.MatchString(body)}
-			st.Test = !st.Root && testParaRE.MatchString(before) || testCmdRE.MatchString(st.Cmd)
+			st.Test = !st.Root && testParaRE.MatchString(before) || testCmdRE.MatchString(st.Cmd) ||
+				st.Root && rootTestParaRE.MatchString(strings.TrimSpace(before))
 			if st.Cmd != "" {
 				p.Steps = append(p.Steps, st)
 			}
