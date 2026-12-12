@@ -491,7 +491,10 @@ func (a *App) buildOnLFS(r *forge.Ref, info *forge.Repo, rel *forge.Release) err
 		"PREFIX=" + prefix, "DESTDIR=" + stage, "LPM_LIBDIR=lib",
 		fmt.Sprintf("JOBS=%d", goruntime.NumCPU()), fmt.Sprintf("MAKEFLAGS=-j%d", goruntime.NumCPU()),
 		fmt.Sprintf("CMAKE_BUILD_PARALLEL_LEVEL=%d", goruntime.NumCPU()),
-		"GOTOOLCHAIN=local", "PIP_DISABLE_PIP_VERSION_CHECK=1", "PYTHONDONTWRITEBYTECODE=1"}
+		"GOTOOLCHAIN=local", "PIP_DISABLE_PIP_VERSION_CHECK=1", "PYTHONDONTWRITEBYTECODE=1",
+		// every build goes into a new /opt/NAME/VERSION: pip must not uninstall the version in
+		// use (it finds it through /usr/local and fails on the read-only /opt tree)
+		"PIP_IGNORE_INSTALLED=1"}
 	if pcPath != "" {
 		env = append(env, "PKG_CONFIG_PATH="+pcPath)
 	}
