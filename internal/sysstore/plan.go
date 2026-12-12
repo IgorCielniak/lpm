@@ -1,0 +1,192 @@
+package sysstore
+
+import (
+	"fmt"
+	"sort"
+	"strings"
+)
+
+// Action kinds of a plan.
+const (
+	Add     = "add"     // nothing there yet
+	Replace = "replace" // another file is there: it is backed up and replaced
+	Same    = "same"    // the same file is there already
+	Keep    = "keep"    // configuration that differs from the package's last version: kept, the new one goes to PATH.lpmnew
+	Dir     = "dir"     // a directory that is there
+	MkDir   = "mkdir"   // a directory to create
+)
+
+// Action is what an install does with one entry.
+type Action struct {
+	Entry
+	Kind    string
+	Unowned bool // Replace of a file no package owned (it was installed before lpm, or by hand)
+	src     string
+}
+
+// Plan is an install or upgrade of one package, computed against the root
+// as it is.
+type Plan struct {
+	Pkg     *Package // the new manifest (Installed is set when it is applied)
+	Old     *Package // the version installed now, nil for a new package
+	Actions []Action
+	// Remove: entries of the old version the new one does not have (files
+	// and symlinks; directories go when they are empty)
+	Remove []Entry
+	// KeptConfig: configuration of the old version the new one drops, kept
+	// because it was changed
+	KeptConfig []string
+	stage      string
+}
+
+// PlanOptions change what an install may do.
+type PlanOptions struct {
+	// Replace lets the package take over files another package owns
+	Replace bool
+}
+
+// ConflictError lists the files of other packages an install would overwrite.
+type ConflictError struct {
+	Name  string
+	Files map[string]string // path → owner
+}
+
+func (e *ConflictError) Error() string {
+	var l []string
+	for p, o := range e.Files {
+		l = append(l, p+" (owned by "+o+")")
+	}
+	sort.Strings(l)
+	if len(l) > 10 {
+		l = append(l[:10], fmt.Sprintf("… and %d more", len(l)-10))
+	}
+	return fmt.Sprintf("%s would overwrite files of other packages:\n  %s", e.Name, strings.Join(l, "\n  "))
+}
+
+// PlanInstall compares the staging tree of pkg (Name, Version, Origin,
+// Verified set; Entries are filled from the stage) with the root and the
+// installed version, without changing anything.
+func (s *Store) PlanInstall(pkg *Package, stage string, opt PlanOptions) (*Plan, error) {
+	if !ValidName(pkg.Name) {
+		return nil, fmt.Errorf("%q is not a system package name", pkg.Name)
+	}
+	st, err := s.scan(stage)
+	if err != nil {
+		return nil, err
+	}
+	if len(st) == 0 {
+		return nil, fmt.Errorf("%s installs nothing", pkg.Name)
+	}
+	p := &Plan{Pkg: pkg, stage: stage}
+	if s.Installed(pkg.Name) {
+		if p.Old, err = s.Load(pkg.Name); err != nil {
+			return nil, err
+		}
+	}
+	own, err := s.Owners()
+	if err != nil {
+		return nil, err
+	}
+	old := map[string]Entry{}
+	if p.Old != nil {
+		for _, e := range p.Old.Entries {
+			old[e.Path] = e
+		}
+	}
+	conflicts := map[string]string{}
+	pkg.Entries = nil
+	newPaths := map[string]bool{}
+	for _, e := range st {
+		newPaths[e.Path] = true
+		pkg.Entries = append(pkg.Entries, e.Entry)
+		disk, there, err := s.onDisk(e.Path)
+		if err != nil {
+			return nil, err
+		}
+		a := Action{Entry: e.Entry, src: e.src}
+		switch {
+		case e.Type == "d":
+			if there && disk.Type != "d" {
+				return nil, fmt.Errorf("%s: the package has a directory where the system has a %s", e.Path, kindName(disk.Type))
+			}
+			a.Kind = Dir
+			if !there {
+				a.Kind = MkDir
+			}
+		case !there:
+			a.Kind = Add
+		case disk.Type == "d":
+			return nil, fmt.Errorf("%s: the package has a %s where the system has a directory", e.Path, kindName(e.Type))
+		case same(disk, e.Entry):
+			a.Kind = Same
+		default:
+			a.Kind = Replace
+			prev, hadIt := old[e.Path]
+			if e.Config && (!hadIt || !same(disk, prev)) {
+				a.Kind = Keep // changed since the package installed it, or never the package's
+			}
+		}
+		if e.Type != "d" {
+			if o, ok := own[e.Path]; ok && o != pkg.Name {
+				if !opt.Replace {
+					conflicts[e.Path] = o
+				}
+			} else if !ok && a.Kind == Replace {
+				a.Unowned = true
+			}
+		}
+		p.Actions = append(p.Actions, a)
+	}
+	if len(conflicts) > 0 {
+		return nil, &ConflictError{Name: pkg.Name, Files: conflicts}
+	}
+	if p.Old != nil {
+		for _, e := range p.Old.Entries {
+			if newPaths[e.Path] || e.Type == "d" {
+				continue
+			}
+			disk, there, err := s.onDisk(e.Path)
+			if err != nil {
+				return nil, err
+			}
+			switch {
+			case !there:
+			case e.Config && !same(disk, e):
+				p.KeptConfig = append(p.KeptConfig, e.Path)
+			default:
+				p.Remove = append(p.Remove, e)
+			}
+		}
+	}
+	return p, nil
+}
+
+// Count returns how many actions of each kind the plan has.
+func (p *Plan) Count() map[string]int {
+	n := map[string]int{}
+	for _, a := range p.Actions {
+		n[a.Kind]++
+	}
+	n["remove"] = len(p.Remove)
+	return n
+}
+
+// Changes reports whether applying the plan changes anything.
+func (p *Plan) Changes() bool {
+	for _, a := range p.Actions {
+		if a.Kind == Add || a.Kind == Replace || a.Kind == Keep || a.Kind == MkDir {
+			return true
+		}
+	}
+	return len(p.Remove) > 0
+}
+
+func kindName(t string) string {
+	switch t {
+	case "d":
+		return "directory"
+	case "l":
+		return "symlink"
+	}
+	return "file"
+}

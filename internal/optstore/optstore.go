@@ -128,15 +128,17 @@ func SystemHooks() Hooks {
 			}
 			return nil
 		},
-		RefreshCaches: refreshCaches,
-		System:        systemRefresh,
+		RefreshCaches: RefreshCaches,
+		System:        RefreshSystem,
 	}
 }
 
 // systemRefresh tells the system about changed links in its directories:
 // the system bus rereads its policies, udev its rules and hwdb, gdk-pixbuf and
 // GIO their module caches. Missing tools are skipped; failures are reported.
-func systemRefresh(changed []string) {
+// RefreshSystem tells the system about changed files in its directories:
+// D-Bus policies, udev rules and hwdb, gdk-pixbuf loaders, GIO modules.
+func RefreshSystem(changed []string) {
 	run := func(argv ...string) {
 		if _, err := exec.LookPath(argv[0]); err != nil {
 			return
@@ -170,7 +172,9 @@ func systemRefresh(changed []string) {
 	}
 }
 
-func refreshCaches(local string) {
+// RefreshCaches rebuilds the GSettings schemas and icon caches below dir
+// (/usr/local, /usr).
+func RefreshCaches(local string) {
 	if d := filepath.Join(local, "share/glib-2.0/schemas"); isDir(d) {
 		if p, err := exec.LookPath("glib-compile-schemas"); err == nil {
 			if err := exec.Command(p, d).Run(); err != nil {
