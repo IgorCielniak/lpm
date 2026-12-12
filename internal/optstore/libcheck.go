@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -83,6 +84,9 @@ func (l *Layout) MissingLibs(names ...string) ([]MissingLib, error) {
 	return out, nil
 }
 
+// IsELF reports whether p starts like an ELF file.
+func IsELF(p string) bool { return isELF(p) }
+
 func isELF(p string) bool {
 	f, err := os.Open(p)
 	if err != nil {
@@ -97,17 +101,25 @@ func isELF(p string) bool {
 // missingFor returns the DT_NEEDED libraries of an executable or shared
 // library that are found nowhere.
 func missingFor(file string, sysDirs, ownDirs []string) []string {
+	_, missing := resolveNeeded(file, sysDirs, ownDirs)
+	return missing
+}
+
+// resolveNeeded finds the DT_NEEDED libraries of an executable or shared
+// library as the dynamic loader would (run paths, then ownDirs and the
+// system's directories): the paths found, and the names found nowhere.
+func resolveNeeded(file string, sysDirs, ownDirs []string) (found, missing []string) {
 	f, err := elf.Open(file)
 	if err != nil {
-		return nil
+		return nil, nil
 	}
 	defer f.Close()
 	if f.Type != elf.ET_EXEC && f.Type != elf.ET_DYN {
-		return nil // objects, kernel modules
+		return nil, nil // objects, kernel modules
 	}
 	needed, err := f.DynString(elf.DT_NEEDED)
 	if err != nil || len(needed) == 0 {
-		return nil
+		return nil, nil
 	}
 	var dirs []string
 	for _, tag := range []elf.DynTag{elf.DT_RUNPATH, elf.DT_RPATH} {
@@ -122,26 +134,84 @@ func missingFor(file string, sysDirs, ownDirs []string) []string {
 		}
 	}
 	dirs = append(append(dirs, sysDirs...), ownDirs...)
-	var missing []string
 	for _, lib := range needed {
 		if strings.Contains(lib, "/") {
 			if _, err := os.Stat(lib); err != nil {
 				missing = append(missing, lib)
+			} else {
+				found = append(found, lib)
 			}
 			continue
 		}
-		found := false
+		hit := ""
 		for _, d := range dirs {
 			if _, err := os.Stat(filepath.Join(d, lib)); err == nil {
-				found = true
+				hit = filepath.Join(d, lib)
 				break
 			}
 		}
-		if !found {
+		if hit == "" {
 			missing = append(missing, lib)
+		} else {
+			found = append(found, hit)
 		}
 	}
-	return missing
+	return found, missing
+}
+
+// ELFFiles lists the programs and shared libraries below root, and the
+// directories with shared libraries among them.
+func ELFFiles(root string) (elfs, libDirs []string) {
+	own := map[string]bool{}
+	filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || !d.Type().IsRegular() {
+			return nil
+		}
+		if !strings.Contains(d.Name(), ".so") {
+			fi, err := d.Info()
+			if err != nil || fi.Mode()&0o111 == 0 {
+				return nil
+			}
+		}
+		if isELF(p) {
+			elfs = append(elfs, p)
+			if strings.Contains(d.Name(), ".so") {
+				own[filepath.Dir(p)] = true
+			}
+		}
+		return nil
+	})
+	for d := range own {
+		libDirs = append(libDirs, d)
+	}
+	sort.Strings(libDirs)
+	return elfs, libDirs
+}
+
+// Linked returns the real paths (symlinks followed: /usr/local/lib/libx.so.1
+// is /opt/x/1.0/lib/libx.so.1) of the libraries the ELF files need, found as
+// the dynamic loader would; libraries inside ownDirs are left out.
+func (l *Layout) Linked(elfs, ownDirs []string) []string {
+	sysDirs := l.libDirs()
+	set := map[string]bool{}
+	for _, f := range elfs {
+		found, _ := resolveNeeded(f, sysDirs, ownDirs)
+		for _, p := range found {
+			if slices.Contains(ownDirs, filepath.Dir(p)) {
+				continue
+			}
+			if r, err := filepath.EvalSymlinks(p); err == nil {
+				p = r
+			}
+			set[p] = true
+		}
+	}
+	out := make([]string, 0, len(set))
+	for p := range set {
+		out = append(out, p)
+	}
+	sort.Strings(out)
+	return out
 }
 
 // libDirs are the directories the dynamic loader searches: /usr/local/lib

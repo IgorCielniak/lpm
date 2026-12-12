@@ -40,6 +40,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -65,6 +66,11 @@ type Recipe struct {
 	// Target: "" builds into /opt/NAME/VERSION; "system" installs into /usr,
 	// /etc and /var as a system package (lpm sys), PREFIX=/usr
 	Target string
+	// Follows: the recipe's version is the installed version of another
+	// package (a system package or /opt build of that name, or
+	// pkg-config:MODULE): lpm upgrade moves it when that one changes, after
+	// it (introspection data built for a library: harfbuzz-gir follows harfbuzz)
+	Follows string
 	// lpm recipes bump: how a new release is verified ({version} in the URLs)
 	Checksums  string // URL of a checksum list (sha256/sha512 lines naming the source file), or gentoo:CAT/PN, fedora:PKG, blfs:ID
 	Signature  string // URL of a detached OpenPGP signature over Checksums (or over the source)
@@ -135,7 +141,7 @@ func Parse(name, src string) (*Recipe, error) {
 	}
 	strs := map[string]*string{"version": &r.Version, "source": &r.Archive.URL, "sha256": &r.Archive.SHA256,
 		"cache": &r.Archive.Cache, "git": &r.Git, "commit": &r.Commit, "installed": &r.Installed, "notes": &r.Notes,
-		"upstream": &r.Upstream, "track": &r.Track, "upgrade": &r.Upgrade, "target": &r.Target,
+		"upstream": &r.Upstream, "track": &r.Track, "upgrade": &r.Upgrade, "target": &r.Target, "follows": &r.Follows,
 		"checksums": &r.Checksums, "signature": &r.Signature, "signing_key": &r.SigningKey, "verified": &r.Verified}
 	lists := map[string]*[]string{"patches": &r.Patches, "files": &r.Files, "depends": &r.Depends}
 	for k, v := range tabs[""] {
@@ -187,6 +193,10 @@ func Parse(name, src string) (*Recipe, error) {
 		return nil, fmt.Errorf("track: %q is not a branch name", r.Track)
 	case r.Upgrade != "" && r.Upgrade != "manual":
 		return nil, fmt.Errorf("upgrade: %q (want \"manual\" or nothing)", r.Upgrade)
+	case r.Follows != "" && !followsRE.MatchString(r.Follows):
+		return nil, fmt.Errorf("follows: %q (want a package name, or pkg-config:MODULE)", r.Follows)
+	case r.Follows != "" && r.Git != "":
+		return nil, errors.New("follows is for archive recipes (a release of the followed package's version)")
 	case r.Target != "" && r.Target != "system":
 		return nil, fmt.Errorf("target: %q (want \"system\", or nothing for /opt)", r.Target)
 	case (r.Checksums != "" || r.Signature != "" || r.SigningKey != "") && r.Git != "":
@@ -411,6 +421,9 @@ func NextVersion(old, prev, next, date string) string {
 	}
 	return "git-" + date + "-" + next[:8]
 }
+
+// followsRE: a package name, or pkg-config:MODULE.
+var followsRE = regexp.MustCompile(`^(pkg-config:[A-Za-z0-9+._-]+|[a-z0-9][a-z0-9+._-]*)$`)
 
 var (
 	versionLine = regexp.MustCompile(`(?m)^version[ \t]*=[ \t]*"[^"\n]*"[ \t]*$`)
@@ -643,3 +656,60 @@ func (r *Recipe) AddKeys(kv [][2]string) error {
 
 // Quote quotes s as a TOML basic string (for writing recipe lines).
 func Quote(s string) string { return tomlString(s) }
+
+// dependsLine matches a one-line depends = [...] (the form lpm writes).
+var dependsLine = regexp.MustCompile(`(?m)^depends[ \t]*=[ \t]*\[[^\]\n]*\][ \t]*$`)
+
+// SetDepends writes depends = [...] (sorted, without duplicates): it
+// replaces a one-line depends, or adds one after the sha256 (or commit)
+// line; the rest of recipe.toml stays as it is. A depends written over
+// several lines is not changed (an error says so).
+func (r *Recipe) SetDepends(deps []string) error {
+	p := filepath.Join(r.Dir, "recipe.toml")
+	b, err := os.ReadFile(p)
+	if err != nil {
+		return err
+	}
+	src := string(b)
+	deps = slices.Compact(slices.Sorted(slices.Values(deps)))
+	quoted := make([]string, len(deps))
+	for i, d := range deps {
+		if !ValidName(d) {
+			return fmt.Errorf("depends: %q is not a recipe name", d)
+		}
+		quoted[i] = tomlString(d)
+	}
+	line := "depends = [" + strings.Join(quoted, ", ") + "]"
+	switch {
+	case dependsLine.MatchString(src):
+		src = dependsLine.ReplaceAllLiteralString(src, line)
+	case regexp.MustCompile(`(?m)^depends[ \t]*=`).MatchString(src):
+		return fmt.Errorf("%s: depends spans several lines; change it by hand to %s", p, line)
+	default:
+		loc := sha256Line.FindStringIndex(src)
+		if loc == nil {
+			loc = commitLine.FindStringIndex(src)
+		}
+		if loc == nil {
+			return fmt.Errorf("%s: no sha256 or commit line to add depends after", p)
+		}
+		src = src[:loc[1]] + "\n" + line + src[loc[1]:]
+	}
+	if _, err := Parse(r.Name, src); err != nil {
+		return fmt.Errorf("%s after the change: %w", p, err)
+	}
+	fi, err := os.Stat(p)
+	if err != nil {
+		return err
+	}
+	tmp := p + ".tmp"
+	if err := os.WriteFile(tmp, []byte(src), fi.Mode().Perm()); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, p); err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	r.Depends = deps
+	return nil
+}

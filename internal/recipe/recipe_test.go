@@ -275,3 +275,32 @@ func TestSourceVersion(t *testing.T) {
 		}
 	}
 }
+
+func TestSetDepends(t *testing.T) {
+	d := t.TempDir()
+	base := "# a comment\nversion = \"1\"\nsource = \"https://x/y-1.tar.gz\"\nsha256 = \"" + strings.Repeat("a", 64) + "\"\nnotes = \"n\"\n"
+	os.WriteFile(filepath.Join(d, "recipe.toml"), []byte(base), 0o644)
+	r := &Recipe{Name: "y", Dir: d}
+	if err := r.SetDepends([]string{"b", "a", "b"}); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := os.ReadFile(filepath.Join(d, "recipe.toml"))
+	want := strings.Replace(base, "\nnotes", "\ndepends = [\"a\", \"b\"]\nnotes", 1)
+	if string(got) != want {
+		t.Errorf("added:\n%s\nwant:\n%s", got, want)
+	}
+	if err := r.SetDepends([]string{"c"}); err != nil {
+		t.Fatal(err)
+	}
+	got, _ = os.ReadFile(filepath.Join(d, "recipe.toml"))
+	if !strings.Contains(string(got), "depends = [\"c\"]\n") || strings.Count(string(got), "depends") != 1 || !strings.HasPrefix(string(got), "# a comment\n") {
+		t.Errorf("replaced:\n%s", got)
+	}
+	if err := r.SetDepends([]string{"Bad Name"}); err == nil {
+		t.Error("accepted a bad name")
+	}
+	os.WriteFile(filepath.Join(d, "recipe.toml"), []byte(base+"depends = [\n  \"a\",\n]\n"), 0o644)
+	if err := r.SetDepends([]string{"b"}); err == nil {
+		t.Error("rewrote a depends over several lines")
+	}
+}

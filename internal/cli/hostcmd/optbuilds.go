@@ -101,8 +101,11 @@ func optBuilds(l *optstore.Layout) []optBuild {
 func (a app) upgradeOptBuilds(rebuild bool) {
 	c := a.ForgeClient()
 	// /opt builds and system packages from recipes, libraries before what needs them
-	for _, b := range a.orderBuilds(append(optBuilds(a.OptLayout()), a.sysBuilds()...)) {
-		if only := a.Opts.Pos; len(only) > 0 && !slices.Contains(only, b.Name) && !slices.Contains(only, "opt:"+b.Name) && !slices.Contains(only, "sys:"+b.Name) {
+	builds := a.orderBuilds(append(optBuilds(a.OptLayout()), a.sysBuilds()...))
+	only := a.followersOf(builds, a.Opts.Pos) // naming a package takes what follows it along
+	namedBuilds = only
+	for _, b := range builds {
+		if len(only) > 0 && !slices.Contains(only, b.Name) && !slices.Contains(only, "opt:"+b.Name) && !slices.Contains(only, "sys:"+b.Name) {
 			continue
 		}
 		if id, ok := strings.CutPrefix(b.Origin, "blfs:"); ok {
@@ -257,6 +260,9 @@ func (a app) orderBuilds(builds []optBuild) []optBuild {
 		if r, ok := forge.Parse(b.Origin); ok && r.Host == "recipe" {
 			if rec, err := a.findRecipe(r.Repo); err == nil {
 				deps[b.Name] = rec.Depends
+				if rec.Follows != "" && !strings.HasPrefix(rec.Follows, "pkg-config:") {
+					deps[b.Name] = append(slices.Clone(rec.Depends), rec.Follows) // after what it follows
+				}
 			}
 		}
 	}
@@ -327,4 +333,30 @@ func init() {
 			app{a}.upgradeOptBuilds(a.Opts.Bool("builds") && !a.Dry())
 		}
 	}})
+}
+
+// followersOf adds to the names given the recipe builds that follow one of
+// them (recipe follows = NAME), and those that follow those.
+func (a app) followersOf(builds []optBuild, names []string) []string {
+	if len(names) == 0 {
+		return nil
+	}
+	out := slices.Clone(names)
+	for changed := true; changed; {
+		changed = false
+		for _, b := range builds {
+			r, ok := forge.Parse(b.Origin)
+			if !ok || r.Host != "recipe" || slices.Contains(out, b.Name) {
+				continue
+			}
+			if rec, err := a.findRecipe(r.Repo); err == nil && rec.Follows != "" {
+				f := rec.Follows
+				if slices.Contains(out, f) || slices.Contains(out, "sys:"+f) || slices.Contains(out, "opt:"+f) {
+					out = append(out, b.Name)
+					changed = true
+				}
+			}
+		}
+	}
+	return out
 }

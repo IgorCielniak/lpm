@@ -88,7 +88,7 @@ func (a app) upgradeTrackedRecipe(name, cur string, rec *recipe.Recipe, rebuild 
 		a.Env.Logf("%s: %s is the newest commit on %s", name, rec.Commit[:8], rec.Track)
 		return
 	}
-	named := slices.Contains(a.Opts.Pos, name) || slices.Contains(a.Opts.Pos, kindOf(rec).prefix+":"+name)
+	named := slices.Contains(a.Opts.Pos, name) || slices.Contains(a.Opts.Pos, kindOf(rec).prefix+":"+name) || slices.Contains(namedBuilds, name)
 	if !rebuild || (rec.Upgrade == "manual" && !named) {
 		how := "sudo lpm upgrade --builds " + name
 		if rec.Upgrade == "manual" {
@@ -165,6 +165,10 @@ func (a app) buildTrackedRecipe(name, cur string, rec *recipe.Recipe, next strin
 // latestRecipeRelease returns the newest released version of an archive
 // recipe and where it was found; "" when there is none to compare.
 func (a app) latestRecipeRelease(name string, rec *recipe.Recipe) (string, string, error) {
+	if rec.Follows != "" {
+		v, err := a.followedVersion(rec.Follows)
+		return v, rec.Follows + " (followed)", err
+	}
 	src := rec.ReleaseSource()
 	if src == "" {
 		return "", "", nil
@@ -216,12 +220,17 @@ func (a app) upgradeArchiveRecipe(name, cur string, rec *recipe.Recipe, rebuild 
 		ui.Warn("%s: could not check for new releases (%s: %v)", name, src, err)
 		return
 	}
+	if rec.Follows != "" && latest != "" && (version.Dpkg{}).Compare(latest, cur) < 0 {
+		// what it follows went back (lpm sys undo): rebuilding at that version is a decision
+		ui.Info("%s (%s): %s installed, but %s is %s (sudo lpm recipes bump %s %s, then build it)", name, kindOf(rec).label, cur, rec.Follows, latest, rec.Name, latest)
+		return
+	}
 	if latest == "" || (version.Dpkg{}).Compare(latest, cur) <= 0 {
 		a.Env.Logf("%s: %s is the newest release (%s)", name, cur, src)
 		return
 	}
 	verifiable := rec.Checksums != "" || rec.Signature != ""
-	named := slices.Contains(a.Opts.Pos, name) || slices.Contains(a.Opts.Pos, kindOf(rec).prefix+":"+name)
+	named := slices.Contains(a.Opts.Pos, name) || slices.Contains(a.Opts.Pos, kindOf(rec).prefix+":"+name) || slices.Contains(namedBuilds, name)
 	if where, files, ok, err := a.distroFiles(rec); ok {
 		// verified against a distribution: wait until it lists the release (no download before)
 		if err != nil {
@@ -394,3 +403,33 @@ func previousNote(name, cur string, rec *recipe.Recipe) {
 	ui.Info("%s: the previous version stays in /opt/%s/%s (`lpm opt switch %s %s` goes back, `lpm opt remove %s %s` deletes it)",
 		name, name, cur, name, cur, name, cur)
 }
+
+// followedVersion is the installed version of what a recipe follows: a
+// system package, an /opt build, or pkg-config:MODULE.
+func (a app) followedVersion(f string) (string, error) {
+	if mod, ok := strings.CutPrefix(f, "pkg-config:"); ok {
+		pcPath, _ := lfsSearchPaths()
+		cmd := exec.Command("pkg-config", "--modversion", mod)
+		cmd.Env = append(os.Environ(), "PKG_CONFIG_PATH="+pcPath)
+		out, err := cmd.Output()
+		if err != nil {
+			return "", fmt.Errorf("pkg-config does not know %s", mod)
+		}
+		return strings.TrimSpace(string(out)), nil
+	}
+	if p, err := a.sysStore().Load(f); err == nil {
+		return p.Version, nil
+	}
+	if pkgs, err := a.OptLayout().List(); err == nil {
+		for _, p := range pkgs {
+			if p.Name == f && p.Current != "" {
+				return p.Current, nil
+			}
+		}
+	}
+	return "", fmt.Errorf("%s is not installed (no system package or /opt build of that name)", f)
+}
+
+// namedBuilds: the builds lpm upgrade NAME… concerns, with those that follow
+// a named one (set by upgradeOptBuilds for this run)
+var namedBuilds []string
