@@ -13,7 +13,6 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/IgorCielniak/lpm/internal/blfs"
 	"github.com/IgorCielniak/lpm/internal/recipe"
 )
 
@@ -67,7 +66,7 @@ func (a *App) distroFiles(rec *recipe.Recipe) (where string, files []distFile, o
 		}
 		return where, files, true, nil
 	case "blfs":
-		book, err := blfs.Load(filepath.Join(a.blfsDir(), "index.gob.gz"))
+		book, err := a.blfsIndex()
 		if err != nil {
 			return "the BLFS book", nil, true, fmt.Errorf("no BLFS book (sudo lpm blfs update): %w", err)
 		}

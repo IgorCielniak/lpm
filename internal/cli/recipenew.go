@@ -14,7 +14,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/IgorCielniak/lpm/internal/blfs"
 	"github.com/IgorCielniak/lpm/internal/fetch"
 	"github.com/IgorCielniak/lpm/internal/recipe"
 	"github.com/IgorCielniak/lpm/internal/ui"
@@ -102,7 +101,7 @@ func (a *App) findDistroMatches(names []string, file, fileName string) (out, can
 			try(&recipe.Recipe{Checksums: "fedora:" + pkg}, "")
 		}
 	}
-	if book, err := blfs.Load(filepath.Join(a.blfsDir(), "index.gob.gz")); err == nil {
+	if book, err := a.blfsIndex(); err == nil {
 		sum, err := fileHash(file, md5.New())
 		if err == nil {
 			ids := make([]string, 0, len(book.Pkgs))
