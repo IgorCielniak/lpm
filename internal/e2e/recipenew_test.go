@@ -113,6 +113,12 @@ func TestRecipesNewAndAudit(t *testing.T) {
 	mu.Unlock()
 	out, _ = e.try("recipes", "audit", "other")
 	mustContain(t, out, `+ checksums = "fedora:other"`)
+	// -n with --apply shows the change and writes nothing
+	out, _ = e.try("recipes", "audit", "other", "--apply", "-n")
+	mustContain(t, out, "would be fixed (dry run: nothing written)")
+	mustLack(t, out, "added to")
+	b, _ = os.ReadFile(filepath.Join(e.Root, "etc", "recipes", "other", "recipe.toml"))
+	mustLack(t, string(b), "checksums")
 	e.run("recipes", "audit", "other", "--apply")
 	b, _ = os.ReadFile(filepath.Join(e.Root, "etc", "recipes", "other", "recipe.toml"))
 	mustContain(t, string(b), `checksums = "fedora:other"`)

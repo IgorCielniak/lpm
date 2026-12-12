@@ -278,7 +278,8 @@ func (a *App) recipeAudit(names []string) error {
 	for _, e := range errs {
 		ui.Error("%v", e)
 	}
-	apply := a.Opts.Bool("apply")
+	dry := a.Opts.Bool("dry-run", "n")
+	apply := a.Opts.Bool("apply") && !dry
 	fine, fixable, open := 0, 0, 0
 	for _, rec := range recs {
 		if len(names) > 0 && !contains(names, rec.Name) {
@@ -349,7 +350,9 @@ func (a *App) recipeAudit(names []string) error {
 		}
 	}
 	verb := "can be fixed (lpm recipes audit --apply)"
-	if apply {
+	if dry && a.Opts.Bool("apply") {
+		verb = "would be fixed (dry run: nothing written)"
+	} else if apply {
 		verb = "fixed"
 	}
 	ui.Info("%d recipe(s) ready for verified upgrades; %d %s; %d need a hand", fine, fixable, verb, open)
