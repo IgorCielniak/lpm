@@ -170,9 +170,16 @@ func blfsHave(p *blfs.Package, pcPath string) (bool, string) {
 	if !strings.HasPrefix(lib, "lib") {
 		lib = "lib" + lib
 	}
-	for _, d := range []string{"/usr/lib", "/usr/local/lib"} {
-		if _, err := os.Stat(filepath.Join(d, lib+".so")); err == nil {
-			return true, filepath.Join(d, lib+".so")
+	// the book's own list first (mesa installs libGL.so, not libmesa.so), then the name
+	libs := p.Libraries
+	if len(libs) > 1 {
+		libs = libs[:1] // the first: later ones are often plugins or shared with others
+	}
+	for _, l := range append(libs, lib+".so") {
+		for _, d := range []string{"/usr/lib64", "/usr/lib", "/lib64", "/usr/local/lib"} {
+			if _, err := os.Stat(filepath.Join(d, l)); err == nil {
+				return true, filepath.Join(d, l)
+			}
 		}
 	}
 	return false, ""

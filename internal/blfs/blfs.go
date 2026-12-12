@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -52,12 +53,14 @@ type Package struct {
 	Kernel                   []KernelOpt
 	Steps                    []Step
 	Programs                 []string // the "Installed Programs" list
+	Libraries                []string // the "Installed Libraries" list (lib*.so names)
 }
 
 // ParserVersion goes up whenever Parse finds more or different things in the
 // same book; an index saved by an older parser is Stale and gets parsed again.
 // 2: headings whose anchor the book wraps (177 packages were missing).
-const ParserVersion = 2
+// 3: the "Installed Libraries" list (Package.Libraries).
+const ParserVersion = 3
 
 // Book is a parsed edition.
 type Book struct {
@@ -86,6 +89,8 @@ var (
 	screenRE  = regexp.MustCompile(`(?s)<pre class="screen">(.*?)</pre>`)
 	kOptRE    = regexp.MustCompile(`(<\*/M>|<\*>|<M>|<M/\*>|\[\*\]|<\*/M/ >)[^\n]*?\[([A-Z0-9_]+)\]\s*$`)
 	progRE    = regexp.MustCompile(`(?s)Installed Programs?:</strong>\s*<span class="segbody">(.*?)</span>`)
+	libsRE    = regexp.MustCompile(`(?s)Installed Librar(?:y|ies):</strong>\s*<span class="segbody">(.*?)</span>`)
+	soRE      = regexp.MustCompile(`\blib[\w+.-]*?\.so\b`)
 	verRE     = regexp.MustCompile(`^(.+?)-(\d[\w.+~-]*)$`)
 	replRE    = regexp.MustCompile(`class=\s*"replaceable"`)
 	extRE     = regexp.MustCompile(`(\.tar)?\.(xz|gz|bz2|zst|lz|tgz|zip)$`)
@@ -223,6 +228,13 @@ func Parse(page string) (*Book, error) {
 				f = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(f), "and "))
 				if f, _, _ = strings.Cut(f, " "); f != "" && f != "None" {
 					p.Programs = append(p.Programs, f)
+				}
+			}
+		}
+		if m := libsRE.FindStringSubmatch(sec); m != nil {
+			for _, l := range soRE.FindAllString(tagRE.ReplaceAllString(m[1], " "), -1) {
+				if !slices.Contains(p.Libraries, l) {
+					p.Libraries = append(p.Libraries, l)
 				}
 			}
 		}
