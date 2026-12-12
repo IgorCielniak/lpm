@@ -235,7 +235,9 @@ const lfsPage = `<html><p>Version 13.1-systemd</p><body>
 <pre class="userinput"><kbd class="command">mv -v /usr/bin/gzip /bin</kbd></pre>
 </div>
 <div class="content"><strong class="segtitle">Installed programs:</strong> <span class="segbody">gunzip, gzip, and zcat</span>
-<strong class="segtitle">Installed library:</strong> <span class="segbody">libgz.so</span></div>
+<strong class="segtitle">Installed libraries:</strong> <span class="segbody">ld-linux-x86-64.so.2, libc.{a,so}, libdl.{a,so.2},
+libgz.so, libz_nonshared.a, /usr/lib/gz/plugin.so, and libfoo.so (symlink to libbar.so)</span>
+<strong class="segtitle">Installed directories:</strong> <span class="segbody">/usr/{include,share}/gz, /usr/share/doc/gzip-1.14, and None</span></div>
 <h2 class="title"><a id="ch-tools-gzip" name="x"></a>6.8. Gzip-1.14</h2>
 <pre class="userinput"><kbd class="command">./configure --prefix=/usr --host=$LFS_TGT</kbd></pre>
 </body></html>`
@@ -255,8 +257,17 @@ func TestParseLFS(t *testing.T) {
 	if len(p.Extra) != 1 || !strings.HasSuffix(p.Extra[0], "gzip-1.14-fix-1.patch") {
 		t.Errorf("patches %v", p.Extra)
 	}
-	if strings.Join(p.Programs, " ") != "gunzip gzip zcat" || strings.Join(p.Libraries, " ") != "libgz.so" {
-		t.Errorf("lower-case lists: programs %v libraries %v", p.Programs, p.Libraries)
+	if strings.Join(p.Programs, " ") != "gunzip gzip zcat" {
+		t.Errorf("lower-case lists: programs %v", p.Programs)
+	}
+	if got := strings.Join(p.Libraries, " "); got != "ld-linux-x86-64.so.2 libc.a libc.so libdl.a libdl.so.2 libgz.so libz_nonshared.a libfoo.so" {
+		t.Errorf("libraries (brace forms, static, versioned, notes): %q", got)
+	}
+	if got := strings.Join(p.Directories, " "); got != "/usr/include/gz /usr/share/gz /usr/share/doc/gzip-1.14" {
+		t.Errorf("directories: %q", got)
+	}
+	if got := strings.Join(p.Paths, " "); got != "/usr/lib/gz/plugin.so" {
+		t.Errorf("paths: %q", got)
 	}
 	build, install := p.SplitInstall(true)
 	if strings.Join(build, "|") != "patch -Np1 -i ../gzip-1.14-fix-1.patch|./configure --prefix=/usr|make" ||
@@ -336,5 +347,20 @@ func TestTestSteps(t *testing.T) {
 	}
 	if len(want) > 0 {
 		t.Errorf("steps not found: %v", want)
+	}
+}
+
+func TestExpandBraces(t *testing.T) {
+	for in, want := range map[string]string{
+		"libc.{a,so}":          "libc.a libc.so",
+		"/usr/{include,lib}/x": "/usr/include/x /usr/lib/x",
+		"a{b,c}d{e,f}":         "abde abdf acde acdf",
+		"x{a,{b,c}}":           "xa xb xc",
+		"plain":                "plain",
+		"broken{a,b":           "broken{a,b",
+	} {
+		if got := strings.Join(ExpandBraces(in), " "); got != want {
+			t.Errorf("ExpandBraces(%q) = %q, want %q", in, got, want)
+		}
 	}
 }

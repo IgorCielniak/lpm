@@ -53,7 +53,9 @@ type Package struct {
 	Kernel                   []KernelOpt
 	Steps                    []Step
 	Programs                 []string // the "Installed Programs" list
-	Libraries                []string // the "Installed Libraries" list (lib*.so names)
+	Libraries                []string // the "Installed Libraries" list: file names (libc.so, libc.a, ld-linux-x86-64.so.2)
+	Directories              []string // the "Installed Directories" list (absolute)
+	Paths                    []string // absolute paths written in the programs or libraries lists
 }
 
 // ParserVersion goes up whenever Parse finds more or different things in the
@@ -63,7 +65,10 @@ type Package struct {
 // 4: a step is a test by the paragraph right before it (bash's make install
 // was taken for one), and test preparation (chown -R tester) is one.
 // 5: "Installed programs:" in any case (the LFS book writes them in lower case).
-const ParserVersion = 5
+// 6: brace forms in the lists (libc.{a,so}: glibc and gcc lost most of their
+// libraries), static and versioned library names, the "Installed
+// Directories" list, absolute paths in the lists.
+const ParserVersion = 6
 
 // testParaRE: a paragraph that introduces a test block ("To test the
 // results", "the test suite", "shut down the server during the tests",
@@ -106,6 +111,8 @@ var (
 	kOptRE    = regexp.MustCompile(`(<\*/M>|<\*>|<M>|<M/\*>|\[\*\]|<\*/M/ >)[^\n]*?\[([A-Z0-9_]+)\]\s*$`)
 	progRE    = regexp.MustCompile(`(?si)Installed Programs?:</strong>\s*<span class="segbody">(.*?)</span>`)
 	libsRE    = regexp.MustCompile(`(?si)Installed Librar(?:y|ies):</strong>\s*<span class="segbody">(.*?)</span>`)
+	dirsRE    = regexp.MustCompile(`(?si)Installed Director(?:y|ies):</strong>\s*<span class="segbody">(.*?)</span>`)
+	libNameRE = regexp.MustCompile(`^(?:lib|ld-)[\w+.-]*?\.(?:a|so)(?:\.[\w.]+)?$`)
 	soRE      = regexp.MustCompile(`\blib[\w+.-]*?\.so\b`)
 	verRE     = regexp.MustCompile(`^(.+?)-(\d[\w.+~-]*)$`)
 	replRE    = regexp.MustCompile(`class=\s*"replaceable"`)
@@ -116,6 +123,96 @@ var (
 // Text turns an HTML fragment into text.
 func Text(s string) string {
 	return html.UnescapeString(tagRE.ReplaceAllString(s, ""))
+}
+
+// listItems splits a book's "Installed …" list ("a, b, and c.{x,y}
+// (symlink to b)") into its items, brace forms expanded and notes after
+// the name dropped; "None" is no item.
+func listItems(html string) []string {
+	var out []string
+	for _, f := range splitTop(oneLine(html)) {
+		f = strings.TrimSpace(f)
+		f = strings.TrimSpace(strings.TrimPrefix(f, "and "))
+		if f, _, _ = strings.Cut(f, " "); f == "" || strings.EqualFold(f, "none") {
+			continue
+		}
+		out = append(out, ExpandBraces(f)...)
+	}
+	return out
+}
+
+// splitTop splits s at the commas outside braces.
+func splitTop(s string) []string {
+	var out []string
+	depth, start := 0, 0
+	for k := 0; k < len(s); k++ {
+		switch s[k] {
+		case '{':
+			depth++
+		case '}':
+			if depth > 0 {
+				depth--
+			}
+		case ',':
+			if depth == 0 {
+				out = append(out, s[start:k])
+				start = k + 1
+			}
+		}
+	}
+	return append(out, s[start:])
+}
+
+// ExpandBraces expands shell brace forms: libc.{a,so} is libc.a and
+// libc.so, /usr/{include,lib}/x is /usr/include/x and /usr/lib/x.
+func ExpandBraces(s string) []string {
+	i := strings.Index(s, "{")
+	if i < 0 {
+		return []string{s}
+	}
+	depth, j := 0, -1
+	for k := i; k < len(s); k++ {
+		if s[k] == '{' {
+			depth++
+		} else if s[k] == '}' {
+			if depth--; depth == 0 {
+				j = k
+				break
+			}
+		}
+	}
+	if j < 0 {
+		return []string{s} // unbalanced: as it is
+	}
+	// the alternatives, split at top-level commas
+	var alts []string
+	depth, start := 0, i+1
+	for k := i + 1; k < j; k++ {
+		switch s[k] {
+		case '{':
+			depth++
+		case '}':
+			depth--
+		case ',':
+			if depth == 0 {
+				alts = append(alts, s[start:k])
+				start = k + 1
+			}
+		}
+	}
+	alts = append(alts, s[start:j])
+	var out []string
+	for _, a := range alts {
+		out = append(out, ExpandBraces(s[:i]+a+s[j+1:])...)
+	}
+	return out
+}
+
+func appendNew(l []string, s string) []string {
+	if slices.Contains(l, s) {
+		return l
+	}
+	return append(l, s)
 }
 
 func oneLine(s string) string { return strings.TrimSpace(spaceRE.ReplaceAllString(Text(s), " ")) }
@@ -246,17 +343,32 @@ func Parse(page string) (*Book, error) {
 			}
 		}
 		if m := progRE.FindStringSubmatch(sec); m != nil {
-			for _, f := range strings.Split(oneLine(m[1]), ",") {
-				f = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(f), "and "))
-				if f, _, _ = strings.Cut(f, " "); f != "" && f != "None" {
-					p.Programs = append(p.Programs, f)
+			for _, f := range listItems(m[1]) {
+				if strings.HasPrefix(f, "/") {
+					p.Paths = appendNew(p.Paths, f)
+				} else {
+					p.Programs = appendNew(p.Programs, f)
 				}
 			}
 		}
 		if m := libsRE.FindStringSubmatch(sec); m != nil {
-			for _, l := range soRE.FindAllString(tagRE.ReplaceAllString(m[1], " "), -1) {
-				if !slices.Contains(p.Libraries, l) {
-					p.Libraries = append(p.Libraries, l)
+			for _, l := range listItems(m[1]) {
+				switch {
+				case strings.HasPrefix(l, "/"):
+					p.Paths = appendNew(p.Paths, l)
+				case libNameRE.MatchString(l):
+					p.Libraries = appendNew(p.Libraries, l)
+				default: // "the foo module", "libfoo.so (symlink …)": a library name in it
+					for _, so := range soRE.FindAllString(l, -1) {
+						p.Libraries = appendNew(p.Libraries, so)
+					}
+				}
+			}
+		}
+		if m := dirsRE.FindStringSubmatch(sec); m != nil {
+			for _, d := range listItems(m[1]) {
+				if strings.HasPrefix(d, "/") && d != "/" {
+					p.Directories = appendNew(p.Directories, strings.TrimSuffix(d, "/"))
 				}
 			}
 		}
