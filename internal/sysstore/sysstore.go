@@ -59,9 +59,17 @@ type Store struct {
 	DB     string // manifests and transactions (Root/var/lib/lpm/sys)
 	Hooks  Hooks
 	KeepTx int // transactions kept for undo (0: 20)
-	// Owned reports paths other parts of lpm own (/opt builds' links in
-	// /usr/local): never a system package's, and not "unowned"
-	Owned func(path string) bool
+	// Others names what else owns a path ("" for nothing): the links of
+	// /opt builds in system directories. No system package may replace
+	// those, and they are not "unowned".
+	Others func(path string) string
+}
+
+func (s *Store) other(path string) string {
+	if s.Others == nil {
+		return ""
+	}
+	return s.Others(path)
 }
 
 // New returns the store of root (/ on the host).

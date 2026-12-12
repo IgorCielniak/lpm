@@ -269,6 +269,20 @@ func TestConflicts(t *testing.T) {
 	if o, _ := s.Owner("/usr/bin/shared"); o != "b" || read(t, s, "/usr/bin/shared") != "b" {
 		t.Errorf("replace: owner %q", o)
 	}
+	// a link of an /opt build is never replaced
+	os.Symlink("/opt/x/current/lib/libx.so", s.real("/usr/lib/libx.so"))
+	s.Others = func(p string) string {
+		if t, err := os.Readlink(s.real(p)); err == nil && strings.HasPrefix(t, "/opt/") {
+			return "/opt build x"
+		}
+		return ""
+	}
+	if _, err := s.PlanInstall(&Package{Name: "d", Version: "1"}, stage(t, map[string]string{"usr/lib/libx.so": "d"}), PlanOptions{Replace: true}); !errors.As(err, &ce) || ce.Files["/usr/lib/libx.so"] != "/opt build x" {
+		t.Errorf("replaced an /opt link: %v", err)
+	}
+	if u, _ := s.Unowned([]string{"/usr/lib"}); len(u) != 0 {
+		t.Errorf("an /opt link is unowned: %v", u)
+	}
 	// a directory where a file is, and the other way round
 	os.WriteFile(s.real("/usr/share/thing"), []byte("x"), 0o644)
 	if _, err := s.PlanInstall(&Package{Name: "c", Version: "1"}, stage(t, map[string]string{"usr/share/thing/x": "x"}), PlanOptions{}); err == nil {
