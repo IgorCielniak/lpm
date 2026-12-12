@@ -195,6 +195,9 @@ func (l *Layout) libDirs() []string {
 	read(l.System+"/etc/ld.so.conf", 0)
 	for _, d := range []string{"/lib64", "/usr/lib64", "/lib", "/usr/lib"} {
 		dirs = append(dirs, l.System+d)
+		if l.System != "" {
+			dirs = append(dirs, d) // a test or staging root: the C library is still the system's
+		}
 	}
 	return dirs
 }
