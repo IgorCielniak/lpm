@@ -133,20 +133,34 @@ func SystemHooks() Hooks {
 	}
 }
 
-// systemRefresh tells the system about changed links in its directories:
-// the system bus rereads its policies, udev its rules and hwdb, gdk-pixbuf and
-// GIO their module caches. Missing tools are skipped; failures are reported.
 // RefreshSystem tells the system about changed files in its directories:
-// D-Bus policies, udev rules and hwdb, gdk-pixbuf loaders, GIO modules.
+// the system bus rereads its policies, udev its rules and hwdb, gdk-pixbuf
+// and GIO their module caches. Missing tools are skipped; failures are
+// reported.
 func RefreshSystem(changed []string) {
-	run := func(argv ...string) {
-		if _, err := exec.LookPath(argv[0]); err != nil {
-			return
+	ReloadDaemons(changed)
+	has := func(part string) string {
+		for _, c := range changed {
+			if strings.Contains(c, part) {
+				return c
+			}
 		}
-		if out, err := exec.Command(argv[0], argv[1:]...).CombinedOutput(); err != nil {
-			fmt.Fprintf(os.Stderr, "lpm: %s: %v: %s\n", strings.Join(argv, " "), err, strings.TrimSpace(string(out)))
-		}
+		return ""
 	}
+	if has("/udev/hwdb.d/") != "" {
+		run("udevadm", "hwdb", "--update")
+	}
+	if has("/gdk-pixbuf-2.0/") != "" {
+		run("gdk-pixbuf-query-loaders", "--update-cache")
+	}
+	if c := has("/gio/modules/"); c != "" {
+		run("gio-querymodules", filepath.Dir(c))
+	}
+}
+
+// ReloadDaemons tells running daemons about changed files they read: the
+// system bus its policies, udev its rules.
+func ReloadDaemons(changed []string) {
 	has := func(part string) string {
 		for _, c := range changed {
 			if strings.Contains(c, part) {
@@ -161,14 +175,15 @@ func RefreshSystem(changed []string) {
 	if has("/udev/rules.d/") != "" {
 		run("udevadm", "control", "--reload")
 	}
-	if has("/udev/hwdb.d/") != "" {
-		run("udevadm", "hwdb", "--update")
+}
+
+// run runs a tool if it is installed, reporting a failure.
+func run(argv ...string) {
+	if _, err := exec.LookPath(argv[0]); err != nil {
+		return
 	}
-	if has("/gdk-pixbuf-2.0/") != "" {
-		run("gdk-pixbuf-query-loaders", "--update-cache")
-	}
-	if c := has("/gio/modules/"); c != "" {
-		run("gio-querymodules", filepath.Dir(c))
+	if out, err := exec.Command(argv[0], argv[1:]...).CombinedOutput(); err != nil {
+		fmt.Fprintf(os.Stderr, "lpm: %s: %v: %s\n", strings.Join(argv, " "), err, strings.TrimSpace(string(out)))
 	}
 }
 

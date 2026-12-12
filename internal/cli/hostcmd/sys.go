@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -13,7 +12,6 @@ import (
 	"github.com/IgorCielniak/lpm/internal/cli"
 	"github.com/IgorCielniak/lpm/internal/fetch"
 	"github.com/IgorCielniak/lpm/internal/forge"
-	"github.com/IgorCielniak/lpm/internal/optstore"
 	"github.com/IgorCielniak/lpm/internal/sysstore"
 	"github.com/IgorCielniak/lpm/internal/ui"
 )
@@ -21,8 +19,8 @@ import (
 func init() {
 	cli.Register(&cli.Command{Name: "sys", Lock: false,
 		Dry: cli.ReadOnly, DrySub: map[string]cli.DryMode{"install": cli.DryRun, "adopt": cli.DryRun, "remove": cli.DryRun,
-			"rm": cli.DryRun, "undo": cli.DryRun},
-		Args: "[list] | info NAME | files NAME | owner PATH... | check [NAME...] | unowned [DIR...] | versions [NAME...] | install NAME | adopt NAME | adopt --from book|records|archive|book+archive NAME... | remove NAME... | history | undo [ID]",
+			"rm": cli.DryRun, "undo": cli.DryRun, "triggers": cli.DryRun},
+		Args: "[list] | info NAME | files NAME | owner PATH... | check [NAME...] | unowned [DIR...] | versions [NAME...] | triggers [--run] [NAME...] | install NAME | adopt NAME | adopt --from book|records|archive|book+archive NAME... | remove NAME... | history | undo [ID]",
 		Help: "System packages: software in /usr, /etc and /var of a host without a distribution package manager\n\n" +
 			"A recipe with target = \"system\" builds with PREFIX=/usr; lpm records every file it installs\n" +
 			"(a manifest per package) and changes the system so that each change can be undone.\n\n" +
@@ -37,6 +35,11 @@ func init() {
 			"                        (a changed file in /etc is reported, not an error); exits 1 on problems\n" +
 			"  unowned [DIR...]      files no system package owns (default /usr /etc), with --count per\n" +
 			"                        directory: what is left to adopt\n" +
+			"  triggers [--run] [NAME...]  the files made from the files of many packages (ld.so.cache,\n" +
+			"                        the MIME database, schemas, icon caches, udev's hwdb, man's index…):\n" +
+			"                        no package's, made again after a change to what they are made from;\n" +
+			"                        exits 1 when one is stale or not made; --run makes those (or the\n" +
+			"                        named ones); -v: what each is and its command\n" +
 			"  install NAME          build recipe NAME and install it: the plan (added, replaced, removed,\n" +
 			"                        kept configuration) is shown first; files other packages own are\n" +
 			"                        refused (--replace takes them over). Same as lpm build --native recipe:NAME\n" +
@@ -113,29 +116,6 @@ func (a app) sysStore() *sysstore.Store {
 	return s
 }
 
-// sysAfter tells the system about changed files: the dynamic linker's cache,
-// schemas, icon caches, D-Bus, udev, loaders and modules.
-func sysAfter(changed []string) {
-	libs, caches := false, false
-	for _, c := range changed {
-		if strings.Contains(c, "/lib/") || strings.Contains(c, "/lib64/") {
-			libs = true
-		}
-		if strings.HasPrefix(c, "/usr/share/glib-2.0/schemas/") || strings.HasPrefix(c, "/usr/share/icons/") {
-			caches = true
-		}
-	}
-	if libs {
-		if out, err := exec.Command("ldconfig").CombinedOutput(); err != nil {
-			ui.Warn("ldconfig: %v: %s", err, strings.TrimSpace(string(out)))
-		}
-	}
-	if caches {
-		optstore.RefreshCaches("/usr")
-	}
-	optstore.RefreshSystem(changed)
-}
-
 // installSystemBuild installs (or with adopt, records) a system recipe's
 // staging tree as package name, showing the plan and asking first.
 func (a app) installSystemBuild(name, ver, origin, stage string, adopt bool) error {
@@ -160,6 +140,9 @@ func (a app) installSystemBuild(name, ver, origin, stage string, adopt bool) err
 			}
 			for _, o := range rep.Owned {
 				ui.Warn("another package owns %s (left out)", o)
+			}
+			if len(rep.Generated) > 0 {
+				ui.Info("%s a trigger makes (%s…): no package's, left out (lpm sys triggers)", ui.NOf(len(rep.Generated), "file"), rep.Generated[0])
 			}
 		}
 		if err != nil {
@@ -283,6 +266,10 @@ func showSysPlan(p *sysstore.Plan, verbose bool) {
 	}
 	for _, k := range p.KeptConfig {
 		fmt.Printf("  keep    %s %s\n", k, ui.Dim("(configuration the new version drops; you changed it)"))
+	}
+	if len(p.Generated) > 0 {
+		fmt.Printf("  %s the build made that a trigger makes from every package's files (%s…): left out, the\n  trigger runs after the install (lpm sys triggers)\n",
+			ui.NOf(len(p.Generated), "file"), p.Generated[0])
 	}
 	if len(p.Uncertain) > 0 {
 		fmt.Printf("  %s the new version does not have; %s %s's list of them is the book's, not a build's, so they are removed only if you say so:\n",
@@ -490,6 +477,8 @@ func cmdSys(a app) error {
 		}
 		ui.Info("%s: every file as installed", ui.NOf(len(names), "package"))
 		return nil
+	case "triggers":
+		return a.sysTriggers(s, pos, needRoot)
 	case "unowned":
 		dirs := pos
 		if len(dirs) == 0 {

@@ -214,6 +214,9 @@ func (s *Store) Owner(path string) (string, error) {
 	if o := s.other(c); o != "" {
 		return o, nil
 	}
+	if t := Generated(c); t != nil {
+		return "made by the trigger " + t.Name + " (lpm sys triggers)", nil
+	}
 	return "", fmt.Errorf("no system package owns %s", c)
 }
 

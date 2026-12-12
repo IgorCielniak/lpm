@@ -321,6 +321,9 @@ func (a app) sysAdopt(from string, names []string) error {
 		if len(rep.Owned) > 0 {
 			note += fmt.Sprintf("; %s other packages own, left out", ui.NOf(len(rep.Owned), "path"))
 		}
+		if len(rep.Generated) > 0 {
+			note += fmt.Sprintf("; %s a trigger makes, left out", ui.NOf(len(rep.Generated), "path"))
+		}
 		out = append(out, adoptOutcome{label, fmt.Sprintf("recorded %s from %s%s (transaction %s)", ui.NOf(rep.Recorded, "path"), how, note, tx.ID), false})
 	}
 	return reportAdopt(out, a.Dry())

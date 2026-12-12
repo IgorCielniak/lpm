@@ -43,6 +43,9 @@ type Plan struct {
 	// its. They stay unless RemoveUncertain moves them to Remove (after
 	// asking): an imperfect list never deletes anything by itself.
 	Uncertain []Entry
+	// Generated: files of the build a trigger makes (the MIME database, an
+	// icon cache…): left out, the trigger makes them again
+	Generated []string
 	stage     string
 }
 
@@ -110,6 +113,10 @@ func (s *Store) PlanInstall(pkg *Package, stage string, opt PlanOptions) (*Plan,
 	pkg.Entries = nil
 	newPaths := map[string]bool{}
 	for _, e := range st {
+		if e.Type != "d" && Generated(e.Path) != nil {
+			p.Generated = append(p.Generated, e.Path)
+			continue
+		}
 		newPaths[e.Path] = true
 		pkg.Entries = append(pkg.Entries, e.Entry)
 		disk, there, err := s.onDisk(e.Path)

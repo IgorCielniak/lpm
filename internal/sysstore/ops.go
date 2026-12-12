@@ -18,6 +18,8 @@ type AdoptReport struct {
 	Differ   []string // on disk, but not what the build made (recorded as on disk)
 	Missing  []string // the build made them, the system does not have them (not recorded)
 	Owned    []string // another package owns them (not recorded)
+	// Generated: a trigger makes them (lpm sys triggers): no package's
+	Generated []string
 }
 
 // Adopt records software that was installed before lpm (by the LFS book, by
@@ -140,6 +142,9 @@ func (s *Store) record(pkg *Package, cands []Entry, compare bool) (*AdoptReport,
 			if e.Type != "d" {
 				rep.Missing = append(rep.Missing, e.Path)
 			}
+			continue
+		case e.Type != "d" && Generated(e.Path) != nil:
+			rep.Generated = append(rep.Generated, e.Path)
 			continue
 		case e.Type != "d" && own[e.Path] != "":
 			rep.Owned = append(rep.Owned, e.Path+" ("+own[e.Path]+")")
@@ -307,7 +312,7 @@ func (s *Store) Remove(rp *RemovePlan) (*Tx, error) {
 }
 
 // Unowned lists the files and symlinks below dirs (system paths) that no
-// system package owns and Owned does not claim. Directories are walked
+// system package owns, Others does not claim and no trigger makes. Directories are walked
 // through their real paths; lpm's own data and the managed directories
 // (/usr/local …) are left out.
 func (s *Store) Unowned(dirs []string) ([]string, error) {
@@ -356,7 +361,7 @@ func (s *Store) Unowned(dirs []string) ([]string, error) {
 			if d.IsDir() {
 				return nil
 			}
-			if own[sys] == "" && s.other(sys) == "" {
+			if own[sys] == "" && s.other(sys) == "" && Generated(sys) == nil {
 				set[sys] = true
 			}
 			return nil

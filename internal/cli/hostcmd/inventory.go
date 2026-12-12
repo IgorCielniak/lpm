@@ -11,6 +11,7 @@ import (
 	"github.com/IgorCielniak/lpm/internal/blfs"
 	"github.com/IgorCielniak/lpm/internal/cli"
 	"github.com/IgorCielniak/lpm/internal/forge"
+	"github.com/IgorCielniak/lpm/internal/sysstore"
 	"github.com/IgorCielniak/lpm/internal/ui"
 )
 
@@ -175,6 +176,19 @@ func (a app) inventorySys() (managed, unmanaged int, err error) {
 	report("LFS", lb, lerr, "lpm recipes new NAME --from lfs:NAME, then lpm sys adopt NAME")
 	bb, berr := a.blfsIndex()
 	report("BLFS", bb, berr, "lpm recipes new NAME --from blfs:NAME, then lpm sys adopt NAME; the installed version may be newer than the book's")
+	made, bad := 0, 0
+	for _, st := range s.TriggerStates(findTool) {
+		made += st.Outputs
+		if st.Cmd != "" && (st.State == sysstore.TriggerStale || st.State == sysstore.TriggerMissing && !st.Optional) {
+			bad++
+		}
+	}
+	if bad > 0 {
+		unmanaged += bad
+		fmt.Printf("  %s %d files made by triggers from every package's files; %s stale or not made (lpm sys triggers)\n", ui.Mark(false), made, ui.NOf(bad, "trigger"))
+	} else {
+		fmt.Printf("  %s %d files made by triggers from every package's files, all current (lpm sys triggers)\n", ui.Mark(true), made)
+	}
 	if files, err := s.Unowned([]string{"/usr", "/etc"}); err == nil {
 		fmt.Printf("  %d files in /usr and /etc no system package owns yet (lpm sys unowned --count)\n", len(files))
 	}
