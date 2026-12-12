@@ -19,7 +19,8 @@ type sysIndex struct {
 	info   map[string][]string // manual name → its info files
 	locale map[string][]string // text domain → its .mo files
 	libs   []string            // the files in the library directories (system paths)
-	pc     map[string][]string // libX → the .pc files that link -lX
+	pc     map[string][]string // libX → the .pc files that describe it
+	recs   *[]swRecord         // the install records (records)
 }
 
 var (
@@ -236,6 +237,13 @@ func softwareKey(p *blfs.Package) string {
 // the installed version of a package by ID ("" is the book's).
 func (x *sysIndex) bookClaims(books []*blfs.Book, extra map[string]bool, vers func(id string) string) map[string][]string {
 	claims := map[string][]string{}
+	// what software recorded itself installing is its own: a book package
+	// that lists it too (python lists pip3, pip's RECORD has it) does not get it
+	for _, r := range x.records() {
+		for _, p := range r.paths {
+			claims[p] = append(claims[p], "rec:"+r.key())
+		}
+	}
 	for _, b := range books {
 		if b == nil {
 			continue

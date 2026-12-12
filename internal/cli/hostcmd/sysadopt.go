@@ -16,29 +16,36 @@ type adoptOutcome struct {
 	failed     bool
 }
 
-// sysAdoptBook adopts packages of the LFS and BLFS books from the books'
-// lists, without building them (lpm sys adopt --from book NAME...): for each
-// a system recipe (written from the book when there is none), then the
-// files its lists name, less those another installed book package's lists
-// name too. Packages that are system packages already are skipped, so a
-// batch can be run again after a failure; nothing on disk changes.
-func (a app) sysAdoptBook(names []string) error {
+// adoptJob is one package of lpm sys adopt --from.
+type adoptJob struct {
+	name     string
+	kind, id string        // its book page ("" when it has none)
+	p        *blfs.Package // that page
+	ver      string        // the installed version
+	rec      swRecord      // --from records: its install record
+}
+
+// sysAdopt adopts software installed before lpm without building it (lpm
+// sys adopt --from book|records NAME...): for each a system recipe (written
+// from the book when there is none), then its files, from the books' lists
+// (less what another installed package's lists or an install record name
+// too) or from the record the software made when it was installed (Python
+// RECORD, Perl .packlist). Packages that are system packages already are
+// skipped, so a batch can be run again after a failure; nothing on disk
+// changes.
+func (a app) sysAdopt(from string, names []string) error {
 	s := a.sysStore()
 	lb, lerr := a.lfsIndex()
 	bb, berr := a.blfsIndex()
-	if lerr != nil && berr != nil {
+	if from == "book" && lerr != nil && berr != nil {
 		return fmt.Errorf("no book: %v; %v", lerr, berr)
 	}
 	verOpt := a.Opts.Value("version")
-	if verOpt != "" && len(names) != 1 {
-		return fmt.Errorf("--version names the installed version of one package")
+	if verOpt != "" && (len(names) != 1 || from != "book") {
+		return fmt.Errorf("--version names the installed version of one package adopted from the book (a record has its version)")
 	}
-	type job struct {
-		name, kind, id string
-		p              *blfs.Package
-		ver            string
-	}
-	var jobs []job
+	x := newSysIndex(s.Root)
+	var jobs []adoptJob
 	var out []adoptOutcome
 	extra := map[string]bool{}
 	for _, n := range names {
@@ -47,9 +54,8 @@ func (a app) sysAdoptBook(names []string) error {
 			out = append(out, adoptOutcome{n, "a system package already (skipped)", false})
 			continue
 		}
-		j := job{name: n}
-		rec, rerr := a.findRecipe(n)
-		if rerr == nil {
+		j := adoptJob{name: n}
+		if rec, err := a.findRecipe(n); err == nil {
 			if rec.Target != "system" {
 				out = append(out, adoptOutcome{n, "its recipe builds into /opt (target = \"system\" is a system package)", true})
 				continue
@@ -72,112 +78,161 @@ func (a app) sysAdoptBook(names []string) error {
 					break
 				}
 			}
-			if j.kind == "" {
+		}
+		if j.kind == "lfs" && lb != nil {
+			j.p = lb.Pkgs[j.id]
+		} else if j.kind == "blfs" && bb != nil {
+			j.p = bb.Pkgs[j.id]
+		}
+		switch from {
+		case "book":
+			if j.p == nil {
 				out = append(out, adoptOutcome{n, "in neither book (a recipe with upstream = \"lfs:ID\" or \"blfs:ID\" names its page)", true})
 				continue
 			}
+			if verOpt != "" {
+				j.ver = verOpt
+			}
+			if j.ver == "" {
+				j.ver = j.p.Version
+			}
+			if len(j.p.Programs)+len(j.p.Libraries)+len(j.p.Directories)+len(j.p.Paths) == 0 {
+				out = append(out, adoptOutcome{n, "the book lists no programs, libraries or directories of it (lpm sys adopt --from records " + n + ", or from a build: lpm sys adopt " + n + ")", true})
+				continue
+			}
+			extra[j.id] = true
+		case "records":
+			r, ok := x.findRecord(n)
+			if !ok && j.p != nil {
+				if r, ok = x.findRecord(j.id); !ok {
+					r, ok = x.findRecord(j.p.Name)
+				}
+			}
+			if !ok {
+				out = append(out, adoptOutcome{n, "no install record of it (a Python RECORD or Perl .packlist)", true})
+				continue
+			}
+			j.rec = r
+			if r.version == "" {
+				out = append(out, adoptOutcome{n, "its install record does not say its version", true})
+				continue
+			}
+			j.ver = r.version
 		}
-		if j.kind == "lfs" {
-			j.p = lb.Pkgs[j.id]
-		} else if bb != nil {
-			j.p = bb.Pkgs[j.id]
-		}
-		if j.p == nil {
-			out = append(out, adoptOutcome{n, "the book has no package " + j.id, true})
-			continue
-		}
-		if verOpt != "" {
-			j.ver = verOpt
-		}
-		if j.ver == "" {
-			j.ver = j.p.Version
-		}
-		if len(j.p.Programs)+len(j.p.Libraries)+len(j.p.Directories)+len(j.p.Paths) == 0 {
-			out = append(out, adoptOutcome{n, "the book lists no programs, libraries or directories of it (adopt it from a build: lpm sys adopt " + n + ")", true})
-			continue
-		}
-		extra[j.id] = true
 		jobs = append(jobs, j)
 	}
-	if len(jobs) > 0 {
-		release, err := a.LockState()
-		if err != nil {
-			return err
-		}
-		defer release()
-		x := newSysIndex(s.Root)
+	if len(jobs) == 0 {
+		return reportAdopt(out, a.Dry())
+	}
+	release, err := a.LockState()
+	if err != nil {
+		return err
+	}
+	defer release()
+	var claims map[string][]string
+	if from == "book" {
 		vers := map[string]string{}
 		for _, j := range jobs {
 			vers[j.id] = j.ver
 		}
-		claims := x.bookClaims([]*blfs.Book{lb, bb}, extra, func(id string) string { return vers[id] })
-		for _, j := range jobs {
-			var mine, sharedPaths []string
+		claims = x.bookClaims([]*blfs.Book{lb, bb}, extra, func(id string) string { return vers[id] })
+	}
+	verbose := a.Opts.Bool("v", "verbose")
+	for _, j := range jobs {
+		label := j.name + " " + j.ver
+		var mine []string
+		note, how, source := "", "", ""
+		switch from {
+		case "book":
+			var sharedPaths []string
+			recorded := 0
 			key := softwareKey(j.p)
 			for _, f := range x.bookFiles(j.p, j.ver) {
 				for _, path := range x.expand(f) {
-					if c := claims[path]; len(c) == 1 && c[0] == key {
+					c := claims[path]
+					switch {
+					case len(c) == 1 && c[0] == key:
 						mine = append(mine, path)
-					} else if len(c) > 1 {
+					case len(c) > 1:
 						sharedPaths = append(sharedPaths, path+" ("+strings.Join(c, ", ")+")")
+						for _, k := range c {
+							if strings.HasPrefix(k, "rec:") {
+								recorded++
+								break
+							}
+						}
 					}
 				}
 			}
-			shared := len(sharedPaths)
-			if a.Opts.Bool("v", "verbose") {
+			if verbose {
 				for _, sp := range sharedPaths {
 					fmt.Printf("    %s %s %s\n", j.name, ui.Dim("left out, claimed by"), sp)
 				}
 			}
-			label := j.name + " " + j.ver
 			if len(mine) == 0 {
-				out = append(out, adoptOutcome{label, "none of the files the book lists are on this system", true})
+				why := "none of the files the book lists are on this system"
+				if recorded > 0 && recorded == len(sharedPaths) {
+					why = "its files are in an install record: lpm sys adopt --from records " + j.name
+				}
+				out = append(out, adoptOutcome{label, why, true})
 				continue
 			}
-			sharedNote := ""
-			if shared > 0 {
-				sharedNote = fmt.Sprintf("; %s the lists of other installed packages name too, left out", ui.NOf(shared, "path"))
+			if len(sharedPaths) > 0 {
+				note = fmt.Sprintf("; %s the lists of other installed software name too, left out", ui.NOf(len(sharedPaths), "path"))
 			}
-			if a.Dry() {
-				if _, err := a.findRecipe(j.name); err != nil {
-					ui.Info("would write the recipe %s from the %s book (%s:%s)", j.name, strings.ToUpper(j.kind), j.kind, j.id)
-				}
-				out = append(out, adoptOutcome{label, fmt.Sprintf("would record %s%s", ui.NOf(len(mine), "path"), sharedNote), false})
-				if a.Opts.Bool("v", "verbose") {
-					for _, m := range mine {
-						fmt.Println("    " + m)
-					}
-				}
-				continue
+			how, source = "the "+strings.ToUpper(j.kind)+" book's lists", sysstore.SourceBook
+		case "records":
+			mine = j.rec.paths
+			what := "RECORD"
+			if j.rec.kind == "perl" {
+				what = ".packlist"
 			}
-			rec, err := a.findRecipe(j.name)
-			if err != nil {
-				if err := a.recipeFromBook(j.name, j.kind+":"+j.id, false); err != nil {
-					out = append(out, adoptOutcome{label, "writing its recipe: " + err.Error(), true})
-					continue
-				}
-				if rec, err = a.findRecipe(j.name); err != nil {
-					out = append(out, adoptOutcome{label, err.Error(), true})
-					continue
-				}
-			}
-			if rec.Version != j.ver {
-				out = append(out, adoptOutcome{label, fmt.Sprintf("its recipe is version %s (set the recipe to the installed version, or --version)", rec.Version), true})
-				continue
-			}
-			pkg := &sysstore.Package{Name: j.name, Version: j.ver, Origin: "recipe:" + j.name, Verified: rec.Verified, Source: sysstore.SourceBook}
-			rep, tx, err := s.AdoptList(pkg, mine)
-			if err != nil {
-				out = append(out, adoptOutcome{label, err.Error(), true})
-				continue
-			}
-			note := ""
-			if len(rep.Owned) > 0 {
-				note = fmt.Sprintf("; %s other packages own, left out", ui.NOf(len(rep.Owned), "path"))
-			}
-			out = append(out, adoptOutcome{label, fmt.Sprintf("recorded %s from the %s book's lists%s%s (transaction %s)",
-				ui.NOf(rep.Recorded, "path"), strings.ToUpper(j.kind), sharedNote, note, tx.ID), false})
+			how, source = "its "+what+" ("+j.rec.name+")", sysstore.SourceRecords
 		}
+		if a.Dry() {
+			if _, err := a.findRecipe(j.name); err != nil && j.p != nil {
+				ui.Info("would write the recipe %s from the %s book (%s:%s)", j.name, strings.ToUpper(j.kind), j.kind, j.id)
+			}
+			out = append(out, adoptOutcome{label, fmt.Sprintf("would record %s from %s%s", ui.NOf(len(mine), "path"), how, note), false})
+			if verbose {
+				for _, m := range mine {
+					fmt.Println("    " + m)
+				}
+			}
+			continue
+		}
+		origin, verified := "", ""
+		rec, err := a.findRecipe(j.name)
+		if err != nil && j.p != nil {
+			if err := a.recipeFromBook(j.name, j.kind+":"+j.id, false); err != nil {
+				out = append(out, adoptOutcome{label, "writing its recipe: " + err.Error(), true})
+				continue
+			}
+			rec, err = a.findRecipe(j.name)
+		}
+		switch {
+		case err == nil && rec.Version != j.ver:
+			out = append(out, adoptOutcome{label, fmt.Sprintf("its recipe is version %s, the installed one %s (set the recipe to the installed version first)", rec.Version, j.ver), true})
+			continue
+		case err == nil:
+			origin, verified = "recipe:"+j.name, rec.Verified
+		case from == "records": // no recipe and no book page: tracked, not upgradable yet
+			origin = j.rec.kind + ":" + j.rec.name
+			note += "; no recipe yet: lpm upgrade cannot upgrade it until one is written"
+		default:
+			out = append(out, adoptOutcome{label, err.Error(), true})
+			continue
+		}
+		pkg := &sysstore.Package{Name: j.name, Version: j.ver, Origin: origin, Verified: verified, Source: source}
+		rep, tx, err := s.AdoptList(pkg, mine)
+		if err != nil {
+			out = append(out, adoptOutcome{label, err.Error(), true})
+			continue
+		}
+		if len(rep.Owned) > 0 {
+			note += fmt.Sprintf("; %s other packages own, left out", ui.NOf(len(rep.Owned), "path"))
+		}
+		out = append(out, adoptOutcome{label, fmt.Sprintf("recorded %s from %s%s (transaction %s)", ui.NOf(rep.Recorded, "path"), how, note, tx.ID), false})
 	}
 	return reportAdopt(out, a.Dry())
 }
