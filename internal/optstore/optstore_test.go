@@ -228,13 +228,23 @@ func TestSwitchLinksNewFiles(t *testing.T) {
 			t.Errorf("switch to %q: no error", v)
 		}
 	}
-	// back to 1.0: bin/foo-new is now broken, and Check says so
-	if _, err := l.Switch("foo", "1.0"); err != nil {
+	// back to 1.0: its link to bin/foo-new (only 2.0 has it) is removed, nothing dangles
+	res, err = l.Switch("foo", "1.0")
+	if err != nil || res.Removed != 1 {
+		t.Fatalf("%+v %v", res, err)
+	}
+	if _, err := os.Lstat(filepath.Join(l.Local, "bin/foo-new")); err == nil {
+		t.Error("bin/foo-new still linked after switching to 1.0")
+	}
+	if probs, _ := l.Check(); len(probs) != 0 {
+		t.Errorf("problems: %v", probs)
+	}
+	// and forward again: linked again
+	if _, err := l.Switch("foo", "2.0"); err != nil {
 		t.Fatal(err)
 	}
-	probs, _ := l.Check()
-	if len(probs) != 1 || probs[0].Kind != "broken" || !strings.HasSuffix(probs[0].Path, "bin/foo-new") {
-		t.Errorf("problems: %v", probs)
+	if _, err := os.Stat(filepath.Join(l.Local, "bin/foo-new")); err != nil {
+		t.Error(err)
 	}
 }
 
@@ -486,5 +496,31 @@ func TestExchange(t *testing.T) {
 		if ents, _ := os.ReadDir(dir); len(ents) != 2 {
 			t.Fatalf("%s: left %d entries in %s", name, len(ents), dir)
 		}
+	}
+}
+
+// TestInstallPrunesOldLinks: installing a new version (an upgrade) removes the
+// links of files only the old version had, such as an old library's full name
+// (libmpv.so.2.5.0 after mpv 0.42 brought libmpv.so.2.6.0); Check stays clean.
+func TestInstallPrunesOldLinks(t *testing.T) {
+	l, _ := newLayout(t)
+	s1 := t.TempDir()
+	write(t, filepath.Join(s1, "lib/libfoo.so.2.5.0"), "v1")
+	write(t, filepath.Join(s1, "bin/foo"), "v1")
+	if _, err := l.Install("foo", "1.0", s1, false); err != nil {
+		t.Fatal(err)
+	}
+	s2 := t.TempDir()
+	write(t, filepath.Join(s2, "lib/libfoo.so.2.6.0"), "v2")
+	write(t, filepath.Join(s2, "bin/foo"), "v2")
+	res, err := l.Install("foo", "2.0", s2, false)
+	if err != nil || res.Removed != 1 {
+		t.Fatalf("%+v %v", res, err)
+	}
+	if _, err := os.Lstat(filepath.Join(l.Local, "lib/libfoo.so.2.5.0")); err == nil {
+		t.Error("the old library's link is still there")
+	}
+	if probs, _ := l.Check(); len(probs) != 0 {
+		t.Errorf("problems: %v", probs)
 	}
 }

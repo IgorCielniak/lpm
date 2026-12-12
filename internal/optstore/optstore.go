@@ -651,9 +651,9 @@ func (l *Layout) Remove(name, version string) (*UnlinkResult, error) {
 	return res, os.RemoveAll(dir)
 }
 
-// Switch makes version the current one of name and links the files the new
-// version adds. Links of files the new version no longer has are reported by
-// Check.
+// Switch makes version the current one of name, links the files the new
+// version adds and removes the links of files it no longer has (an old
+// library's full name, say), which would otherwise dangle.
 func (l *Layout) Switch(name, version string) (*LinkResult, error) {
 	if err := checkName(name); err != nil {
 		return nil, err
@@ -672,6 +672,10 @@ func (l *Layout) Switch(name, version string) (*LinkResult, error) {
 	if res != nil {
 		res.Snapshot = msg
 	}
+	if err != nil {
+		return res, err
+	}
+	res.Removed, err = l.pruneDangling(name)
 	return res, err
 }
 
@@ -921,7 +925,10 @@ func (l *Layout) Install(name, version, src string, rootOwned bool) (*LinkResult
 		return nil, err
 	}
 	res.Snapshot = msg
-	return res, nil
+	// a new version that is now current: links of files the old one had but this
+	// one has not (an old library's full name) would dangle
+	res.Removed, err = l.pruneDangling(name)
+	return res, err
 }
 
 // copyIn copies src next to dest (dest.lpm-tmp, owned by root when asked) and
