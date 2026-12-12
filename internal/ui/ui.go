@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"sync"
 	"text/tabwriter"
 )
 
@@ -76,6 +77,18 @@ func Error(format string, a ...any) {
 }
 
 // Confirm asks a yes/no question (default yes).
+// stdinReader is shared by every question: a new bufio.Reader per question
+// could read ahead and swallow the answers typed for the next ones.
+var (
+	stdinOnce   sync.Once
+	stdinReader *bufio.Reader
+)
+
+func stdin() *bufio.Reader {
+	stdinOnce.Do(func() { stdinReader = bufio.NewReader(os.Stdin) })
+	return stdinReader
+}
+
 func Confirm(q string) bool {
 	if Yes {
 		return true
@@ -85,7 +98,10 @@ func Confirm(q string) bool {
 		return false
 	}
 	fmt.Fprintf(os.Stderr, "%s [Y/n] ", wrap("1", q))
-	line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
+	line, err := stdin().ReadString('\n')
+	if err != nil && line == "" {
+		return false // end of input: no answer is not a yes
+	}
 	line = strings.TrimSpace(strings.ToLower(line))
 	return line == "" || line == "y" || line == "yes"
 }
@@ -103,7 +119,7 @@ func Choose(q string, options []string) int {
 		fmt.Fprintf(os.Stderr, "  %d) %s\n", i+1, o)
 	}
 	fmt.Fprintf(os.Stderr, "Enter a number [1]: ")
-	line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
+	line, _ := stdin().ReadString('\n')
 	line = strings.TrimSpace(line)
 	if line == "" {
 		return 0

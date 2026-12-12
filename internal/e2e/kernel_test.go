@@ -145,6 +145,17 @@ keep = 1
 		t.Fatalf("installed without verification:\n%s", out)
 	}
 
+	// --prepare: download, configure, show the changes, build and install nothing
+	out = e.run("kernel", "install", "7.3.8", "-y", "--unverified", "--prepare")
+	mustContain(t, out, "+FROM_OLDDEFCONFIG y")
+	mustContain(t, out, "prepared 7.3.8-luks-next")
+	if _, err := os.Stat(filepath.Join(boot, "vmlinuz-7.3.8-luks-next")); err == nil {
+		t.Fatal("--prepare installed the kernel")
+	}
+	if _, err := os.Stat(filepath.Join(sources, "linux-7.3.8-build-luks-next", ".lpm", "build.log")); err == nil {
+		t.Fatal("--prepare built the kernel")
+	}
+
 	out = e.run("kernel", "install", "7.3.8", "-y", "--unverified")
 	mustContain(t, out, "CONFIG_DROPPED: asked for y")
 	mustContain(t, out, "+FROM_OLDDEFCONFIG y")

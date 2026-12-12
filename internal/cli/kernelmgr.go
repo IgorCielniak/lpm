@@ -519,7 +519,12 @@ func (k *kernelCtx) install(req installReq) error {
 	if os.Geteuid() == 0 && !bu.drop {
 		ui.Warn("the build runs as root: no sudo, doas or pkexec user to run it as (only the install needs root)")
 	}
-	if !ui.Confirm(fmt.Sprintf("Download, build and install %s?", plan.Rel)) {
+	prepare := k.a.Opts.Bool("prepare")
+	q := fmt.Sprintf("Download, build and install %s?", plan.Rel)
+	if prepare {
+		q = fmt.Sprintf("Download and configure %s (no build: --prepare)?", plan.Rel)
+	}
+	if !ui.Confirm(q) {
 		return &exitError{code: 1}
 	}
 	run := &kernelRun{k: k, plan: plan, bu: bu}
@@ -528,6 +533,15 @@ func (k *kernelCtx) install(req installReq) error {
 		ui.Info("[%d/%d] %s", i+1, len(plan.Steps), s.Title)
 		if s.Kind == kernel.StepImage {
 			run.installing = true
+		}
+		if prepare && s.Kind == kernel.StepReview {
+			// --prepare: show the configuration and its changes, then stop
+			if err := run.showReview(); err != nil {
+				return err
+			}
+			ui.Info("prepared %s in %s, nothing built or installed; build it: sudo lpm kernel install %s (same options, without --prepare)",
+				plan.Rel, plan.BuildDir, plan.Spec.Release.Version)
+			return nil
 		}
 		if err := run.step(s); err != nil {
 			if run.installing {
@@ -811,11 +825,38 @@ func (r *kernelRun) make(s kernel.Step) error {
 	return nil
 }
 
+// showReview writes and shows the configuration's changes against the base and
+// warns about requested options that did not stay (lpm kernel install --prepare).
+func (r *kernelRun) showReview() error {
+	_, err := r.reviewChanges()
+	return err
+}
+
+// review shows the changes and asks whether to build with them.
 func (r *kernelRun) review() error {
+	p := r.plan
+	unmet, err := r.reviewChanges()
+	if err != nil {
+		return err
+	}
+	q := "Build " + p.Rel + " with this configuration?"
+	if len(unmet) > 0 {
+		q = fmt.Sprintf("%d requested option(s) did not stay (dependencies). Build %s anyway?", len(unmet), p.Rel)
+	}
+	if !ui.Confirm(q) {
+		return fmt.Errorf("stopped before the build; the configuration is in %s", p.BuildDir)
+	}
+	return nil
+}
+
+// reviewChanges writes config.diff (the final .config against the base),
+// prints it and the requested options that did not stay, and checks the
+// local version. It returns those options.
+func (r *kernelRun) reviewChanges() ([]string, error) {
 	p := r.plan
 	final, err := os.ReadFile(filepath.Join(p.BuildDir, ".config"))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	fv := kernel.Values(final)
 	changes := kernel.Diff(kernel.Values(p.Spec.Base), fv)
@@ -825,7 +866,7 @@ func (r *kernelRun) review() error {
 	}
 	diffPath := filepath.Join(r.logDir(), "config.diff")
 	if err := os.WriteFile(diffPath, []byte(b.String()), 0o644); err != nil {
-		return err
+		return nil, err
 	}
 	r.chownUser(diffPath)
 	fmt.Printf("%d change(s) against %s (all in %s):\n", len(changes), p.Spec.BaseConfig, diffPath)
@@ -841,16 +882,9 @@ func (r *kernelRun) review() error {
 		ui.Warn("%s", u)
 	}
 	if lv := kernel.StringValue(fv["LOCALVERSION"]); kernel.ReleaseName(p.Spec.Release.Version, lv) != p.Rel {
-		return fmt.Errorf("the configuration's local version is now %q (menuconfig?); the plan was %s", lv, p.Rel)
+		return unmet, fmt.Errorf("the configuration's local version is now %q (menuconfig?); the plan was %s", lv, p.Rel)
 	}
-	q := "Build " + p.Rel + " with this configuration?"
-	if len(unmet) > 0 {
-		q = fmt.Sprintf("%d requested option(s) did not stay (dependencies). Build %s anyway?", len(unmet), p.Rel)
-	}
-	if !ui.Confirm(q) {
-		return fmt.Errorf("stopped before the build; the configuration is in %s", p.BuildDir)
-	}
-	return nil
+	return unmet, nil
 }
 
 // checkRelease compares the built release with the plan, finds the image
