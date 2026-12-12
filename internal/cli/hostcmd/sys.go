@@ -20,7 +20,7 @@ func init() {
 	cli.Register(&cli.Command{Name: "sys", Lock: false,
 		Dry: cli.ReadOnly, DrySub: map[string]cli.DryMode{"install": cli.DryRun, "adopt": cli.DryRun, "remove": cli.DryRun,
 			"rm": cli.DryRun, "undo": cli.DryRun, "triggers": cli.DryRun, "site": cli.DryRun},
-		Args: "[list] | info NAME | files NAME | owner PATH... | check [NAME...] | audit [NAME...] | merge-lib64 [--keep-usr-lib] | unowned [DIR...] | versions [NAME...] | triggers [--run] [NAME...] | site [add|update|forget|remote|sync] | install NAME | adopt NAME | adopt --from book|records|archive|book+archive NAME... | remove NAME... | history | undo [ID]",
+		Args: "[list] | info NAME | files NAME | owner PATH... | check [NAME...] | audit [NAME...] | merge-lib64 [--keep-usr-lib] | unowned [DIR...] | versions [NAME...] | triggers [--run] [NAME...] | site [add|update|forget|remote|sync] | install NAME | adopt [--again] NAME | adopt --from book|records|archive|book+archive [--again] NAME... | remove NAME... | history | undo [ID]",
 		Help: "System packages: software in /usr, /etc and /var of a host without a distribution package manager\n\n" +
 			"A recipe with target = \"system\" builds with PREFIX=/usr; lpm records every file it installs\n" +
 			"(a manifest per package) and changes the system so that each change can be undone.\n\n" +
@@ -94,6 +94,11 @@ func init() {
 			"  adopt --from records NAME...  the files Python or Perl software recorded installing (a\n" +
 			"                        dist-info RECORD, a .packlist; Perl's own for perl): exact, and the\n" +
 			"                        version is the record's\n" +
+			"  adopt --again ...     record a package adopted before anew (a build, or a list): nothing on\n" +
+			"                        disk changes and lpm sys undo brings its old manifest back; never a\n" +
+			"                        package lpm installed (lpm sys install --rebuild builds that again).\n" +
+			"                        Of a file two book lists name, a package gets the one installed within\n" +
+			"                        an hour of its own files (inetutils' traceroute, not BLFS traceroute's)\n" +
 			"  adopt --from archive NAME...  software that only copies files (man-pages, fonts, data):\n" +
 			"                        the files of its recipe's verified source archive that the system has\n" +
 			"                        with the same content (a file whose content more than one system file\n" +
@@ -136,6 +141,7 @@ func init() {
 func (a app) sysStore() *sysstore.Store {
 	root := cmp.Or(os.Getenv("LPM_SYS_ROOT"), "/")
 	s := sysstore.New(root)
+	s.AdoptAgain = a.Opts.Bool("again")
 	opt := a.OptLayout().Opt
 	s.Others = func(p string) string { // links of /opt builds (girepository, D-Bus, udev …)
 		if t, err := os.Readlink(filepath.Join(s.Root, p)); err == nil && strings.HasPrefix(t, opt+"/") {

@@ -117,7 +117,19 @@ func (s *Store) canAdopt(pkg *Package) error {
 		return fmt.Errorf("%q is not a system package name", pkg.Name)
 	}
 	if s.Installed(pkg.Name) {
-		return fmt.Errorf("%s is a system package already", pkg.Name)
+		if !s.AdoptAgain {
+			return fmt.Errorf("%s is a system package already", pkg.Name)
+		}
+		old, err := s.Load(pkg.Name)
+		if err != nil {
+			return err
+		}
+		if !old.Adopted {
+			return fmt.Errorf("%s was installed by lpm, not adopted: lpm sys install --rebuild %s builds it again", pkg.Name, pkg.Name)
+		}
+		if old.Source == SourceLocal {
+			return fmt.Errorf("%s is the machine's own files (lpm sys site)", pkg.Name)
+		}
 	}
 	return nil
 }
@@ -129,6 +141,17 @@ func (s *Store) record(pkg *Package, cands []Entry, compare bool) (*AdoptReport,
 	own, err := s.Owners()
 	if err != nil {
 		return nil, nil, err
+	}
+	var before *Package // adopted again: the manifest it replaces
+	if s.Installed(pkg.Name) {
+		if before, err = s.Load(pkg.Name); err != nil {
+			return nil, nil, err
+		}
+		for p, o := range own {
+			if o == pkg.Name {
+				delete(own, p) // its own files may be its again
+			}
+		}
 	}
 	rep := &AdoptReport{}
 	pkg.Entries = nil
@@ -176,6 +199,9 @@ func (s *Store) record(pkg *Package, cands []Entry, compare bool) (*AdoptReport,
 	rep.Recorded = len(pkg.Entries)
 	tx := s.newTx("adopt", pkg.Name)
 	tx.To, tx.After = pkg.Version, pkg
+	if before != nil {
+		tx.From, tx.Before = before.Version, before
+	}
 	if err := s.saveTx(tx); err != nil {
 		return rep, nil, err
 	}

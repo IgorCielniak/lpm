@@ -99,6 +99,11 @@ type Store struct {
 	// /opt builds in system directories. No system package may replace
 	// those, and they are not "unowned".
 	Others func(path string) string
+	// AdoptAgain lets an adoption replace the manifest of a package that was
+	// adopted before (lpm sys adopt --again): nothing on disk changes, and
+	// undoing it brings the old manifest back. Packages lpm installed are
+	// never adopted over.
+	AdoptAgain bool
 }
 
 func (s *Store) other(path string) string {

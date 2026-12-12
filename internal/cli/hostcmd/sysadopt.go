@@ -69,8 +69,8 @@ func (a app) sysAdopt(from string, names []string) error {
 	extra := map[string]bool{}
 	for _, n := range names {
 		n = strings.TrimPrefix(n, "sys:")
-		if s.Installed(n) {
-			out = append(out, adoptOutcome{n, "a system package already (skipped)", false})
+		if s.Installed(n) && !a.Opts.Bool("again") {
+			out = append(out, adoptOutcome{n, "a system package already (skipped; --again adopts it again)", false})
 			continue
 		}
 		j := adoptJob{name: n}

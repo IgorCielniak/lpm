@@ -472,9 +472,9 @@ func (a app) buildOnLFS(r *forge.Ref, info *forge.Repo, rel *forge.Release) erro
 	if system {
 		prefix = "/usr"
 		s := a.sysStore()
-		if adopt && s.Installed(name) {
+		if adopt && s.Installed(name) && !a.Opts.Bool("again") {
 			cleanup()
-			return fmt.Errorf("%s is a system package already: nothing to adopt (lpm sys info %s)", name, name)
+			return fmt.Errorf("%s is a system package already: nothing to adopt (lpm sys info %s; --again builds and records it again)", name, name)
 		}
 		if pk, err := s.Load(name); err == nil && pk.Version == ver && !adopt && !a.Opts.Bool("rebuild") {
 			cleanup()

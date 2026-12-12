@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -334,6 +335,7 @@ func softwareKey(p *blfs.Package) string {
 // the installed version of a package by ID ("" is the book's).
 func (x *sysIndex) bookClaims(books []*blfs.Book, extra map[string]bool, vers func(id string) string) map[string][]string {
 	claims := map[string][]string{}
+	owned := map[string][]string{} // each software's paths
 	// what software recorded itself installing is its own: a book package
 	// that lists it too (python lists pip3, pip's RECORD has it) does not get it
 	for _, r := range x.records() {
@@ -360,9 +362,67 @@ func (x *sysIndex) bookClaims(books []*blfs.Book, extra map[string]bool, vers fu
 					claims[path] = append(claims[path], key)
 				}
 			}
+			owned[key] = append(owned[key], paths...)
 		}
 	}
+	x.settleClaims(claims, owned)
 	return claims
+}
+
+// claimSlack is how close to a package's own files a file two book lists
+// name must have been installed to be that package's.
+const claimSlack = time.Hour
+
+// settleClaims gives a file two book lists name (LFS inetutils and BLFS
+// traceroute both list /usr/bin/traceroute) to the one whose files were
+// installed when it was: each claimant's time is the median of its files
+// no other list names (a page whose only file is the contested one has
+// none), and the file goes to the single claimant within claimSlack of it.
+// Otherwise it stays shared (left out). Install records are never settled
+// against.
+func (x *sysIndex) settleClaims(claims map[string][]string, owned map[string][]string) {
+	when := map[string]time.Time{}
+	for key, paths := range owned {
+		var times []time.Time
+		for _, p := range paths {
+			if len(claims[p]) != 1 {
+				continue
+			}
+			if fi, err := os.Lstat(filepath.Join(x.root, p)); err == nil && !fi.IsDir() {
+				times = append(times, fi.ModTime())
+			}
+		}
+		if len(times) > 0 {
+			sort.Slice(times, func(i, j int) bool { return times[i].Before(times[j]) })
+			when[key] = times[(len(times)-1)/2]
+		}
+	}
+	for path, c := range claims {
+		if len(c) < 2 || slices.ContainsFunc(c, func(k string) bool { return strings.HasPrefix(k, "rec:") }) {
+			continue
+		}
+		fi, err := os.Lstat(filepath.Join(x.root, path))
+		if err != nil || fi.IsDir() {
+			continue
+		}
+		hit := ""
+		for _, k := range c {
+			w, ok := when[k]
+			if !ok {
+				continue
+			}
+			if d := fi.ModTime().Sub(w); d <= claimSlack && d >= -claimSlack {
+				if hit != "" {
+					hit = ""
+					break
+				}
+				hit = k
+			}
+		}
+		if hit != "" {
+			claims[path] = []string{hit}
+		}
+	}
 }
 
 // versionedSibling finds the one directory next to d whose name is d's
