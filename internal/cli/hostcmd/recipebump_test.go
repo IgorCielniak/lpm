@@ -1,6 +1,7 @@
 package hostcmd
 
 import (
+	"crypto/sha256"
 	"crypto/sha512"
 	"encoding/hex"
 	"os"
@@ -32,5 +33,27 @@ func TestCheckListed(t *testing.T) {
 	}
 	if _, err := checkListed(list, strings.Replace(u, "en-US", "fr", 1), file); err == nil || !strings.Contains(err.Error(), "does not name") {
 		t.Fatalf("a file not in the list: %v", err)
+	}
+}
+
+func TestCheckJSONListed(t *testing.T) {
+	d := t.TempDir()
+	f := filepath.Join(d, "claude")
+	os.WriteFile(f, []byte("the binary"), 0o755)
+	s := sha256.Sum256([]byte("the binary"))
+	sum := hex.EncodeToString(s[:])
+	manifest := `{"version":"2.1.350","platforms":{"linux-x64":{"checksum":"` + sum + `","size":10},"darwin-arm64":{"checksum":"` + strings.Repeat("a", 64) + `"}}}`
+	if algo, err := checkJSONListed([]byte(manifest), f); err != nil || algo != "sha256" {
+		t.Errorf("claude manifest: %v %v", algo, err)
+	}
+	godl := `[{"version":"go1.27.6","stable":true,"files":[{"filename":"go1.27.6.linux-amd64.tar.gz","sha256":"` + strings.Repeat("b", 64) + `"}]}]`
+	if _, err := checkJSONListed([]byte(godl), f); err == nil {
+		t.Error("a list without the file's hash verified it")
+	}
+	if _, err := checkJSONListed([]byte(`{"version":"1"}`), f); err == nil {
+		t.Error("a list without hashes verified it")
+	}
+	if _, err := checkJSONListed([]byte(`{"checksum": "`), f); err == nil {
+		t.Error("broken JSON verified it")
 	}
 }

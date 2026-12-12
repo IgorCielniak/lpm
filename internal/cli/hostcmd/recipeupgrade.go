@@ -1,10 +1,12 @@
 package hostcmd
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"os/exec"
 	"os/user"
@@ -175,6 +177,23 @@ func (a app) latestRecipeRelease(name string, rec *recipe.Recipe) (string, strin
 	}
 	if prod, ok := strings.CutPrefix(src, "mozilla:"); ok {
 		return a.mozillaRelease(prod)
+	}
+	if u, ok := strings.CutPrefix(src, "version:"); ok { // a plain-text "latest" file
+		b, err := a.Env.Fetch.Get(a.Ctx, u, nil)
+		if err != nil {
+			return "", src, err
+		}
+		v := strings.TrimPrefix(strings.TrimSpace(string(b)), "v")
+		if !versionLikeRE.MatchString(v) {
+			return "", src, fmt.Errorf("%s does not give a version (%.40q)", u, v)
+		}
+		return v, u, nil
+	}
+	if src == "golang:" {
+		return a.golangRelease()
+	}
+	if name, ok := strings.CutPrefix(src, "crates:"); ok {
+		return a.cratesRelease(name)
 	}
 	if atom, ok := strings.CutPrefix(src, "gentoo:"); ok {
 		return a.gentooRelease(atom, rec)
@@ -444,3 +463,59 @@ func (a app) followedVersion(f string) (string, error) {
 // namedBuilds: the builds lpm upgrade NAME… concerns, with those that follow
 // a named one (set by upgradeOptBuilds for this run)
 var namedBuilds []string
+
+var versionLikeRE = regexp.MustCompile(`^[0-9][0-9A-Za-z.+~-]{0,40}$`)
+
+// golangDL is go.dev's list of current Go releases (LPM_GOLANG_DL in tests).
+var golangDL = cmp.Or(os.Getenv("LPM_GOLANG_DL"), "https://go.dev/dl/?mode=json")
+
+// golangRelease is the newest stable Go (upstream = "golang:").
+func (a app) golangRelease() (string, string, error) {
+	where := "go.dev"
+	b, err := a.Env.Fetch.Get(a.Ctx, golangDL, nil)
+	if err != nil {
+		return "", where, err
+	}
+	var rels []struct {
+		Version string `json:"version"`
+		Stable  bool   `json:"stable"`
+	}
+	if err := json.Unmarshal(b, &rels); err != nil {
+		return "", where, err
+	}
+	best := ""
+	for _, r := range rels {
+		v := strings.TrimPrefix(r.Version, "go")
+		if r.Stable && (best == "" || (version.Dpkg{}).Compare(v, best) > 0) {
+			best = v
+		}
+	}
+	if best == "" {
+		return "", where, errors.New("go.dev lists no stable release")
+	}
+	return best, where, nil
+}
+
+// cratesAPI is crates.io's API (LPM_CRATES_API in tests).
+var cratesAPI = cmp.Or(os.Getenv("LPM_CRATES_API"), "https://crates.io/api/v1/crates")
+
+// cratesRelease is the newest stable version of a crate (upstream = "crates:NAME").
+func (a app) cratesRelease(name string) (string, string, error) {
+	where := "crates.io (" + name + ")"
+	b, err := a.Env.Fetch.Get(a.Ctx, cratesAPI+"/"+url.PathEscape(name), nil)
+	if err != nil {
+		return "", where, err
+	}
+	var doc struct {
+		Crate struct {
+			MaxStable string `json:"max_stable_version"`
+		} `json:"crate"`
+	}
+	if err := json.Unmarshal(b, &doc); err != nil {
+		return "", where, err
+	}
+	if doc.Crate.MaxStable == "" {
+		return "", where, errors.New("crates.io gives no stable version")
+	}
+	return doc.Crate.MaxStable, where, nil
+}

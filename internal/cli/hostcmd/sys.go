@@ -148,6 +148,11 @@ func (a app) installSystemBuild(name, ver, origin, stage string, adopt bool) err
 		ui.Info("adopted %s %s: %s recorded (transaction %s; lpm sys files %s)", name, ver, ui.NOf(rep.Recorded, "path"), tx.ID, name)
 		return nil
 	}
+	if critical[name] && s.Root == "/" && !a.Opts.Bool("force") {
+		return fmt.Errorf("%s holds the dynamic loader and C library every program needs: replacing them file by file on the running system "+
+			"can leave a new loader with an old libc for a moment. Do it from a snapshot or rescue boot, or with --force "+
+			"(a snapshot is taken first; lpm sys undo goes back)", name)
+	}
 	plan, err := s.PlanInstall(pkg, stage, sysstore.PlanOptions{Replace: a.Opts.Bool("replace")})
 	if err != nil {
 		return err
@@ -565,3 +570,7 @@ func (a app) sysBuilds() []optBuild {
 	}
 	return out
 }
+
+// critical packages are installed only with --force on the running system
+// (adopting them changes nothing and needs none).
+var critical = map[string]bool{"glibc": true}
