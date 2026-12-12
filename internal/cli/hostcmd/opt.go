@@ -6,8 +6,10 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/IgorCielniak/lpm/internal/cli"
 	"github.com/IgorCielniak/lpm/internal/fetch"
@@ -29,7 +31,7 @@ func init() {
 			"schemas and icons are linked into /usr/local through /opt/NAME/current.\n" +
 			"optlink.extra in a version lists \"RELATIVE-PATH /ABSOLUTE/TARGET\" links to fixed\n" +
 			"system paths; optlink.skip lists paths never to link. Records: /var/lib/optlink.\n\n" +
-			"  list                  packages and scripts, versions, link counts\n" +
+			"  list [-v]             packages and scripts, versions, link counts (-v: every other version)\n" +
 			"  plan NAME             the links NAME would get (changes nothing)\n" +
 			"  link NAME...          link packages (nothing changes if a target is taken)\n" +
 			"  unlink NAME...        remove the links of packages\n" +
@@ -74,7 +76,7 @@ func cmdOpt(a app) error {
 	}
 	switch sub {
 	case "list", "ls":
-		return optList(l)
+		return optList(l, a.Opts.Bool("v", "verbose"))
 	case "plan":
 		if err := need(1, "plan NAME"); err != nil {
 			return err
@@ -299,13 +301,13 @@ func reportLink(name string, res *optstore.LinkResult) {
 	}
 }
 
-func optList(l *optstore.Layout) error {
+func optList(l *optstore.Layout, all bool) error {
 	pkgs, err := l.List()
 	if err != nil {
 		return err
 	}
 	w := ui.Table(os.Stdout)
-	fmt.Fprintln(w, "NAME\tCURRENT\tVERSIONS\tLINKS")
+	fmt.Fprintln(w, "NAME\tCURRENT\tLINKS\tOTHER VERSIONS")
 	for _, p := range pkgs {
 		links := "-"
 		if p.Links >= 0 {
@@ -313,14 +315,49 @@ func optList(l *optstore.Layout) error {
 		}
 		switch {
 		case p.Script:
-			fmt.Fprintf(w, "%s\tscript\t-\t%s\n", p.Name, links)
+			fmt.Fprintf(w, "%s\tscript\t%s\t\n", p.Name, links)
 		case !p.Managed:
-			fmt.Fprintf(w, "%s\t-\t(not in the layout)\t-\n", p.Name)
+			fmt.Fprintf(w, "%s\t-\t-\t(not in the layout)\n", p.Name)
 		default:
-			fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", p.Name, p.Current, strings.Join(p.Versions, " "), links)
+			cur := p.Current
+			if cur == "" {
+				cur = "-"
+			}
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", p.Name, cur, links, otherVersions(l, p, all))
 		}
 	}
 	return w.Flush()
+}
+
+// otherVersions lists a package's versions besides the current one, the
+// most recently installed first; without all, the two newest and how many
+// more there are.
+func otherVersions(l *optstore.Layout, p optstore.Package, all bool) string {
+	type ver struct {
+		name string
+		mod  time.Time
+	}
+	var vs []ver
+	for _, v := range p.Versions {
+		if v == p.Current {
+			continue
+		}
+		var mod time.Time
+		if fi, err := os.Stat(filepath.Join(l.Opt, p.Name, v)); err == nil {
+			mod = fi.ModTime()
+		}
+		vs = append(vs, ver{v, mod})
+	}
+	sort.SliceStable(vs, func(i, j int) bool { return vs[i].mod.After(vs[j].mod) })
+	var names []string
+	for i, v := range vs {
+		if !all && i == 2 && len(vs) > 3 {
+			names = append(names, ui.Dim(fmt.Sprintf("+%d more (lpm opt list -v; lpm opt clean %s)", len(vs)-2, p.Name)))
+			break
+		}
+		names = append(names, v.name)
+	}
+	return strings.Join(names, " ")
 }
 
 func optCheck(l *optstore.Layout, quiet bool) error {

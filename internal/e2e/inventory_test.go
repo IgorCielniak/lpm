@@ -3,6 +3,7 @@ package e2e
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/IgorCielniak/lpm/internal/blfs"
@@ -51,4 +52,9 @@ func TestInventory(t *testing.T) {
 	mustContain(t, out, "1 LFS packages list no programs or libraries to find them by: man-pages")
 	mustContain(t, out, "1 others in /boot [6.1-distro]")
 	mustContain(t, out, "total managed by lpm: 1; not yet: 3")
+	// -v: the packages under their heading
+	out, _ = e.try("inventory", "--offline", "-v")
+	if i, j := strings.Index(out, "LFS packages in /usr"), strings.Index(out, "/usr/bin/gzip"); i < 0 || j < i {
+		t.Errorf("-v: gzip (at %d) not under its heading (at %d):\n%s", j, i, out)
+	}
 }

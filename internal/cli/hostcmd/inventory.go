@@ -1,6 +1,7 @@
 package hostcmd
 
 import (
+	"cmp"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -134,7 +135,7 @@ func (a app) inventorySys() (managed, unmanaged int, err error) {
 			fmt.Printf("  (the %s book: %v)\n", kind, err)
 			return
 		}
-		var found, unknown []string
+		var found, unknown, lines []string
 		ids := make([]string, 0, len(b.Pkgs))
 		for id := range b.Pkgs {
 			ids = append(ids, id)
@@ -154,18 +155,17 @@ func (a app) inventorySys() (managed, unmanaged int, err error) {
 			if hit := bookPresent(p, s.Root); hit != "" {
 				seen[id] = true
 				found = append(found, id)
-				if verbose {
-					fmt.Printf("      %-26s %-12s %s\n", id, p.Version, ui.Dim(hit))
-				}
+				lines = append(lines, fmt.Sprintf("      %-26s %-12s %s", id, cmp.Or(p.Version, "-"), ui.Dim(hit)))
 			}
 		}
 		if len(found) > 0 {
 			unmanaged += len(found)
 			fmt.Printf("  %s %d %s packages in /usr that are not system packages yet (%s)", ui.Mark(false), len(found), kind, how)
-			if !verbose {
-				fmt.Printf(":\n      %s", strings.Join(found, " "))
+			if verbose {
+				fmt.Printf(":\n      %-26s %-12s %s\n%s\n", "PACKAGE", "BOOK VERSION", "FOUND", strings.Join(lines, "\n"))
+			} else {
+				fmt.Printf(":\n      %s\n", strings.Join(found, " "))
 			}
-			fmt.Println()
 		}
 		if len(unknown) > 0 {
 			fmt.Printf("  ? %d %s packages list no programs or libraries to find them by: %s\n", len(unknown), kind, strings.Join(unknown, " "))

@@ -25,7 +25,25 @@ func TestOptClean(t *testing.T) {
 	os.MkdirAll(filepath.Join(opt, "scripts", "tool", "bin"), 0o755)
 	os.WriteFile(filepath.Join(opt, "scripts", "tool", "bin", "tool"), []byte("#!/bin/sh\n"), 0o755)
 
-	out := e.run("opt", "clean", "-n")
+	// lpm opt list: other versions newest first, two of them plus a count
+	os.WriteFile(filepath.Join(opt, "foo", "5.0"), nil, 0o644) // not a version directory
+	for i, v := range []string{"0.1", "0.2"} {
+		os.MkdirAll(filepath.Join(opt, "foo", v), 0o755)
+		ts := time.Now().Add(time.Duration(i-20) * time.Hour)
+		os.Chtimes(filepath.Join(opt, "foo", v), ts, ts)
+	}
+	out := e.run("opt", "list")
+	mustContain(t, out, "OTHER VERSIONS")
+	mustContain(t, out, "4.0")
+	mustContain(t, out, "3.0 2.0 +3 more")
+	mustLack(t, out, "0.2")
+	out = e.run("opt", "list", "-v")
+	mustContain(t, out, "3.0 2.0 1.0 0.2 0.1")
+	os.RemoveAll(filepath.Join(opt, "foo", "0.1"))
+	os.RemoveAll(filepath.Join(opt, "foo", "0.2"))
+	os.Remove(filepath.Join(opt, "foo", "5.0"))
+
+	out = e.run("opt", "clean", "-n")
 	mustContain(t, out, "foo 1.0")
 	mustContain(t, out, "foo 2.0")
 	mustLack(t, out, "foo 3.0")
