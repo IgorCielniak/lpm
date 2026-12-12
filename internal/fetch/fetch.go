@@ -7,11 +7,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"io"
 	"net"
 	"net/http"
+	neturl "net/url"
 	"os"
+	"path"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -177,6 +181,35 @@ func (c *Client) Fetch(ctx context.Context, urls []string, dest string, o Opts) 
 
 type checksumErr struct{ error }
 
+// refreshHops counts meta refreshes followed for one download.
+type refreshHops struct{}
+
+// htmlName reports whether a URL names a web page (a download of one is
+// not a page instead of the file).
+func htmlName(u string) bool {
+	if p, err := neturl.Parse(u); err == nil {
+		u = p.Path
+	}
+	u = strings.ToLower(u)
+	return strings.HasSuffix(u, ".html") || strings.HasSuffix(u, ".htm") || strings.HasSuffix(u, "/") || path.Ext(u) == ""
+}
+
+var metaRefreshRE = regexp.MustCompile(`(?i)<meta[^>]+http-equiv=["']?refresh["']?[^>]*content=["'][^"']*?url=([^"']+)["']`)
+
+// metaRefresh is the URL a page's <meta http-equiv="refresh"> goes to
+// (resolved against base), or "".
+func metaRefresh(page []byte, base *neturl.URL) string {
+	m := metaRefreshRE.FindSubmatch(page)
+	if m == nil {
+		return ""
+	}
+	ref, err := neturl.Parse(html.UnescapeString(strings.TrimSpace(string(m[1]))))
+	if err != nil || base == nil {
+		return ""
+	}
+	return base.ResolveReference(ref).String()
+}
+
 func (c *Client) fetchOne(ctx context.Context, url, dest string, o Opts) (changed bool, err error) {
 	var wd *watchdog
 	if c.StallTimeout > 0 {
@@ -215,6 +248,17 @@ func (c *Client) fetchOne(ctx context.Context, url, dest string, o Opts) (change
 		return false, ErrNotFound
 	case resp.StatusCode/100 != 2:
 		return false, fmt.Errorf("GET %s: %s", url, resp.Status)
+	}
+	// a page instead of the file: SourceForge sends HTTP/2 clients to its
+	// "your download will start" page, whose meta refresh names the file
+	if ct := resp.Header.Get("Content-Type"); strings.HasPrefix(ct, "text/html") && !htmlName(url) {
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+		next := metaRefresh(b, resp.Request.URL)
+		hops, _ := ctx.Value(refreshHops{}).(int)
+		if next == "" || hops >= 2 {
+			return false, &checksumErr{fmt.Errorf("GET %s: a web page (%s) instead of the file", url, ct)} // not retried: the same page again
+		}
+		return c.fetchOne(context.WithValue(ctx, refreshHops{}, hops+1), next, dest, o)
 	}
 	tmp := dest + ".part"
 	f, err := os.Create(tmp)
