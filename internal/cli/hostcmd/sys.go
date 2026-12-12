@@ -53,7 +53,15 @@ func init() {
 			"                        the secrets, nor their checksums. site sync: copy and push now\n" +
 			"  install NAME          build recipe NAME and install it: the plan (added, replaced, removed,\n" +
 			"                        kept configuration) is shown first; files other packages own are\n" +
-			"                        refused (--replace takes them over). Same as lpm build --native recipe:NAME\n" +
+			"                        refused (--replace takes them over). Same as lpm build --native recipe:NAME.\n" +
+			"                        Before anything changes (install, upgrade, remove), the library check\n" +
+			"                        runs the dynamic loader (as ldd -r: every library found, every symbol\n" +
+			"                        bound) over the system as the change would leave it, in a private mount\n" +
+			"                        namespace: the package's programs and libraries and everything on the\n" +
+			"                        system that needs a library it adds, replaces or removes. A library not\n" +
+			"                        found or a symbol gone that was not so before, or a .pc file naming a\n" +
+			"                        library or include directory that does not exist, stops the change\n" +
+			"                        (--ignore-libs goes ahead anyway)\n" +
 			"  adopt NAME            software the system has from before lpm (the LFS book, by hand): build\n" +
 			"                        the recipe at the installed version and record the files of it that are\n" +
 			"                        on disk as package NAME, changing nothing; later upgrades replace exactly\n" +
@@ -217,6 +225,9 @@ func (a app) installSystemBuild(name, ver, origin, stage string, adopt bool) err
 	if err := shadowError(s, s.Shadowed(plan)); err != nil {
 		return err
 	}
+	if err := a.checkLibs(s, planLibChange(plan)); err != nil {
+		return err
+	}
 	tx, err := s.Apply(plan)
 	if tx != nil {
 		cli.ShowSnapshot(tx.Snapshot)
@@ -339,6 +350,9 @@ func (a app) sysRemove(names []string) error {
 	}
 	if len(approx) > 0 && !ui.ConfirmRisky("Remove "+strings.Join(approx, ", ")+" although the list of files is the book's?") {
 		return &cli.ExitError{Code: 1}
+	}
+	if err := a.checkLibs(s, removeLibChange(plans)); err != nil {
+		return err
 	}
 	release, err := a.LockState()
 	if err != nil {

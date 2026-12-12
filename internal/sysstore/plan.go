@@ -49,6 +49,12 @@ type Plan struct {
 	stage     string
 }
 
+// Stage is the staging tree the plan installs from.
+func (p *Plan) Stage() string { return p.stage }
+
+// Source is the file in the staging tree an Add or Replace installs.
+func (a Action) Source() string { return a.src }
+
 // RemoveUncertain removes the Uncertain entries too.
 func (p *Plan) RemoveUncertain() {
 	p.Remove = append(p.Remove, p.Uncertain...)

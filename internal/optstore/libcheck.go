@@ -221,7 +221,15 @@ func (l *Layout) libDirs() []string {
 	if l.LibDirs != nil {
 		return l.LibDirs
 	}
-	dirs := []string{l.Local + "/lib"}
+	return append([]string{l.Local + "/lib"}, LoaderDirs(l.System)...)
+}
+
+// LoaderDirs are the directories the dynamic loader searches by default,
+// under system ("" is /): the ones /etc/ld.so.conf (and what it includes)
+// lists, then /lib64, /usr/lib64, /lib and /usr/lib. With a system other
+// than /, the real ones follow too (the C library is still the system's).
+func LoaderDirs(system string) []string {
+	var dirs []string
 	var read func(p string, depth int)
 	read = func(p string, depth int) {
 		if depth > 5 {
@@ -246,7 +254,7 @@ func (l *Layout) libDirs() []string {
 				if !filepath.IsAbs(pat) {
 					pat = filepath.Join(filepath.Dir(p), pat)
 				} else {
-					pat = l.System + pat
+					pat = system + pat
 				}
 				ms, _ := filepath.Glob(pat)
 				sort.Strings(ms)
@@ -257,15 +265,15 @@ func (l *Layout) libDirs() []string {
 			}
 			for _, d := range strings.FieldsFunc(line, func(r rune) bool { return r == ':' || r == ',' || r == ' ' || r == '\t' }) {
 				if filepath.IsAbs(d) {
-					dirs = append(dirs, l.System+d)
+					dirs = append(dirs, system+d)
 				}
 			}
 		}
 	}
-	read(l.System+"/etc/ld.so.conf", 0)
+	read(system+"/etc/ld.so.conf", 0)
 	for _, d := range []string{"/lib64", "/usr/lib64", "/lib", "/usr/lib"} {
-		dirs = append(dirs, l.System+d)
-		if l.System != "" {
+		dirs = append(dirs, system+d)
+		if system != "" {
 			dirs = append(dirs, d) // a test or staging root: the C library is still the system's
 		}
 	}
