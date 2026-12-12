@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"os"
@@ -33,8 +34,8 @@ func (a *App) optLayout() *optstore.Layout {
 }
 
 func init() {
-	register(&command{name: "snapshots", dry: readOnly, drySub: map[string]dryMode{"boot": dryRun, "create": dryRefused, "delete": dryRun, "rm": dryRun, "prune": dryRun}, aliases: []string{"snapshot"}, args: "[list | diff NAME [PATH...] | boot NAME | create [REASON] | delete NAME... | prune [--keep N]]",
-		help: "btrfs snapshots of the root filesystem\n\n" +
+	register(&command{Name: "snapshots", Dry: readOnly, DrySub: map[string]dryMode{"boot": dryRun, "create": dryRefused, "delete": dryRun, "rm": dryRun, "prune": dryRun}, Aliases: []string{"snapshot"}, Args: "[list | diff NAME [PATH...] | boot NAME | create [REASON] | delete NAME... | prune [--keep N]]",
+		Help: "btrfs snapshots of the root filesystem\n\n" +
 			"Before lpm changes the host (installing, removing or upgrading with the native package\n" +
 			"manager, lpm opt, lpm build --native on LFS) it takes one read-only snapshot of /, when /\n" +
 			"is a btrfs subvolume. It uses snap(1) when installed (LFS; snapshots appear in GRUB),\n" +
@@ -52,7 +53,7 @@ func init() {
 			"To get files back, copy them out of the snapshot; to return to one completely, boot it\n" +
 			"(lpm snapshots boot, or snap's GRUB menu) and, if it is right, make it the default\n" +
 			"subvolume with btrfs-progs.",
-		run: cmdSnapshots})
+		Run: cmdSnapshots})
 }
 
 func cmdSnapshots(a *App) error {
@@ -75,7 +76,7 @@ func cmdSnapshots(a *App) error {
 	}
 	switch sub {
 	case "list", "ls":
-		fmt.Printf("backend: %s\n", orStr(m.Kind, "none")+" ("+m.Reason+")")
+		fmt.Printf("backend: %s\n", cmp.Or(m.Kind, "none")+" ("+m.Reason+")")
 		switch m.Kind {
 		case sysnap.Snap:
 			return passthrough(m.Kind, "/usr/local/bin/snap", "list")
@@ -208,7 +209,7 @@ func cmdSnapshots(a *App) error {
 		if err != nil {
 			return err
 		}
-		showSnapshot(msg)
+		ShowSnapshot(msg)
 		return nil
 	case "delete", "rm":
 		if len(args) == 0 {
@@ -264,4 +265,13 @@ func passthrough(name, bin string, args ...string) error {
 		return fmt.Errorf("%s: %w", name, err)
 	}
 	return nil
+}
+
+// ShowSnapshot prints what the snapshot hook said (dimmed), if anything.
+func ShowSnapshot(msg string) {
+	for _, line := range strings.Split(msg, "\n") {
+		if line = strings.TrimSpace(line); line != "" {
+			fmt.Println(ui.Dim(line))
+		}
+	}
 }

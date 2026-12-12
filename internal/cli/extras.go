@@ -15,17 +15,17 @@ import (
 )
 
 func init() {
-	register(&command{name: "hold", lock: true, args: "[source:package | github:owner/repo]...",
-		help: "Keep packages at their installed version through upgrades (no arguments: list holds)", run: cmdHold})
-	register(&command{name: "unhold", lock: true, args: "<source:package | github:owner/repo>...",
-		help: "Allow held packages to be upgraded again", run: cmdUnhold})
-	register(&command{name: "outdated", dry: readOnly, aliases: []string{"updates"}, args: "[-s source] [--json]",
-		help: "List packages, programs and source builds with newer versions available (run `lpm update` first)",
-		run:  cmdOutdated})
-	register(&command{name: "hook", dry: readOnly, args: "<bash|zsh|fish>",
-		help: "Print a command-not-found hook that suggests lpm packages\n\nAdd to your shell startup, e.g.  eval \"$(lpm hook bash)\"  (or run `lpm setup --command-not-found`).",
-		run:  cmdHook})
-	register(&command{name: "__cnf", dry: readOnly, stop: true, args: "<command>", help: "internal: command-not-found handler", run: cmdCNF})
+	register(&command{Name: "hold", Lock: true, Args: "[source:package | github:owner/repo]...",
+		Help: "Keep packages at their installed version through upgrades (no arguments: list holds)", Run: cmdHold})
+	register(&command{Name: "unhold", Lock: true, Args: "<source:package | github:owner/repo>...",
+		Help: "Allow held packages to be upgraded again", Run: cmdUnhold})
+	register(&command{Name: "outdated", Dry: readOnly, Aliases: []string{"updates"}, Args: "[-s source] [--json]",
+		Help: "List packages, programs and source builds with newer versions available (run `lpm update` first)",
+		Run:  cmdOutdated})
+	register(&command{Name: "hook", Dry: readOnly, Args: "<bash|zsh|fish>",
+		Help: "Print a command-not-found hook that suggests lpm packages\n\nAdd to your shell startup, e.g.  eval \"$(lpm hook bash)\"  (or run `lpm setup --command-not-found`).",
+		Run:  cmdHook})
+	register(&command{Name: "__cnf", Dry: readOnly, Stop: true, Args: "<command>", Help: "internal: command-not-found handler", Run: cmdCNF})
 }
 
 // holdKey returns the db key for a hold spec and the version to pin.

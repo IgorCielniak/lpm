@@ -23,14 +23,14 @@ import (
 )
 
 func init() {
-	register(&command{name: "update", aliases: []string{"sync", "refresh"}, args: "[source...] [--files] [--force] [--native]", lock: true,
-		help: "Download fresh package indexes\n\n--files also downloads the repositories' file lists (large; used by `lpm provides`); once\nenabled for a source they are refreshed on every update. --native also refreshes the host package manager.",
-		run:  cmdUpdate})
-	register(&command{name: "search", dry: readOnly, aliases: []string{"s", "find"}, args: "<query> [-s source[,native]] [--no-native] [--exact] [--github] [--limit N] [--json]",
-		help: "Search packages in every enabled source and the host package manager\n\nMatches names first, then descriptions. Native results come from the host's own repository\nmetadata (apt lists, pacman sync dbs, apk/dnf/zypper/xbps caches) and are labelled with the\nmanager's name; disable with --no-native or search_native = false.\n--github searches GitHub repositories instead (install them with lpm install github:owner/repo).",
-		run:  cmdSearch})
-	register(&command{name: "info", dry: readOnly, aliases: []string{"show"}, args: "<package> [--json]",
-		help: "Show details about a package from every source that has it", run: cmdInfo})
+	register(&command{Name: "update", Aliases: []string{"sync", "refresh"}, Args: "[source...] [--files] [--force] [--native]", Lock: true,
+		Help: "Download fresh package indexes\n\n--files also downloads the repositories' file lists (large; used by `lpm provides`); once\nenabled for a source they are refreshed on every update. --native also refreshes the host package manager.",
+		Run:  cmdUpdate})
+	register(&command{Name: "search", Dry: readOnly, Aliases: []string{"s", "find"}, Args: "<query> [-s source[,native]] [--no-native] [--exact] [--github] [--limit N] [--json]",
+		Help: "Search packages in every enabled source and the host package manager\n\nMatches names first, then descriptions. Native results come from the host's own repository\nmetadata (apt lists, pacman sync dbs, apk/dnf/zypper/xbps caches) and are labelled with the\nmanager's name; disable with --no-native or search_native = false.\n--github searches GitHub repositories instead (install them with lpm install github:owner/repo).",
+		Run:  cmdSearch})
+	register(&command{Name: "info", Dry: readOnly, Aliases: []string{"show"}, Args: "<package> [--json]",
+		Help: "Show details about a package from every source that has it", Run: cmdInfo})
 }
 
 func cmdUpdate(a *App) error {
@@ -149,7 +149,7 @@ func (a *App) syncSources(srcs []*config.Source) error {
 		return errors.Join(errs...)
 	}
 	if len(errs) > 0 {
-		return &exitError{code: 1}
+		return &ExitError{Code: 1}
 	}
 	return nil
 }
@@ -260,7 +260,7 @@ func cmdSearch(a *App) error {
 			}
 		}
 		if len(res) == 0 {
-			return &exitError{code: 1}
+			return &ExitError{Code: 1}
 		}
 		return nil
 	}
@@ -384,7 +384,7 @@ func cmdSearch(a *App) error {
 		}
 	}
 	if total == 0 && !nativeRaw {
-		return &exitError{code: 1}
+		return &ExitError{Code: 1}
 	}
 	return nil
 }

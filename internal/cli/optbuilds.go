@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/IgorCielniak/lpm/internal/forge"
@@ -99,7 +100,7 @@ func optBuilds(l *optstore.Layout) []optBuild {
 func (a *App) upgradeOptBuilds(rebuild bool) {
 	c := a.forgeClient()
 	for _, b := range a.orderBuilds(optBuilds(a.optLayout())) {
-		if only := a.Opts.Pos; len(only) > 0 && !contains(only, b.Name) && !contains(only, "opt:"+b.Name) {
+		if only := a.Opts.Pos; len(only) > 0 && !slices.Contains(only, b.Name) && !slices.Contains(only, "opt:"+b.Name) {
 			continue
 		}
 		if id, ok := strings.CutPrefix(b.Origin, "blfs:"); ok {
@@ -213,7 +214,7 @@ func (a *App) removeOpt(names []string) error {
 	for _, n := range names {
 		res, err := l.Remove(n, "")
 		if res != nil {
-			showSnapshot(res.Snapshot)
+			ShowSnapshot(res.Snapshot)
 		}
 		if err != nil {
 			return fmt.Errorf("%s: %w", n, err)
@@ -237,15 +238,6 @@ func (a *App) optPackage(arg string) (string, bool) {
 		return n, true
 	}
 	return "", false
-}
-
-func contains(l []string, s string) bool {
-	for _, x := range l {
-		if x == s {
-			return true
-		}
-	}
-	return false
 }
 
 // orderBuilds puts recipe builds after the recipes they depend on (recipe
@@ -316,4 +308,17 @@ func (a *App) rebuildBroken(after string) {
 			ui.Error("%s: %v", name, err)
 		}
 	}
+}
+
+func init() {
+	RegisterDoctorCheck(DoctorCheck{Name: "opt", Order: 10, Run: func(a *App) {
+		if a.Native().LFS {
+			doctorOpt()
+		}
+	}})
+	RegisterUpgradeStep(UpgradeStep{Name: "opt builds", Order: 10, Run: func(a *App) {
+		if a.Native().LFS {
+			a.upgradeOptBuilds(a.Opts.Bool("builds") && !a.dry())
+		}
+	}})
 }

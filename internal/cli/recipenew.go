@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"crypto/md5"
 	"crypto/sha256"
 	"errors"
@@ -10,6 +11,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -39,7 +41,7 @@ type distroMatch struct {
 
 // gentooSearch is packages.gentoo.org's search; LPM_GENTOO_SEARCH replaces it (tests).
 func gentooSearch(name string) string {
-	base := firstNonEmpty(os.Getenv("LPM_GENTOO_SEARCH"), "https://packages.gentoo.org/packages/search")
+	base := cmp.Or(os.Getenv("LPM_GENTOO_SEARCH"), "https://packages.gentoo.org/packages/search")
 	return base + "?q=" + url.QueryEscape(name)
 }
 
@@ -137,7 +139,7 @@ func lookupNames(name, fileName string) []string {
 func uniq(s []string) []string {
 	var out []string
 	for _, x := range s {
-		if !contains(out, x) {
+		if !slices.Contains(out, x) {
 			out = append(out, x)
 		}
 	}
@@ -172,7 +174,7 @@ func (a *App) recipeNew(args []string) error {
 		return fmt.Errorf("%s exists: lpm recipes show %s", dir, name)
 	}
 	base := path.Base(src)
-	ver := firstNonEmpty(a.Opts.Value("version"), versionFromFile(base))
+	ver := cmp.Or(a.Opts.Value("version"), versionFromFile(base))
 	if ver == "" {
 		return fmt.Errorf("no version in %s: give it with --version", base)
 	}
@@ -281,7 +283,7 @@ func (a *App) recipeAudit(names []string) error {
 	apply := a.Opts.Bool("apply") && !dry
 	fine, fixable, open := 0, 0, 0
 	for _, rec := range recs {
-		if len(names) > 0 && !contains(names, rec.Name) {
+		if len(names) > 0 && !slices.Contains(names, rec.Name) {
 			continue
 		}
 		if rec.Git != "" {
@@ -300,7 +302,7 @@ func (a *App) recipeAudit(names []string) error {
 		if noSource {
 			lacks = append(lacks, "no release source (new releases are not found)")
 		}
-		fmt.Printf("%s %s %s: %s\n", mark(false), rec.Name, rec.Version, strings.Join(lacks, "; "))
+		fmt.Printf("%s %s %s: %s\n", ui.Mark(false), rec.Name, rec.Version, strings.Join(lacks, "; "))
 		file, err := a.recipeArchive(rec.Archive)
 		if err != nil {
 			fmt.Printf("    cannot look it up: %v\n", err)
@@ -356,7 +358,7 @@ func (a *App) recipeAudit(names []string) error {
 	}
 	ui.Info("%d recipe(s) ready for verified upgrades; %d %s; %d need a hand", fine, fixable, verb, open)
 	if open > 0 || (fixable > 0 && !apply) {
-		return &exitError{code: 1}
+		return &ExitError{Code: 1}
 	}
 	return nil
 }

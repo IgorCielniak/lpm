@@ -19,7 +19,7 @@ import (
 // rounded up. LPM_JOBS sets the number outright.
 
 // buildJobs is the number of parallel jobs for a build that holds its lock.
-func (a *App) buildJobs() int {
+func (a *App) BuildJobs() int {
 	if n, err := strconv.Atoi(os.Getenv("LPM_JOBS")); err == nil && n > 0 {
 		return n
 	}

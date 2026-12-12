@@ -20,11 +20,11 @@ import (
 )
 
 func init() {
-	register(&command{name: "bundle", lock: true, args: "<source:package> [-o FILE.tar.gz] [--cmd COMMAND] [--from-store]",
-		help: "Pack a package into a portable bundle\n\nThe tarball holds a root filesystem with the package and its dependencies, a copy of lpm and\na launcher: unpack it anywhere and run ./run.sh [args] (LPM_BUNDLE_CMD picks another command).\nThe root is built in a temporary store; --from-store packs the existing store instead.",
-		run:  cmdBundle})
-	register(&command{name: "__exec-root", stop: true, args: "[--runtime R] <root> <command> [args...]",
-		help: "internal: run a command inside an arbitrary root filesystem (used by bundles)", run: cmdExecRoot})
+	register(&command{Name: "bundle", Lock: true, Args: "<source:package> [-o FILE.tar.gz] [--cmd COMMAND] [--from-store]",
+		Help: "Pack a package into a portable bundle\n\nThe tarball holds a root filesystem with the package and its dependencies, a copy of lpm and\na launcher: unpack it anywhere and run ./run.sh [args] (LPM_BUNDLE_CMD picks another command).\nThe root is built in a temporary store; --from-store packs the existing store instead.",
+		Run:  cmdBundle})
+	register(&command{Name: "__exec-root", Stop: true, Args: "[--runtime R] <root> <command> [args...]",
+		Help: "internal: run a command inside an arbitrary root filesystem (used by bundles)", Run: cmdExecRoot})
 	valueFlags["cmd"] = true
 }
 
@@ -56,7 +56,7 @@ func cmdExecRoot(a *App) error {
 		return err
 	}
 	if code != 0 {
-		return &exitError{code: code}
+		return &ExitError{Code: code}
 	}
 	return nil
 }

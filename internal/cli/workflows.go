@@ -3,7 +3,6 @@ package cli
 import (
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -16,6 +15,7 @@ import (
 	"github.com/IgorCielniak/lpm/internal/config"
 	"github.com/IgorCielniak/lpm/internal/export"
 	"github.com/IgorCielniak/lpm/internal/fetch"
+	"github.com/IgorCielniak/lpm/internal/fsx"
 	"github.com/IgorCielniak/lpm/internal/pkg"
 	"github.com/IgorCielniak/lpm/internal/runtime"
 	"github.com/IgorCielniak/lpm/internal/solver"
@@ -28,39 +28,39 @@ func init() {
 	for _, f := range []string{"d", "dir", "o", "output", "tag", "cmd"} {
 		valueFlags[f] = true
 	}
-	register(&command{name: "download", lock: true, args: "<package...> [-d dir] [--deps] [-s source]",
-		help: `Download package files without installing them
+	register(&command{Name: "download", Lock: true, Args: "<package...> [-d dir] [--deps] [-s source]",
+		Help: `Download package files without installing them
 
 Files land in the package cache and are linked (or copied) into -d dir (default:
 the current directory). --deps adds every dependency the package needs.`,
-		run: cmdDownload})
-	register(&command{name: "extract", lock: true, args: "<package|file...> <dir> [--deps] [--force]",
-		help: `Unpack packages into a plain directory (no store, no scripts)
+		Run: cmdDownload})
+	register(&command{Name: "extract", Lock: true, Args: "<package|file...> <dir> [--deps] [--force]",
+		Help: `Unpack packages into a plain directory (no store, no scripts)
 
   lpm extract busybox ./bb            alpine:busybox's files in ./bb
   lpm extract ./foo.deb ./foo         a package file from disk
 The directory must be empty unless --force is given.`,
-		run: cmdExtract})
-	register(&command{name: "try", args: "<package...> [-s source] [-- command args...]",
-		help: `Install packages into a throwaway store, run a command, delete the store
+		Run: cmdExtract})
+	register(&command{Name: "try", Args: "<package...> [-s source] [-- command args...]",
+		Help: `Install packages into a throwaway store, run a command, delete the store
 
 The command defaults to the package's own command (or a shell when it has
 several). The store is removed when the command exits, also on Ctrl-C.`,
-		run: cmdTry})
-	register(&command{name: "x", stop: true, switches: []string{"keep"}, args: "[-y] [--keep] [-s source] <command> [args...]",
-		help: `Run a command from whichever package provides it, without installing it
+		Run: cmdTry})
+	register(&command{Name: "x", Stop: true, Switches: []string{"keep"}, Args: "[-y] [--keep] [-s source] <command> [args...]",
+		Help: `Run a command from whichever package provides it, without installing it
 
 lpm looks the command up in the command index of every source (highest
 priority first), installs the package into a throwaway store, runs the
 command and deletes the store. --keep installs the package for good.
 Options must come before the command.`,
-		run: cmdX})
-	register(&command{name: "downgrade", dry: dryRun, lock: true, args: "<package> [--to version] [-y]",
-		help: `Replace an installed package with an older version
+		Run: cmdX})
+	register(&command{Name: "downgrade", Dry: dryRun, Lock: true, Args: "<package> [--to version] [-y]",
+		Help: `Replace an installed package with an older version
 
 Older versions come from the source's index and from the package cache.
 Without --to you pick one from a list.`,
-		run: cmdDowngrade})
+		Run: cmdDowngrade})
 }
 
 // ---------------------------------------------------------------- disk usage
@@ -444,40 +444,11 @@ func (a *App) applyPlan(st *store.Store, plan *store.Plan, o store.ApplyOpts) er
 		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 			return err
 		}
-		if err := copyFile(localFiles[p], dst); err != nil {
+		if err := fsx.CopyFile(localFiles[p], dst); err != nil {
 			return err
 		}
 	}
 	return st.ApplyCached(plan, o)
-}
-
-// copyFile copies src to dst atomically (no-op when they are the same file).
-func copyFile(src, dst string) error {
-	if si, err := os.Stat(src); err == nil {
-		if di, err := os.Stat(dst); err == nil && os.SameFile(si, di) {
-			return nil
-		}
-	}
-	in, err := os.Open(src)
-	if err != nil {
-		return err
-	}
-	defer in.Close()
-	tmp := dst + ".tmp"
-	out, err := os.Create(tmp)
-	if err != nil {
-		return err
-	}
-	if _, err := io.Copy(out, in); err != nil {
-		out.Close()
-		os.Remove(tmp)
-		return err
-	}
-	if err := out.Close(); err != nil {
-		os.Remove(tmp)
-		return err
-	}
-	return os.Rename(tmp, dst)
 }
 
 // linkOrCopy hard-links src to dst, copying when linking is not possible.
@@ -491,7 +462,7 @@ func linkOrCopy(src, dst string) error {
 	if err := os.Link(src, dst); err == nil {
 		return nil
 	}
-	return copyFile(src, dst)
+	return fsx.CopyFile(src, dst)
 }
 
 // ---------------------------------------------------------------- resolving without a store
@@ -899,7 +870,7 @@ func (a *App) tryRun(src *config.Source, specs []Spec, argv []string) error {
 		return err
 	}
 	if code != 0 {
-		return &exitError{code: code}
+		return &ExitError{Code: code}
 	}
 	return nil
 }
@@ -1002,7 +973,7 @@ func cmdX(a *App) error {
 		q = fmt.Sprintf("Install %s:%s and run %s?", src.Name, name, cmd)
 	}
 	if !ui.Confirm(q) {
-		return &exitError{code: 1}
+		return &ExitError{Code: 1}
 	}
 	if !keep {
 		return a.tryRun(src, []Spec{{Raw: name, Source: src.Name, Name: name}}, argv)
@@ -1117,7 +1088,7 @@ func cmdDowngrade(a *App) error {
 		}
 		pick = ui.Choose(fmt.Sprintf("Downgrade %s:%s %s to:", st.Src.Name, sp.Name, inst.Pkg.Version), opts)
 		if pick < 0 {
-			return &exitError{code: 1}
+			return &ExitError{Code: 1}
 		}
 	}
 	c := cands[pick]
@@ -1144,7 +1115,7 @@ func cmdDowngrade(a *App) error {
 		return nil
 	}
 	if !ui.Confirm("Proceed?") {
-		return &exitError{code: 1}
+		return &ExitError{Code: 1}
 	}
 	wasExplicit := inst.Explicit
 	if err := a.applyPlan(st, plan, store.ApplyOpts{NoScripts: a.Opts.Bool("no-scripts"),

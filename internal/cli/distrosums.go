@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bufio"
+	"cmp"
 	"crypto/md5"
 	"crypto/sha256"
 	"crypto/sha512"
@@ -35,7 +36,7 @@ type distFile struct {
 
 // fedoraSources is the dist-git address; LPM_FEDORA_SRC replaces it (tests).
 func fedoraSources(pkg string) string {
-	base := strings.TrimSuffix(firstNonEmpty(os.Getenv("LPM_FEDORA_SRC"), "https://src.fedoraproject.org/rpms"), "/")
+	base := strings.TrimSuffix(cmp.Or(os.Getenv("LPM_FEDORA_SRC"), "https://src.fedoraproject.org/rpms"), "/")
 	return base + "/" + pkg + "/raw/rawhide/f/sources"
 }
 

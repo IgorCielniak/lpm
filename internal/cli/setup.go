@@ -18,9 +18,9 @@ import (
 )
 
 func init() {
-	register(&command{name: "setup", aliases: []string{"configure"}, lock: true,
-		args: "[--home DIR] [--bin DIR] [--export shim|symlink|alias] [--build-source SOURCE] [--command-not-found]",
-		help: `Change where lpm keeps things and how commands are exported
+	register(&command{Name: "setup", Aliases: []string{"configure"}, Lock: true,
+		Args: "[--home DIR] [--bin DIR] [--export shim|symlink|alias] [--build-source SOURCE] [--command-not-found]",
+		Help: `Change where lpm keeps things and how commands are exported
 
   --home DIR       stores, cache and programs live under DIR (e.g. /opt/lpm). The directory
                    is created (with sudo if needed) and owned by you; existing data is moved.
@@ -34,7 +34,7 @@ func init() {
                    suggest lpm packages when a command is missing (bash, zsh, fish)
 
 Without options it prints the current setup.`,
-		run: cmdSetup})
+		Run: cmdSetup})
 }
 
 func init() {
@@ -83,9 +83,9 @@ func multicall(name string, args []string) int {
 		return 1
 	}
 	if err := a.execIn(src, append([]string{sh.Target}, args...), false); err != nil {
-		var ee *exitError
+		var ee *ExitError
 		if errors.As(err, &ee) {
-			return ee.code
+			return ee.Code
 		}
 		ui.Error("%v", err)
 		return 1

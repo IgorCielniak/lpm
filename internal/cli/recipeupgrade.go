@@ -10,6 +10,7 @@ import (
 	"os/user"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -87,7 +88,7 @@ func (a *App) upgradeTrackedRecipe(name, cur string, rec *recipe.Recipe, rebuild
 		a.Env.Logf("%s: %s is the newest commit on %s", name, rec.Commit[:8], rec.Track)
 		return
 	}
-	named := contains(a.Opts.Pos, name) || contains(a.Opts.Pos, "opt:"+name)
+	named := slices.Contains(a.Opts.Pos, name) || slices.Contains(a.Opts.Pos, "opt:"+name)
 	if !rebuild || (rec.Upgrade == "manual" && !named) {
 		how := "sudo lpm upgrade --builds " + name
 		if rec.Upgrade == "manual" {
@@ -221,7 +222,7 @@ func (a *App) upgradeArchiveRecipe(name, cur string, rec *recipe.Recipe, rebuild
 		return
 	}
 	verifiable := rec.Checksums != "" || rec.Signature != ""
-	named := contains(a.Opts.Pos, name) || contains(a.Opts.Pos, "opt:"+name)
+	named := slices.Contains(a.Opts.Pos, name) || slices.Contains(a.Opts.Pos, "opt:"+name)
 	if where, files, ok, err := a.distroFiles(rec); ok {
 		// verified against a distribution: wait until it lists the release (no download before)
 		if err != nil {

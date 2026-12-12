@@ -140,7 +140,7 @@ func TestIsLocalFile(t *testing.T) {
 func TestXKeepIsASwitch(t *testing.T) {
 	valueFlags["keep"] = true // as `lpm gc --keep N` registers it
 	x := findCommand("x")
-	fl, err := parseFlags([]string{"--keep", "jq", "--version"}, x.stop, x.switches...)
+	fl, err := parseFlags([]string{"--keep", "jq", "--version"}, x.Stop, x.Switches...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -148,7 +148,7 @@ func TestXKeepIsASwitch(t *testing.T) {
 		t.Fatalf("parsed %+v", fl)
 	}
 	gc := findCommand("gc")
-	fl, err = parseFlags([]string{"--keep", "3"}, gc.stop, gc.switches...)
+	fl, err = parseFlags([]string{"--keep", "3"}, gc.Stop, gc.Switches...)
 	if err != nil || fl.Value("keep") != "3" {
 		t.Fatalf("gc --keep 3: %+v %v", fl, err)
 	}
@@ -157,11 +157,11 @@ func TestXKeepIsASwitch(t *testing.T) {
 func TestCommandNamesUnique(t *testing.T) {
 	seen := map[string]string{}
 	for _, c := range commands {
-		for _, n := range append([]string{c.name}, c.aliases...) {
+		for _, n := range append([]string{c.Name}, c.Aliases...) {
 			if prev, dup := seen[n]; dup {
-				t.Errorf("%q is used by both %s and %s", n, prev, c.name)
+				t.Errorf("%q is used by both %s and %s", n, prev, c.Name)
 			}
-			seen[n] = c.name
+			seen[n] = c.Name
 		}
 	}
 }

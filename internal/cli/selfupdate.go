@@ -57,9 +57,9 @@ func verifyRelease(sums, sig []byte) error {
 }
 
 func init() {
-	register(&command{name: "self-update", dryFor: func(f *Flags) dryMode { return map[bool]dryMode{true: readOnly, false: dryRefused}[f.Bool("check")] }, aliases: []string{"selfupdate", "upgrade-self"}, lock: true,
-		args: "[--check] [--source] [--version TAG] [--rollback] [--allow-unsigned]",
-		help: `Update lpm itself from GitHub (` + UpdateRepo + `)
+	register(&command{Name: "self-update", DryFor: func(f *Flags) dryMode { return map[bool]dryMode{true: readOnly, false: dryRefused}[f.Bool("check")] }, Aliases: []string{"selfupdate", "upgrade-self"}, Lock: true,
+		Args: "[--check] [--source] [--version TAG] [--rollback] [--allow-unsigned]",
+		Help: `Update lpm itself from GitHub (` + UpdateRepo + `)
 
 By default the newest release's binary for this machine is downloaded, the
 release's SHA256SUMS is checked against its Ed25519 signature (SHA256SUMS.sig,
@@ -76,7 +76,7 @@ running one. The previous binary is kept next to it as lpm.old.
   --allow-unsigned
                accept a release without a signature (v0.4.0 and older), checked
                only against its published checksums`,
-		run: cmdSelfUpdate})
+		Run: cmdSelfUpdate})
 }
 
 // assetName is the release file built for this machine by `make cross`.

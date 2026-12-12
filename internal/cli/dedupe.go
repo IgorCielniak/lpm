@@ -13,17 +13,16 @@ import (
 	"syscall"
 	"unsafe"
 
-	"golang.org/x/sys/unix"
-
 	"github.com/IgorCielniak/lpm/internal/archive"
 	"github.com/IgorCielniak/lpm/internal/btrfs"
 	"github.com/IgorCielniak/lpm/internal/fetch"
 	"github.com/IgorCielniak/lpm/internal/ui"
+	"golang.org/x/sys/unix"
 )
 
 func init() {
-	register(&command{name: "dedupe", dry: dryRun, lock: true, args: "[source...] [-n] [--no-hardlinks] [--min-size BYTES]",
-		help: `Store identical files of different stores (or packages) only once
+	register(&command{Name: "dedupe", Dry: dryRun, Lock: true, Args: "[source...] [-n] [--no-hardlinks] [--min-size BYTES]",
+		Help: `Store identical files of different stores (or packages) only once
 
 Files packages installed under usr/, bin/, sbin/, lib*/ and opt/ with the same
 content, mode and owner are shared. Configuration files and setuid programs are
@@ -39,7 +38,7 @@ freed only once those generations are pruned (lpm gc --keep N).
 
   -n            show what would be saved
   --min-size N  ignore files smaller than N bytes (default 4096)`,
-		run: cmdDedupe})
+		Run: cmdDedupe})
 	valueFlags["min-size"] = true
 }
 

@@ -24,9 +24,9 @@ import (
 )
 
 func init() {
-	register(&command{name: "source", dry: dryRefused, drySub: map[string]dryMode{"": readOnly, "list": readOnly, "ls": readOnly}, lock: true,
-		args: "[list | add | remove | enable | disable | priority | set] <name> ...",
-		help: `Manage package sources (edits lpm.toml in place, keeping comments)
+	register(&command{Name: "source", Dry: dryRefused, DrySub: map[string]dryMode{"": readOnly, "list": readOnly, "ls": readOnly}, Lock: true,
+		Args: "[list | add | remove | enable | disable | priority | set] <name> ...",
+		Help: `Manage package sources (edits lpm.toml in place, keeping comments)
 
   lpm source add bookworm --from debian --suite bookworm --priority 55
         a copy of a configured or built-in source with overrides
@@ -42,13 +42,13 @@ func init() {
 
 Add options: --suite, --components a,b, --priority N, --url, --flavor, --arch, --verify, --keys,
 --disabled. Run lpm update <name> afterwards.`,
-		run: cmdSource})
-	register(&command{name: "mirrors", dryFor: unless(readOnly, "rank"), lock: true, args: "<source> [--rank] [--timeout 5s]",
-		help: `Measure the latency of a source's URL and mirrors
+		Run: cmdSource})
+	register(&command{Name: "mirrors", DryFor: Unless(readOnly, "rank"), Lock: true, Args: "<source> [--rank] [--timeout 5s]",
+		Help: `Measure the latency of a source's URL and mirrors
 
 Each base URL is asked for a small metadata file of the repository. --rank writes the
 order back to lpm.toml, fastest first (unreachable ones last).`,
-		run: cmdMirrors})
+		Run: cmdMirrors})
 	for _, f := range []string{"from", "verify", "timeout", "mirrors", "runtime"} {
 		valueFlags[f] = true
 	}

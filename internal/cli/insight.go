@@ -32,34 +32,34 @@ func init() {
 	for _, f := range []string{"depth", "top", "o", "output"} {
 		valueFlags[f] = true
 	}
-	register(&command{name: "why", dry: readOnly, args: "<[source:]package> [--all]",
-		help: "Show why a package is installed: the dependency chains from explicitly installed packages down to it",
-		run:  cmdWhy})
-	register(&command{name: "rdeps", dry: readOnly, args: "<[source:]package> [--index]",
-		help: "List installed packages that depend on a package\n\n--index searches the source's whole repository (newest version of every package) instead.",
-		run:  cmdRdeps})
-	register(&command{name: "deps", dry: readOnly, args: "<[source:]package> [--tree] [--depth N]",
-		help: "Show a package's dependencies from the repository index (it need not be installed)\n\nFlat list of direct dependencies by default; --depth N follows them N levels (0 = all).\n--tree prints the whole tree; packages already shown are marked (*).",
-		run:  cmdDeps})
-	register(&command{name: "graph", dry: readOnly, args: "<[source:]package | source> [-o file.dot]",
-		help: "Print a Graphviz dependency graph of an installed package (or of a whole store)\n\nRender with e.g.  lpm graph jq | dot -Tsvg > jq.svg",
-		run:  cmdGraph})
-	register(&command{name: "compare", dry: readOnly, args: "<name>",
-		help: "Show a package's newest version in every synced source and on the host, side by side",
-		run:  cmdCompare})
-	register(&command{name: "leaves", dry: readOnly, args: "[source...] [-s source]",
-		help: "List explicitly installed packages that no other installed package depends on", run: cmdLeaves})
-	register(&command{name: "orphans", dry: readOnly, args: "[source...] [-s source]",
-		help: "List dependencies no explicitly installed package needs any more (what autoremove removes)", run: cmdOrphans})
-	register(&command{name: "du", dry: readOnly, args: "[source...] [--top N]",
-		help: "Show the disk usage of stores and their biggest packages", run: cmdDu})
-	register(&command{name: "stats", dry: readOnly, help: "Show counts, disk use and index ages", run: cmdStats})
-	register(&command{name: "diff", dry: readOnly, args: "<source> <generation> [generation]",
-		help: "Show packages added, removed and changed between two generations of a store\n\nThe second generation defaults to the current state (see `lpm generations <source>`).",
-		run:  cmdDiff})
-	register(&command{name: "man", dry: readOnly, args: "[section] <command|package> [-w]",
-		help: "Show a man page shipped inside a store\n\nExported commands are looked up in their own store first. -w prints the page's path instead.",
-		run:  cmdMan})
+	register(&command{Name: "why", Dry: readOnly, Args: "<[source:]package> [--all]",
+		Help: "Show why a package is installed: the dependency chains from explicitly installed packages down to it",
+		Run:  cmdWhy})
+	register(&command{Name: "rdeps", Dry: readOnly, Args: "<[source:]package> [--index]",
+		Help: "List installed packages that depend on a package\n\n--index searches the source's whole repository (newest version of every package) instead.",
+		Run:  cmdRdeps})
+	register(&command{Name: "deps", Dry: readOnly, Args: "<[source:]package> [--tree] [--depth N]",
+		Help: "Show a package's dependencies from the repository index (it need not be installed)\n\nFlat list of direct dependencies by default; --depth N follows them N levels (0 = all).\n--tree prints the whole tree; packages already shown are marked (*).",
+		Run:  cmdDeps})
+	register(&command{Name: "graph", Dry: readOnly, Args: "<[source:]package | source> [-o file.dot]",
+		Help: "Print a Graphviz dependency graph of an installed package (or of a whole store)\n\nRender with e.g.  lpm graph jq | dot -Tsvg > jq.svg",
+		Run:  cmdGraph})
+	register(&command{Name: "compare", Dry: readOnly, Args: "<name>",
+		Help: "Show a package's newest version in every synced source and on the host, side by side",
+		Run:  cmdCompare})
+	register(&command{Name: "leaves", Dry: readOnly, Args: "[source...] [-s source]",
+		Help: "List explicitly installed packages that no other installed package depends on", Run: cmdLeaves})
+	register(&command{Name: "orphans", Dry: readOnly, Args: "[source...] [-s source]",
+		Help: "List dependencies no explicitly installed package needs any more (what autoremove removes)", Run: cmdOrphans})
+	register(&command{Name: "du", Dry: readOnly, Args: "[source...] [--top N]",
+		Help: "Show the disk usage of stores and their biggest packages", Run: cmdDu})
+	register(&command{Name: "stats", Dry: readOnly, Help: "Show counts, disk use and index ages", Run: cmdStats})
+	register(&command{Name: "diff", Dry: readOnly, Args: "<source> <generation> [generation]",
+		Help: "Show packages added, removed and changed between two generations of a store\n\nThe second generation defaults to the current state (see `lpm generations <source>`).",
+		Run:  cmdDiff})
+	register(&command{Name: "man", Dry: readOnly, Args: "[section] <command|package> [-w]",
+		Help: "Show a man page shipped inside a store\n\nExported commands are looked up in their own store first. -w prints the page's path instead.",
+		Run:  cmdMan})
 }
 
 // ---------------------------------------------------------------- lookup
@@ -1278,7 +1278,7 @@ func showManPage(name string, text []byte) error {
 		if err := cmd.Run(); err != nil {
 			var ee *exec.ExitError
 			if errors.As(err, &ee) {
-				return &exitError{ee.ExitCode()}
+				return &ExitError{ee.ExitCode()}
 			}
 			return err
 		}

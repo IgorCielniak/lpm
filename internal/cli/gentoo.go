@@ -12,6 +12,7 @@ import (
 	"github.com/IgorCielniak/lpm/internal/arch"
 	"github.com/IgorCielniak/lpm/internal/fetch"
 	"github.com/IgorCielniak/lpm/internal/forge"
+	"github.com/IgorCielniak/lpm/internal/fsx"
 	"github.com/IgorCielniak/lpm/internal/gentoorepo"
 	"github.com/IgorCielniak/lpm/internal/ui"
 	"github.com/IgorCielniak/lpm/internal/verify"
@@ -22,8 +23,8 @@ import (
 // distfiles its signed Manifests list, with Gentoo's patches.
 
 func init() {
-	register(&command{name: "gentoo", dry: readOnly, drySub: map[string]dryMode{"sync": dryRefused}, args: "sync | search TERM... | info [CAT/]PN",
-		help: "Gentoo's ebuild repository as a source of build recipes\n\n" +
+	register(&command{Name: "gentoo", Dry: readOnly, DrySub: map[string]dryMode{"sync": dryRefused}, Args: "sync | search TERM... | info [CAT/]PN",
+		Help: "Gentoo's ebuild repository as a source of build recipes\n\n" +
 			"  sync           fetch Gentoo's daily repository snapshot (about 50 MB), check its\n" +
 			"                 signature (Gentoo's ebuild repository signing key) and index it\n" +
 			"  search TERM... packages whose name or description has every term\n" +
@@ -35,7 +36,7 @@ func init() {
 			"the first archive and applies the patches the ebuild lists in files/ (--no-patches skips\n" +
 			"them). USE flags, configure options and other ebuild logic are not evaluated: the build\n" +
 			"uses lpm's detection (an override file sets options). The first use syncs.",
-		run: cmdGentoo})
+		Run: cmdGentoo})
 }
 
 func (a *App) gentooDir() string { return filepath.Join(a.Cfg.Paths.Cache, "gentoo") }
@@ -196,7 +197,7 @@ func (a *App) gentooSources(r *forge.Ref, work, srcDir string) error {
 			continue
 		}
 		os.MkdirAll(filepath.Join(work, "distfiles"), 0o755)
-		if err := copyFile(dest, filepath.Join(work, "distfiles", s.Name)); err != nil {
+		if err := fsx.CopyFile(dest, filepath.Join(work, "distfiles", s.Name)); err != nil {
 			return err
 		}
 	}

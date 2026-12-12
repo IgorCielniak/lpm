@@ -1,17 +1,24 @@
-package cli
+package kernelcmd
 
 import (
 	"fmt"
 	"os"
 	"strings"
 
+	"github.com/IgorCielniak/lpm/internal/cli"
 	"github.com/IgorCielniak/lpm/internal/kconfig"
 	"github.com/IgorCielniak/lpm/internal/ui"
 )
 
 func init() {
-	register(&command{name: "kernel", dry: readOnly, drySub: map[string]dryMode{"install": dryRun, "upgrade": dryRun, "remove": dryRun, "default": dryRun, "try": dryRun, "clean": dryRun, "grub": dryRun}, args: "check [FEATURE|OPTION...] [--config FILE] | features | available | list | install [VERSION] | upgrade | remove REL... [--entries] | default [REL] | try [REL] [--cancel] | clean | grub | settings",
-		help: "Kernels: check the configuration; build and install kernel.org releases (Linux From Scratch)\n\n" +
+	cli.RegisterDoctorCheck(cli.DoctorCheck{Name: "kernel", Order: 20, Run: func(*cli.App) { doctorKernel() }})
+	cli.RegisterUpgradeStep(cli.UpgradeStep{Name: "kernels", Order: 20, Run: func(c *cli.App) {
+		if len(c.Opts.Pos) == 0 {
+			app{c}.reportKernelUpdates() // kernels lpm kernel built: reported, rebuilt by lpm kernel upgrade
+		}
+	}})
+	cli.Register(&cli.Command{Name: "kernel", Dry: cli.ReadOnly, DrySub: map[string]cli.DryMode{"install": cli.DryRun, "upgrade": cli.DryRun, "remove": cli.DryRun, "default": cli.DryRun, "try": cli.DryRun, "clean": cli.DryRun, "grub": cli.DryRun}, Args: "check [FEATURE|OPTION...] [--config FILE] | features | available | list | install [VERSION] | upgrade | remove REL... [--entries] | default [REL] | try [REL] [--cancel] | clean | grub | settings",
+		Help: "Kernels: check the configuration; build and install kernel.org releases (Linux From Scratch)\n\n" +
 			"  check                 every feature lpm knows (see `lpm kernel features`)\n" +
 			"  check FEATURE...      e.g. sandbox, flatpak, appimage, snapshots, staging\n" +
 			"  check OPTION...       kernel options: USER_NS, CONFIG_FUSE_FS, OVERLAY_FS=m (a module will do)\n" +
@@ -74,11 +81,11 @@ func init() {
 			"Settings: <config>/kernel.toml (/etc/lpm/kernel.toml for root), keys source_dir, build_root,\n" +
 			"track, localversion, fragments, llvm, jobs, make_args, initramfs (\"mkinitramfs-luks {REL}\"),\n" +
 			"grub_cfg, grub_file, cmdline, keep, snapshot, verify; see `lpm kernel settings`.",
-		run: cmdKernel})
-	valueFlags["config"] = true
+		Run: cmdKernel})
+	cli.RegisterValueFlags("config")
 }
 
-func cmdKernel(a *App) error {
+func cmdKernel(a *cli.App) error {
 	sub, args := "check", []string(nil)
 	if len(a.Opts.Pos) > 0 {
 		sub, args = a.Opts.Pos[0], a.Opts.Pos[1:]
@@ -101,7 +108,7 @@ func cmdKernel(a *App) error {
 		return w.Flush()
 	case "check":
 	case "available", "list", "installed", "install", "upgrade", "remove", "default", "try", "clean", "grub", "settings":
-		k, err := a.kernelCtx()
+		k, err := app{a}.kernelCtx()
 		if err != nil {
 			return err
 		}
@@ -162,11 +169,11 @@ func cmdKernel(a *App) error {
 		}
 		bad = append(bad, sysctls...)
 		if len(bad) == 0 {
-			fmt.Printf("%s %s\n", mark(true), title)
+			fmt.Printf("%s %s\n", ui.Mark(true), title)
 			return
 		}
 		missing++
-		fmt.Printf("%s %s\n", mark(false), title)
+		fmt.Printf("%s %s\n", ui.Mark(false), title)
 		for _, b := range bad {
 			fmt.Printf("    %s\n", b)
 		}
@@ -186,7 +193,7 @@ func cmdKernel(a *App) error {
 		report(strings.Join(names, " "), extra, nil)
 	}
 	if missing > 0 {
-		return &exitError{code: 1}
+		return &cli.ExitError{Code: 1}
 	}
 	return nil
 }
@@ -234,15 +241,8 @@ func doctorKernel() {
 		}
 	}
 	if len(lacking) == 0 {
-		fmt.Printf("%s kernel %s: everything lpm can use\n", mark(true), kconfig.Release())
+		fmt.Printf("%s kernel %s: everything lpm can use\n", ui.Mark(true), kconfig.Release())
 		return
 	}
 	fmt.Printf("  kernel %s lacks what these need: %s (lpm kernel check)\n", kconfig.Release(), strings.Join(lacking, ", "))
-}
-
-func mark(b bool) string {
-	if b {
-		return ui.Green("✓")
-	}
-	return ui.Yellow("!")
 }

@@ -154,7 +154,7 @@ func (a *App) installLang(kind, name, ver, srcName string) error {
 		return nil
 	}
 	if !ui.Confirm("Install?") {
-		return &exitError{code: 1}
+		return &ExitError{Code: 1}
 	}
 	if err := a.ensureStorePackages(st, ix, tools, libs); err != nil {
 		return err

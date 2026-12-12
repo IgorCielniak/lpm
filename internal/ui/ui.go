@@ -162,3 +162,11 @@ func Width() int {
 	}
 	return n
 }
+
+// Mark is a green ✓ for true and a yellow ! for false (lists of checks).
+func Mark(ok bool) string {
+	if ok {
+		return Green("✓")
+	}
+	return Yellow("!")
+}

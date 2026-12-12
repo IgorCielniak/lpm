@@ -24,8 +24,8 @@ import (
 )
 
 func init() {
-	register(&command{name: "image", lock: true, args: "<source> -o image.tar [--tag name:tag] [--cmd 'command args']",
-		help: `Export a store as a container image
+	register(&command{Name: "image", Lock: true, Args: "<source> -o image.tar [--tag name:tag] [--cmd 'command args']",
+		Help: `Export a store as a container image
 
   lpm image alpine -o alpine.tar --tag mytools:1 --cmd htop
   docker load -i alpine.tar     (or: podman load -i alpine.tar)
@@ -36,7 +36,7 @@ OCI image layout plus Docker's manifest.json), so both docker and podman
 load it. Files are owned by root in the image; lpm's own runtime files
 (copied resolv.conf/hosts, script staging, temporary files) are left out.
 The tag defaults to lpm-<source>:latest, the command to the store's shell.`,
-		run: cmdImage})
+		Run: cmdImage})
 }
 
 // imageConfig describes the image to write.

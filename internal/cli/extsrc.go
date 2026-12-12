@@ -34,6 +34,7 @@ import (
 	"github.com/IgorCielniak/lpm/internal/fetch"
 	"github.com/IgorCielniak/lpm/internal/flatpak"
 	"github.com/IgorCielniak/lpm/internal/forge"
+	"github.com/IgorCielniak/lpm/internal/fsx"
 	"github.com/IgorCielniak/lpm/internal/runtime"
 	"github.com/IgorCielniak/lpm/internal/store"
 	"github.com/IgorCielniak/lpm/internal/ui"
@@ -41,17 +42,17 @@ import (
 )
 
 func init() {
-	register(&command{name: "flatpak", stop: true, args: "<flatpak arguments...>",
-		help: `Run flatpak as lpm uses it
+	register(&command{Name: "flatpak", Stop: true, Args: "<flatpak arguments...>",
+		Help: `Run flatpak as lpm uses it
 
 lpm installs Flatpak apps with the host's flatpak, or, when the host has
 none, with flatpak from one of its stores (set up by the first
 "lpm install flatpak:<app>"). This runs that flatpak with lpm's settings,
 for anything lpm does not wrap: "lpm flatpak run org.gimp.GIMP",
 "lpm flatpak list", "lpm flatpak override --user …".`,
-		run: cmdFlatpak})
-	register(&command{name: "aur", dry: readOnly, args: "pkgbuild <pkg> | search <query> | info <pkg>",
-		help: `Look at AUR packages before building them
+		Run: cmdFlatpak})
+	register(&command{Name: "aur", Dry: readOnly, Args: "pkgbuild <pkg> | search <query> | info <pkg>",
+		Help: `Look at AUR packages before building them
 
   lpm aur pkgbuild <pkg>    print the PKGBUILD
   lpm aur search <query>    search the AUR (also: lpm search --aur)
@@ -61,7 +62,7 @@ Install with "lpm install aur:<pkg>": the package and its AUR dependencies
 are built with makepkg inside an Arch store (base-devel is installed there
 for the build) and installed into it. AUR packages are user-submitted: add
 --review to read every PKGBUILD before anything runs.`,
-		run: cmdAUR})
+		Run: cmdAUR})
 }
 
 // extSpec recognises aur:, flatpak: and appimage: specs and AppImage files.
@@ -233,7 +234,7 @@ func (a *App) setupStoreFlatpak() (*config.Source, error) {
 	}
 	ui.Info("the host has no flatpak; lpm will keep one in the %s store (no root needed; `lpm install native:flatpak` is the alternative)", src.Name)
 	if !ui.Confirm("Set up flatpak in the " + src.Name + " store?") {
-		return nil, &exitError{code: 1}
+		return nil, &ExitError{Code: 1}
 	}
 	plan, err := st.PlanInstall(ix, []version.Constraint{{Name: "flatpak"}}, false)
 	if err != nil {
@@ -348,7 +349,7 @@ func (a *App) installFlatpak(name string) error {
 		return nil
 	}
 	if !ui.Confirm("Install?") {
-		return &exitError{code: 1}
+		return &ExitError{Code: 1}
 	}
 	args := []string{"install", "--user", "--noninteractive", "-y"}
 	if a.Opts.Bool("reinstall") {
@@ -429,7 +430,7 @@ func cmdFlatpak(a *App) error {
 	if err := c.Run(); err != nil {
 		var ee *exec.ExitError
 		if errors.As(err, &ee) {
-			return &exitError{code: ee.ExitCode()}
+			return &ExitError{Code: ee.ExitCode()}
 		}
 		return err
 	}
@@ -587,7 +588,7 @@ func (a *App) installAppImageRelease(key string, ref *forge.Ref, desc string) er
 		return nil
 	}
 	if !ui.Confirm("Install?") {
-		return &exitError{code: 1}
+		return &ExitError{Code: 1}
 	}
 	dl := filepath.Join(a.Cfg.Paths.PkgCacheDir(), "programs", "appimage", asset.Name)
 	if _, err := a.Env.Fetch.Fetch(a.Ctx, []string{asset.URL}, dl, fetch.Opts{Checksum: asset.Digest, Size: asset.Size, Label: asset.Name}); err != nil {
@@ -617,7 +618,7 @@ func (a *App) installAppImageFile(file string) error {
 		return nil
 	}
 	if !ui.Confirm("Install?") {
-		return &exitError{code: 1}
+		return &ExitError{Code: 1}
 	}
 	return a.placeAppImage(key, abs, ver, "", filepath.Base(abs))
 }
@@ -637,7 +638,7 @@ func (a *App) placeAppImage(key, file, ver, origin, asset string) error {
 	}
 	fail := func(err error) error { os.RemoveAll(tmp); return err }
 	img := filepath.Join(tmp, name+".AppImage")
-	if err := copyFile(file, img); err != nil {
+	if err := fsx.CopyFile(file, img); err != nil {
 		return fail(err)
 	}
 	os.Chmod(img, 0o755)
@@ -683,7 +684,7 @@ func (a *App) placeAppImage(key, file, ver, origin, asset string) error {
 		if ext == "" {
 			ext = ".png"
 		}
-		if copyFile(meta.Icon, filepath.Join(tmp, "icon"+ext)) == nil {
+		if fsx.CopyFile(meta.Icon, filepath.Join(tmp, "icon"+ext)) == nil {
 			icon = filepath.Join(dir, "icon"+ext)
 		}
 	}
@@ -872,7 +873,7 @@ func (a *App) installAUR(names []string, keep map[string]bool) error {
 		return nil
 	}
 	if !ui.Confirm("Build and install?") {
-		return &exitError{code: 1}
+		return &ExitError{Code: 1}
 	}
 	tools := []string{"base-devel"}
 	if err := a.ensureStorePackages(st, ix, tools, plan.RepoDeps); err != nil {
@@ -1161,7 +1162,7 @@ func (a *App) searchAUR(q string) error {
 		}
 	}
 	if len(res) == 0 {
-		return &exitError{code: 1}
+		return &ExitError{Code: 1}
 	}
 	return nil
 }
@@ -1188,7 +1189,7 @@ func (a *App) searchFlatpak(q string) error {
 		}
 	}
 	if len(apps) == 0 {
-		return &exitError{code: 1}
+		return &ExitError{Code: 1}
 	}
 	return nil
 }
@@ -1216,7 +1217,7 @@ func (a *App) searchAppImage(q string) error {
 		}
 	}
 	if len(res) == 0 {
-		return &exitError{code: 1}
+		return &ExitError{Code: 1}
 	}
 	return nil
 }

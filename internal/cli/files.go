@@ -16,8 +16,8 @@ import (
 )
 
 func init() {
-	register(&command{name: "provides", dry: readOnly, aliases: []string{"whatprovides", "file"}, args: "<command | /path | pattern> [-s source]",
-		help: `Find which packages provide a command or a file, installed or not
+	register(&command{Name: "provides", Dry: readOnly, Aliases: []string{"whatprovides", "file"}, Args: "<command | /path | pattern> [-s source]",
+		Help: `Find which packages provide a command or a file, installed or not
 
   lpm provides rg              packages shipping a command named rg
   lpm provides /usr/bin/rg     exact path
@@ -28,7 +28,7 @@ Commands are looked up in an index built during update (from file lists, rpm
 metadata, and the cmd: provides of Alpine and Void). Paths need the repositories'
 file lists: run 'lpm update --files' once (Debian, Ubuntu, Termux, Arch, Arch Linux
 ARM, Fedora and openSUSE publish them; Alpine and Void don't).`,
-		run: cmdProvides})
+		Run: cmdProvides})
 }
 
 // syncFiles refreshes a source's file lists (if wanted) and its command
@@ -156,7 +156,7 @@ func cmdProvides(a *App) error {
 		fmt.Fprintln(os.Stderr, ui.Dim("no file lists for "+strings.Join(noLists, ", ")+" (run `lpm update --files`; Alpine and Void publish none)"))
 	}
 	if len(hits) == 0 {
-		return &exitError{code: 1}
+		return &ExitError{Code: 1}
 	}
 	return nil
 }

@@ -3,7 +3,6 @@ package cli
 import (
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -11,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/IgorCielniak/lpm/internal/fetch"
+	"github.com/IgorCielniak/lpm/internal/fsx"
 	"github.com/IgorCielniak/lpm/internal/optstore"
 	"github.com/IgorCielniak/lpm/internal/ui"
 )
@@ -19,8 +19,8 @@ import (
 // Compatible with the optlink tool: same directories, same link records.
 
 func init() {
-	register(&command{name: "opt", dry: readOnly, drySub: map[string]dryMode{"link": dryRun, "unlink": dryRun, "switch": dryRun, "remove": dryRun, "rm": dryRun, "clean": dryRun}, args: "<list|plan|link|unlink|switch|remove|clean|builds|files|owner|check> [args]",
-		help: "Manage the /opt software layout (Linux From Scratch)\n\n" +
+	register(&command{Name: "opt", Dry: readOnly, DrySub: map[string]dryMode{"link": dryRun, "unlink": dryRun, "switch": dryRun, "remove": dryRun, "rm": dryRun, "clean": dryRun}, Args: "<list|plan|link|unlink|switch|remove|clean|builds|files|owner|check> [args]",
+		Help: "Manage the /opt software layout (Linux From Scratch)\n\n" +
 			"  /opt/NAME/VERSION   one version, built with --prefix=/opt/NAME/VERSION\n" +
 			"  /opt/NAME/current   the active version\n" +
 			"  /opt/scripts/NAME   a local script\n\n" +
@@ -46,7 +46,7 @@ func init() {
 			"releases of lpm's builds and lpm upgrade --builds [NAME...] rebuilds them (the old\n" +
 			"version stays until removed; hold one with lpm hold opt:NAME).\n" +
 			"Changes take a btrfs snapshot first (lpm help snapshots; LPM_NOSNAP=1 skips).",
-		run: cmdOpt})
+		Run: cmdOpt})
 }
 
 func cmdOpt(a *App) error {
@@ -147,7 +147,7 @@ func cmdOpt(a *App) error {
 			if err != nil {
 				return err
 			}
-			showSnapshot(res.Snapshot)
+			ShowSnapshot(res.Snapshot)
 			ui.Info("%s: removed %d link(s)", n, res.Removed)
 		}
 		return nil
@@ -168,7 +168,7 @@ func cmdOpt(a *App) error {
 				return err
 			}
 			defer warnMissingLibs(l)
-			showSnapshot(res.Snapshot)
+			ShowSnapshot(res.Snapshot)
 			ui.Info("%s: removed version %s", args[0], args[1])
 			return nil
 		}
@@ -287,16 +287,8 @@ func cmdOpt(a *App) error {
 	return fmt.Errorf("unknown subcommand %q (lpm help opt)", sub)
 }
 
-func showSnapshot(msg string) {
-	for _, line := range strings.Split(msg, "\n") {
-		if line = strings.TrimSpace(line); line != "" {
-			fmt.Println(ui.Dim(line))
-		}
-	}
-}
-
 func reportLink(name string, res *optstore.LinkResult) {
-	showSnapshot(res.Snapshot)
+	ShowSnapshot(res.Snapshot)
 	for _, s := range res.Skipped {
 		fmt.Println(ui.Dim("skipped (optlink.skip): " + s))
 	}
@@ -407,7 +399,7 @@ func (a *App) optClean(l *optstore.Layout, names []string) error {
 		for _, v := range old {
 			d := filepath.Join(l.Opt, n, v)
 			jobs = append(jobs, job{n, v, d})
-			total += treeSize(d)
+			total += fsx.TreeSize(d)
 		}
 	}
 	if len(jobs) == 0 {
@@ -415,7 +407,7 @@ func (a *App) optClean(l *optstore.Layout, names []string) error {
 		return nil
 	}
 	for _, j := range jobs {
-		fmt.Printf("  %s %s  %s\n", j.name, j.ver, ui.Dim(fetch.HumanSize(treeSize(j.dir))))
+		fmt.Printf("  %s %s  %s\n", j.name, j.ver, ui.Dim(fetch.HumanSize(fsx.TreeSize(j.dir))))
 	}
 	if a.dry() {
 		ui.Info("would remove %d old version(s), %s", len(jobs), fetch.HumanSize(total))
@@ -428,10 +420,10 @@ func (a *App) optClean(l *optstore.Layout, names []string) error {
 		return err
 	}
 	if !ui.Confirm(fmt.Sprintf("Remove %d old version(s) (%s)?", len(jobs), fetch.HumanSize(total))) {
-		return &exitError{code: 1}
+		return &ExitError{Code: 1}
 	}
 	if l.Hooks.Snapshot != nil {
-		showSnapshot(l.Hooks.Snapshot("lpm-opt-clean"))
+		ShowSnapshot(l.Hooks.Snapshot("lpm-opt-clean"))
 	}
 	snap := l.Hooks.Snapshot
 	l.Hooks.Snapshot = nil // one snapshot for the whole clean
@@ -443,20 +435,6 @@ func (a *App) optClean(l *optstore.Layout, names []string) error {
 	}
 	ui.Info("removed %d old version(s), %s", len(jobs), fetch.HumanSize(total))
 	return nil
-}
-
-// treeSize is the size of the regular files below dir.
-func treeSize(dir string) int64 {
-	var n int64
-	filepath.WalkDir(dir, func(_ string, d fs.DirEntry, err error) error {
-		if err == nil && d.Type().IsRegular() {
-			if fi, err := d.Info(); err == nil {
-				n += fi.Size()
-			}
-		}
-		return nil
-	})
-	return n
 }
 
 // warnMissingLibs tells, after a change in /opt, which programs and libraries

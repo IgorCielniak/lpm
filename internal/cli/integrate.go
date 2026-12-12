@@ -25,11 +25,11 @@ import (
 )
 
 func init() {
-	register(&command{name: "autoupdate", dry: dryRefused, drySub: map[string]dryMode{"status": readOnly}, args: "enable|disable|status [--interval daily|hourly|weekly]",
-		help: "Refresh package indexes periodically (systemd user timer running `lpm update -q`)\n\nWithout systemd (e.g. Termux) a crontab line is printed instead. With LPM_ROOT set the units\nare written to $LPM_ROOT/systemd-user and systemctl is not called.",
-		run:  cmdAutoupdate})
-	register(&command{name: "__complete", dry: readOnly, stop: true, args: "-- <words...> | --line <command line>",
-		help: "internal: shell completion candidates", run: cmdComplete})
+	register(&command{Name: "autoupdate", Dry: dryRefused, DrySub: map[string]dryMode{"status": readOnly}, Args: "enable|disable|status [--interval daily|hourly|weekly]",
+		Help: "Refresh package indexes periodically (systemd user timer running `lpm update -q`)\n\nWithout systemd (e.g. Termux) a crontab line is printed instead. With LPM_ROOT set the units\nare written to $LPM_ROOT/systemd-user and systemctl is not called.",
+		Run:  cmdAutoupdate})
+	register(&command{Name: "__complete", Dry: readOnly, Stop: true, Args: "-- <words...> | --line <command line>",
+		Help: "internal: shell completion candidates", Run: cmdComplete})
 	valueFlags["interval"] = true
 	valueFlags["color"] = true
 	// user hooks: the directories are only read when a transaction runs
@@ -464,8 +464,8 @@ func completions(a *App, words []string) []string {
 			return addPrefixed(nil, cur, append([]string{"--version"}, globalFlags...)...)
 		}
 		for _, c := range commands {
-			if !strings.HasPrefix(c.name, "__") {
-				out = addPrefixed(out, cur, c.name)
+			if !strings.HasPrefix(c.Name, "__") {
+				out = addPrefixed(out, cur, c.Name)
 			}
 		}
 		return out
@@ -501,11 +501,11 @@ func completions(a *App, words []string) []string {
 			npos++
 		}
 	}
-	switch c.name {
+	switch c.Name {
 	case "help":
 		for _, x := range commands {
-			if !strings.HasPrefix(x.name, "__") {
-				out = addPrefixed(out, cur, x.name)
+			if !strings.HasPrefix(x.Name, "__") {
+				out = addPrefixed(out, cur, x.Name)
 			}
 		}
 		return out
@@ -514,7 +514,7 @@ func completions(a *App, words []string) []string {
 	case "remove", "files", "export", "unexport", "hold", "unhold", "upgrade":
 		return installedCandidates(a, cur)
 	case "update", "shell", "rollback", "generations", "destroy", "repair", "sbom", "audit", "licenses", "list":
-		return addPrefixed(nil, cur, sourceNames(a, c.name == "update")...)
+		return addPrefixed(nil, cur, sourceNames(a, c.Name == "update")...)
 	case "sources":
 		if npos == 0 {
 			return addPrefixed(nil, cur, "list", "enable", "disable", "rm", "add", "set")
@@ -537,7 +537,7 @@ func completions(a *App, words []string) []string {
 func commandFlags(c *command) []string {
 	seen := map[string]bool{}
 	var out []string
-	for _, text := range []string{c.args, c.help} {
+	for _, text := range []string{c.Args, c.Help} {
 		for i := 0; i+2 < len(text); i++ {
 			if text[i] != '-' || text[i+1] != '-' || (i > 0 && text[i-1] != ' ' && text[i-1] != '[' && text[i-1] != '|' && text[i-1] != '\n') {
 				continue
@@ -715,11 +715,11 @@ if [ "$funcstack[1]" = "_lpm" ]; then _lpm "$@"; else compdef _lpm lpm; fi
 		var b strings.Builder
 		b.WriteString("# lpm completion for fish\ncomplete -c lpm -f\n")
 		for _, c := range commands {
-			if strings.HasPrefix(c.name, "__") {
+			if strings.HasPrefix(c.Name, "__") {
 				continue
 			}
-			first, _, _ := strings.Cut(c.help, "\n")
-			fmt.Fprintf(&b, "complete -c lpm -n __fish_use_subcommand -a %s -d %s\n", c.name, shellQuote(first))
+			first, _, _ := strings.Cut(c.Help, "\n")
+			fmt.Fprintf(&b, "complete -c lpm -n __fish_use_subcommand -a %s -d %s\n", c.Name, shellQuote(first))
 		}
 		b.WriteString("complete -c lpm -n 'not __fish_use_subcommand' -a '(lpm __complete -- (commandline -opc)[2..-1] (commandline -ct) 2>/dev/null)'\n")
 		return b.String(), nil
@@ -816,12 +816,6 @@ func (a *App) danglingShims() []string {
 
 // doctorRepairs checks what `doctor --fix` can repair and, with fix, does it.
 func (a *App) doctorRepairs(fix bool) error {
-	mark := func(ok bool) string {
-		if ok {
-			return ui.Green("✓")
-		}
-		return ui.Yellow("!")
-	}
 	p := a.Cfg.Paths
 	changedGlobal := false
 	// PATH
@@ -837,14 +831,14 @@ func (a *App) doctorRepairs(fix bool) error {
 					files, err = append(files, more...), aerr
 				}
 				for _, f := range files {
-					fmt.Printf("%s added %s to PATH in %s (open a new shell)\n", mark(true), p.Bin, f)
+					fmt.Printf("%s added %s to PATH in %s (open a new shell)\n", ui.Mark(true), p.Bin, f)
 				}
 				if len(files) == 0 && err == nil {
-					fmt.Printf("%s PATH setup already present in the startup files under %s (open a new shell)\n", mark(true), home)
+					fmt.Printf("%s PATH setup already present in the startup files under %s (open a new shell)\n", ui.Mark(true), home)
 				}
 			}
 			if err != nil {
-				fmt.Printf("%s could not update shell startup files: %v\n", mark(false), err)
+				fmt.Printf("%s could not update shell startup files: %v\n", ui.Mark(false), err)
 			}
 		} else {
 			fmt.Println("    `lpm doctor --fix` adds it to your shell startup files")
@@ -860,11 +854,11 @@ func (a *App) doctorRepairs(fix bool) error {
 				}
 				removed := export.RemoveShims(a.Global, p, sh.Source, sh.Package)
 				export.RemoveDesktop(a.Global, sh.Source, sh.Package)
-				fmt.Printf("%s removed dangling export(s) of %s:%s: %s\n", mark(true), sh.Source, sh.Package, strings.Join(removed, ", "))
+				fmt.Printf("%s removed dangling export(s) of %s:%s: %s\n", ui.Mark(true), sh.Source, sh.Package, strings.Join(removed, ", "))
 			}
 			changedGlobal = true
 		} else {
-			fmt.Printf("%s %d exported command(s) point at removed packages: %s (lpm doctor --fix removes them)\n", mark(false), len(d), strings.Join(d, ", "))
+			fmt.Printf("%s %d exported command(s) point at removed packages: %s (lpm doctor --fix removes them)\n", ui.Mark(false), len(d), strings.Join(d, ", "))
 		}
 	}
 	// leftover temporary files of interrupted writes, interrupted transactions
@@ -888,22 +882,22 @@ func (a *App) doctorRepairs(fix bool) error {
 		if fix {
 			for _, f := range stale {
 				if os.Remove(f) == nil {
-					fmt.Printf("%s removed stale temporary file %s\n", mark(true), f)
+					fmt.Printf("%s removed stale temporary file %s\n", ui.Mark(true), f)
 				}
 			}
 		} else {
-			fmt.Printf("%s %d stale temporary file(s) in %s (lpm doctor --fix removes them)\n", mark(false), len(stale), p.Data)
+			fmt.Printf("%s %d stale temporary file(s) in %s (lpm doctor --fix removes them)\n", ui.Mark(false), len(stale), p.Data)
 		}
 	}
 	// the lock is an flock(2): the kernel drops it when its holder exits, so
 	// a leftover lock file never blocks lpm (and this run holds it now)
-	fmt.Printf("%s lock %s acquired (released automatically when lpm exits; never stale)\n", mark(true), p.LockFile())
+	fmt.Printf("%s lock %s acquired (released automatically when lpm exits; never stale)\n", ui.Mark(true), p.LockFile())
 	for _, s := range a.Cfg.Sources {
 		if !store.Exists(p, s.Name) {
 			continue
 		}
 		if st, err := store.Open(a.Env, s); err == nil && st.State.Pending != nil {
-			fmt.Printf("%s %s: a transaction was interrupted on %s; run `lpm repair %s`\n", mark(false), s.Name,
+			fmt.Printf("%s %s: a transaction was interrupted on %s; run `lpm repair %s`\n", ui.Mark(false), s.Name,
 				st.State.Pending.Started.Format("2006-01-02 15:04"), s.Name)
 		}
 	}
@@ -920,12 +914,12 @@ func (a *App) doctorRepairs(fix bool) error {
 			names = append(names, s.Name)
 		}
 		if fix {
-			fmt.Printf("%s downloading missing indexes: %s\n", mark(true), strings.Join(names, ", "))
+			fmt.Printf("%s downloading missing indexes: %s\n", ui.Mark(true), strings.Join(names, ", "))
 			if err := a.syncSources(missing); err != nil {
-				fmt.Printf("%s update failed: %v\n", mark(false), err)
+				fmt.Printf("%s update failed: %v\n", ui.Mark(false), err)
 			}
 		} else {
-			fmt.Printf("%s no index yet for %s (run `lpm update` or `lpm doctor --fix`)\n", mark(false), strings.Join(names, ", "))
+			fmt.Printf("%s no index yet for %s (run `lpm update` or `lpm doctor --fix`)\n", ui.Mark(false), strings.Join(names, ", "))
 		}
 	}
 	if changedGlobal {

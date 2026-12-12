@@ -1,8 +1,9 @@
-package cli
+package kernelcmd
 
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"compress/gzip"
 	"errors"
 	"fmt"
@@ -11,12 +12,16 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
 
+	"github.com/IgorCielniak/lpm/internal/build"
+	"github.com/IgorCielniak/lpm/internal/cli"
 	"github.com/IgorCielniak/lpm/internal/db"
 	"github.com/IgorCielniak/lpm/internal/fetch"
+	"github.com/IgorCielniak/lpm/internal/fsx"
 	"github.com/IgorCielniak/lpm/internal/kconfig"
 	"github.com/IgorCielniak/lpm/internal/kernel"
 	"github.com/IgorCielniak/lpm/internal/sysnap"
@@ -33,13 +38,11 @@ import (
 // (where versions not in releases.json are downloaded from).
 
 func init() {
-	for _, f := range []string{"fragment", "localversion", "jobs", "build-dir"} {
-		valueFlags[f] = true
-	}
+	cli.RegisterValueFlags("fragment", "localversion", "jobs", "build-dir")
 }
 
 type kernelCtx struct {
-	a       *App
+	a       app
 	s       kernel.Settings
 	p       kernel.Paths
 	root    string // LPM_KERNEL_ROOT
@@ -49,22 +52,22 @@ type kernelCtx struct {
 	dry     bool
 }
 
-func (a *App) kernelCtx() (*kernelCtx, error) {
+func (a app) kernelCtx() (*kernelCtx, error) {
 	s := kernel.DefaultSettings(a.Cfg.Paths.Cache, a.Cfg.Paths.Data)
 	if err := kernel.LoadSettings(filepath.Join(a.Cfg.Paths.Config, "kernel.toml"), &s); err != nil {
 		return nil, err
 	}
 	root := strings.TrimRight(os.Getenv("LPM_KERNEL_ROOT"), "/")
 	mods := root + "/usr/lib/modules"
-	if !isDirPath(mods) && isDirPath(root+"/lib/modules") {
+	if !fsx.IsDir(mods) && fsx.IsDir(root+"/lib/modules") {
 		mods = root + "/lib/modules"
 	}
 	k := &kernelCtx{a: a, s: s, root: root,
 		p:       kernel.Paths{Boot: root + "/boot", Modules: mods, GrubCfg: root + s.GrubCfg, GrubFile: root + s.GrubFile},
 		state:   filepath.Join(a.Cfg.Paths.Data, "kernel", "kernels.json"),
 		keys:    filepath.Join(a.Cfg.Paths.Data, "kernel", "keys"),
-		running: firstNonEmpty(os.Getenv("LPM_KERNEL_RUNNING"), kconfig.Release()),
-		dry:     a.dry()}
+		running: cmp.Or(os.Getenv("LPM_KERNEL_RUNNING"), kconfig.Release()),
+		dry:     a.Dry()}
 	return k, nil
 }
 
@@ -133,7 +136,7 @@ func (k *kernelCtx) lock() (func(), error) {
 // releases reads kernel.org's releases.json (cached; the cache is used when
 // kernel.org cannot be reached).
 func (k *kernelCtx) releases() ([]kernel.Release, error) {
-	u := firstNonEmpty(os.Getenv("LPM_KERNEL_RELEASES_URL"), kernel.ReleasesURL)
+	u := cmp.Or(os.Getenv("LPM_KERNEL_RELEASES_URL"), kernel.ReleasesURL)
 	dest := filepath.Join(k.a.Cfg.Paths.Cache, "kernel", "releases.json")
 	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
 		return nil, err
@@ -294,7 +297,7 @@ func osPrettyName(root string) string {
 	if vals["NAME"] != "" && vals["VERSION_ID"] != "" {
 		return vals["NAME"] + " " + vals["VERSION_ID"]
 	}
-	return firstNonEmpty(vals["PRETTY_NAME"], vals["NAME"])
+	return cmp.Or(vals["PRETTY_NAME"], vals["NAME"])
 }
 
 // ---------------------------------------------------------------- available, list
@@ -468,7 +471,7 @@ func (k *kernelCtx) install(req installReq) error {
 			return err
 		}
 	}
-	rel, err := kernel.Resolve(rels, firstNonEmpty(os.Getenv("LPM_KERNEL_CDN"), kernel.CDN), req.spec)
+	rel, err := kernel.Resolve(rels, cmp.Or(os.Getenv("LPM_KERNEL_CDN"), kernel.CDN), req.spec)
 	if err != nil {
 		return err
 	}
@@ -482,7 +485,7 @@ func (k *kernelCtx) install(req installReq) error {
 	}
 	jobs := k.a.Opts.Int(k.s.Jobs, "jobs")
 	if jobs <= 0 {
-		jobs = k.a.buildJobs()
+		jobs = k.a.BuildJobs()
 	}
 	verifyHow := k.s.Verify
 	if k.a.Opts.Bool("unverified") {
@@ -510,12 +513,12 @@ func (k *kernelCtx) install(req installReq) error {
 	if err != nil {
 		return err
 	}
-	bu := lfsBuildUser()
+	bu := build.Invoker()
 	k.showPlan(plan, bu)
 	if k.dry {
 		return nil
 	}
-	if os.Geteuid() == 0 && !bu.drop {
+	if os.Geteuid() == 0 && !bu.Drop {
 		ui.Warn("the build runs as root: no sudo, doas or pkexec user to run it as (only the install needs root)")
 	}
 	prepare := k.a.Opts.Bool("prepare")
@@ -524,7 +527,7 @@ func (k *kernelCtx) install(req installReq) error {
 		q = fmt.Sprintf("Download and configure %s (no build: --prepare)?", plan.Rel)
 	}
 	if !ui.Confirm(q) {
-		return &exitError{code: 1}
+		return &cli.ExitError{Code: 1}
 	}
 	run := &kernelRun{k: k, plan: plan, bu: bu}
 	start := time.Now()
@@ -554,7 +557,7 @@ func (k *kernelCtx) install(req installReq) error {
 	return nil
 }
 
-func (k *kernelCtx) showPlan(p *kernel.Plan, bu buildUser) {
+func (k *kernelCtx) showPlan(p *kernel.Plan, bu build.User) {
 	r := p.Spec.Release
 	what := r.Version
 	if r.Moniker != "" {
@@ -577,14 +580,14 @@ func (k *kernelCtx) showPlan(p *kernel.Plan, bu buildUser) {
 	fmt.Printf("  toolchain     %s\n", tc)
 	fmt.Printf("  source        %s → %s\n", p.Tarball, p.SrcTree)
 	fmt.Printf("  build dir     %s\n", p.BuildDir)
-	if bu.drop {
-		fmt.Printf("  builds as     %s\n", bu.name)
+	if bu.Drop {
+		fmt.Printf("  builds as     %s\n", bu.Name)
 	}
 	fmt.Printf("  installs to   %s, %s\n", k.p.Boot, filepath.Join(k.p.Modules, p.Rel))
-	fmt.Printf("  settings      %s\n", firstNonEmpty(k.s.File, filepath.Join(k.a.Cfg.Paths.Config, "kernel.toml")+" (not there: defaults)"))
+	fmt.Printf("  settings      %s\n", cmp.Or(k.s.File, filepath.Join(k.a.Cfg.Paths.Config, "kernel.toml")+" (not there: defaults)"))
 	if p.Spec.Snapshot {
 		sm := k.a.Snapshots()
-		fmt.Printf("  snapshots     %s (%s)\n", orStr(sm.Kind, "none"), sm.Reason)
+		fmt.Printf("  snapshots     %s (%s)\n", cmp.Or(sm.Kind, "none"), sm.Reason)
 	}
 	m := k.menu()
 	switch {
@@ -637,7 +640,7 @@ func firstEntryTitle(m *kernel.Menu, rel string) string {
 type kernelRun struct {
 	k          *kernelCtx
 	plan       *kernel.Plan
-	bu         buildUser
+	bu         build.User
 	sha256     string
 	how        string // verified: signature | sha256 | none
 	image      string // the built kernel image
@@ -645,11 +648,11 @@ type kernelRun struct {
 }
 
 func (r *kernelRun) chownUser(paths ...string) error {
-	if !r.bu.drop {
+	if !r.bu.Drop {
 		return nil
 	}
 	for _, p := range paths {
-		if err := os.Lchown(p, int(r.bu.uid), int(r.bu.gid)); err != nil {
+		if err := os.Lchown(p, int(r.bu.UID), int(r.bu.GID)); err != nil {
 			return err
 		}
 	}
@@ -661,10 +664,10 @@ func (r *kernelRun) chownUser(paths ...string) error {
 func (r *kernelRun) userCmd(argv []string, dir string) *exec.Cmd {
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Dir = dir
-	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + r.bu.home, "USER=" + r.bu.name, "LOGNAME=" + r.bu.name,
-		"TERM=" + firstNonEmpty(os.Getenv("TERM"), "dumb"), "LANG=" + firstNonEmpty(os.Getenv("LANG"), "C.UTF-8")}
-	if r.bu.drop {
-		cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: r.bu.uid, Gid: r.bu.gid}}
+	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + r.bu.Home, "USER=" + r.bu.Name, "LOGNAME=" + r.bu.Name,
+		"TERM=" + cmp.Or(os.Getenv("TERM"), "dumb"), "LANG=" + cmp.Or(os.Getenv("LANG"), "C.UTF-8")}
+	if r.bu.Drop {
+		cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: r.bu.UID, Gid: r.bu.GID}}
 	}
 	return cmd
 }
@@ -953,8 +956,8 @@ func (r *kernelRun) record() error {
 	}
 	st.Put(kernel.Record{Release: p.Rel, Version: p.Spec.Release.Version, LocalVersion: strings.TrimPrefix(p.Rel, kernel.MakeVersion(p.Spec.Release.Version)),
 		Track: p.Spec.Track, ConfigSource: p.Spec.BaseConfig, Fragments: frags, LLVM: p.LLVM, MakeArgs: p.Spec.MakeArgs,
-		SourceTree: p.SrcTree, BuildDir: p.BuildDir, Tarball: p.Tarball, SHA256: r.sha256, Verified: firstNonEmpty(r.how, "none"),
-		BuiltAs: r.bu.name, Installed: time.Now().UTC().Truncate(time.Second), Entry: entry})
+		SourceTree: p.SrcTree, BuildDir: p.BuildDir, Tarball: p.Tarball, SHA256: r.sha256, Verified: cmp.Or(r.how, "none"),
+		BuiltAs: r.bu.Name, Installed: time.Now().UTC().Truncate(time.Second), Entry: entry})
 	return st.Save(k.state)
 }
 
@@ -1097,7 +1100,7 @@ func (k *kernelCtx) changeGrubCfg(text, what string) error {
 		return err
 	}
 	backup := k.p.GrubCfg + ".lpm-" + time.Now().Format("20060102-150405")
-	if err := copyFile(k.p.GrubCfg, backup); err != nil {
+	if err := fsx.CopyFile(k.p.GrubCfg, backup); err != nil {
 		return fmt.Errorf("backup: %w", err)
 	}
 	os.Chmod(backup, fi.Mode().Perm())
@@ -1162,7 +1165,7 @@ func installKernelFile(src, dst string, mode os.FileMode) error {
 // installModules copies the staged modules directory into place, root's;
 // an existing one (--force) is replaced only after the copy succeeded.
 func installModules(src, dst string) error {
-	if !isDirPath(src) {
+	if !fsx.IsDir(src) {
 		return fmt.Errorf("no staged modules in %s", src)
 	}
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
@@ -1242,7 +1245,7 @@ func (k *kernelCtx) snapshot(reason string) {
 		ui.Warn("snapshot failed, continuing: %v", err)
 		return
 	}
-	showSnapshot(msg)
+	cli.ShowSnapshot(msg)
 }
 
 // snapGrub refreshes snap(1)'s snapshot menu.
@@ -1344,7 +1347,7 @@ func (k *kernelCtx) removeKernels(targets []*kernel.Installed, st *kernel.State,
 			if r.Entry != "" {
 				fmt.Printf("      its entry in %s\n", k.p.GrubFile)
 			}
-			if purge && r.BuildDir != "" && isDirPath(r.BuildDir) && !buildDirShared(st, r) {
+			if purge && r.BuildDir != "" && fsx.IsDir(r.BuildDir) && !buildDirShared(st, r) {
 				fmt.Printf("      %s/ (build directory, with its module signing key)\n", r.BuildDir)
 				builds = append(builds, r.BuildDir)
 			}
@@ -1431,10 +1434,10 @@ func (k *kernelCtx) cmdCleanTrees(rels []string) error {
 	var total int64
 	for i := range st.Kernels {
 		r := &st.Kernels[i]
-		if r.BuildDir == "" || !isDirPath(r.BuildDir) {
+		if r.BuildDir == "" || !fsx.IsDir(r.BuildDir) {
 			continue
 		}
-		if len(rels) > 0 && !contains(rels, r.Release) {
+		if len(rels) > 0 && !slices.Contains(rels, r.Release) {
 			continue
 		}
 		if len(rels) == 0 && (r.Release == k.running || r.Release == def) {
@@ -1447,7 +1450,7 @@ func (k *kernelCtx) cmdCleanTrees(rels []string) error {
 		}
 		shared := false
 		for _, o := range st.Kernels {
-			if o.Release != r.Release && o.BuildDir == r.BuildDir && !(len(rels) > 0 && contains(rels, o.Release)) {
+			if o.Release != r.Release && o.BuildDir == r.BuildDir && !(len(rels) > 0 && slices.Contains(rels, o.Release)) {
 				shared = true
 			}
 		}
@@ -1455,7 +1458,7 @@ func (k *kernelCtx) cmdCleanTrees(rels []string) error {
 			ui.Info("keeping %s: another kernel's build directory too", r.BuildDir)
 			continue
 		}
-		n := treeSize(r.BuildDir)
+		n := fsx.TreeSize(r.BuildDir)
 		total += n
 		fmt.Printf("  %s %s/ (%s's build directory, %s, with its module signing key)\n", ui.Red("remove"), r.BuildDir, ui.Bold(r.Release), fetch.HumanSize(n))
 		drop = append(drop, r)
@@ -1529,7 +1532,7 @@ func (k *kernelCtx) cmdDefault(args []string) error {
 		if e == nil {
 			return errors.New("GRUB's default entry is not known")
 		}
-		fmt.Printf("%s (%q, entry %s, %s)\n", ui.Bold(firstNonEmpty(e.Release(), "?")), e.Title, e.Index, e.File)
+		fmt.Printf("%s (%q, entry %s, %s)\n", ui.Bold(cmp.Or(e.Release(), "?")), e.Title, e.Index, e.File)
 		return nil
 	}
 	if len(args) != 1 {
@@ -1543,7 +1546,7 @@ func (k *kernelCtx) cmdDefault(args []string) error {
 	if err != nil {
 		return err
 	}
-	value := firstNonEmpty(e.ID, e.Path)
+	value := cmp.Or(e.ID, e.Path)
 	cfg, err := os.ReadFile(k.p.GrubCfg)
 	if err != nil {
 		return err
@@ -1601,16 +1604,16 @@ func (k *kernelCtx) cmdGrub() error {
 	fmt.Printf("grub.cfg   %s\n", k.p.GrubCfg)
 	fmt.Printf("lpm's file %s (%d entr%s)\n", k.p.GrubFile, len(st.Entries()), map[bool]string{true: "y", false: "ies"}[len(st.Entries()) == 1])
 	if m.Hooked {
-		fmt.Printf("hooked     %s grub.cfg reads it\n", mark(true))
+		fmt.Printf("hooked     %s grub.cfg reads it\n", ui.Mark(true))
 	} else {
-		fmt.Printf("hooked     %s grub.cfg does not read it; the line to add:\n  %s\n", mark(false), kernel.HookLine(name))
+		fmt.Printf("hooked     %s grub.cfg does not read it; the line to add:\n  %s\n", ui.Mark(false), kernel.HookLine(name))
 	}
 	if e := k.defaultEntry(m); e != nil {
-		fmt.Printf("default    %s (%q)\n", firstNonEmpty(e.Release(), "?"), e.Title)
+		fmt.Printf("default    %s (%q)\n", cmp.Or(e.Release(), "?"), e.Title)
 	}
 	w := ui.Table(os.Stdout)
 	for _, e := range m.Entries {
-		fmt.Fprintf(w, "  %s\t%s\t%s\t%s\n", e.Index, e.Title, firstNonEmpty(e.Release(), "-"), ui.Dim(e.File))
+		fmt.Fprintf(w, "  %s\t%s\t%s\t%s\n", e.Index, e.Title, cmp.Or(e.Release(), "-"), ui.Dim(e.File))
 	}
 	w.Flush()
 	if err := k.needRoot("grub"); err != nil {
@@ -1637,13 +1640,13 @@ func (k *kernelCtx) cmdGrub() error {
 }
 
 func (k *kernelCtx) cmdSettings() error {
-	fmt.Printf("settings file  %s\n", firstNonEmpty(k.s.File, filepath.Join(k.a.Cfg.Paths.Config, "kernel.toml")+" (not there: defaults)"))
+	fmt.Printf("settings file  %s\n", cmp.Or(k.s.File, filepath.Join(k.a.Cfg.Paths.Config, "kernel.toml")+" (not there: defaults)"))
 	s := k.s
 	rows := [][2]string{{"source_dir", s.SourceDir}, {"build_root", s.BuildRoot}, {"track", s.Track},
 		{"localversion", map[bool]string{true: fmt.Sprintf("%q", s.LocalVersion), false: "(the base configuration's)"}[s.LocalSet]},
 		{"fragments", strings.Join(s.Fragments, " ")}, {"llvm", s.LLVM}, {"jobs", fmt.Sprint(s.Jobs)},
 		{"make_args", strings.Join(s.MakeArgs, " ")}, {"initramfs", s.Initramfs}, {"grub_cfg", s.GrubCfg},
-		{"grub_file", s.GrubFile}, {"cmdline", firstNonEmpty(s.Cmdline, "(copied from grub.cfg's default entry)")},
+		{"grub_file", s.GrubFile}, {"cmdline", cmp.Or(s.Cmdline, "(copied from grub.cfg's default entry)")},
 		{"keep", fmt.Sprint(s.Keep)}, {"snapshot", fmt.Sprint(s.Snapshot)}, {"verify", s.Verify}}
 	w := ui.Table(os.Stdout)
 	for _, r := range rows {
@@ -1669,10 +1672,10 @@ type kernelUpgrade struct {
 func (k *kernelCtx) kernelUpgrades(rels []kernel.Release, st *kernel.State, only []string) []kernelUpgrade {
 	var out []kernelUpgrade
 	for _, r := range st.Newest() {
-		if len(only) > 0 && !contains(only, r.Release) && !contains(only, r.LocalVersion) {
+		if len(only) > 0 && !slices.Contains(only, r.Release) && !slices.Contains(only, r.LocalVersion) {
 			continue
 		}
-		if t, ok := kernel.UpgradeTarget(rels, r.Version, firstNonEmpty(r.Track, k.s.Track)); ok {
+		if t, ok := kernel.UpgradeTarget(rels, r.Version, cmp.Or(r.Track, k.s.Track)); ok {
 			out = append(out, kernelUpgrade{r, t})
 		}
 	}
@@ -1719,7 +1722,7 @@ func (k *kernelCtx) cmdUpgrade(only []string) error {
 
 // reportKernelUpdates is lpm upgrade's note about newer releases for lpm's
 // kernels (nothing is built).
-func (a *App) reportKernelUpdates() {
+func (a app) reportKernelUpdates() {
 	k, err := a.kernelCtx()
 	if err != nil {
 		return
@@ -1791,7 +1794,7 @@ func (k *kernelCtx) cmdTry(args []string) error {
 	if err != nil {
 		return err
 	}
-	value := firstNonEmpty(e.ID, e.Path)
+	value := cmp.Or(e.ID, e.Path)
 	if cur := k.defaultEntry(m); cur != nil && cur.Release() == rel {
 		ui.Info("%s is GRUB's default already: it boots anyway", rel)
 		return nil
