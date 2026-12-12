@@ -90,12 +90,24 @@ func TestRecipesNewAndAudit(t *testing.T) {
 	e.run("recipes", "new", "other", srv.URL+"/dl/other-1.0.tar.gz", "--unverified")
 
 	// audit: other lacks everything; once Fedora lists it, --apply adds checksums
+	// a recipe named differently from its source file is found by the file's name
+	out = e.run("recipes", "new", "tool-gir", srv.URL+"/dl/tool-2.3.tar.xz")
+	mustContain(t, out, `checksums = "gentoo:dev-util/tool"`)
+
 	out, err = e.try("recipes", "audit")
 	if err == nil {
 		t.Fatalf("audit found nothing:\n%s", out)
 	}
 	mustContain(t, out, "other 1.0: no checksums or signature")
 	mustContain(t, out, "no distribution lists this file")
+	// Fedora lists another release of it only: an unconfirmed suggestion, not applied
+	mu.Lock()
+	fedora["other"] = fmt.Sprintf("SHA512 (other-1.1.tar.gz) = %s\n", sha([]byte("newer")))
+	mu.Unlock()
+	out, _ = e.try("recipes", "audit", "other", "--apply")
+	mustContain(t, out, "fedora:other (unconfirmed): Fedora's sources for other lists other-1.1.tar.gz, not this file")
+	b0, _ := os.ReadFile(filepath.Join(e.Root, "etc", "recipes", "other", "recipe.toml"))
+	mustLack(t, string(b0), "checksums")
 	mu.Lock()
 	fedora["other"] = fmt.Sprintf("SHA512 (other-1.0.tar.gz) = %s\n", sha(other))
 	mu.Unlock()
