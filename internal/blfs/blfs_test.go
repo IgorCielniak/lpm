@@ -349,6 +349,8 @@ func TestTestSteps(t *testing.T) {
 <pre class="userinput"><kbd class="command">rm -rf tests/x</kbd></pre>
 <p>To test the results, issue (as the root user):</p>
 <pre class="root"><kbd class="command">pushd tests; ./cli-tests.sh; popd</kbd></pre>
+<div class="admon note"><h3>Note</h3><p>On 32-bit x86, configure with:</p>
+<pre class="userinput"><kbd class="command">ABI=32 ./configure ...</kbd></pre></div>
 <p>Now run the suite:</p>
 <pre class="userinput"><kbd class="command">touch /etc/fstab
 chown -R tester .
@@ -371,7 +373,12 @@ su tester -c "make -k check"</kbd></pre>
 		"make fssum": true, "rm -rf tests/x": true, "pushd tests; ./cli-tests.sh; popd": true, "make install-tests": false,
 		// a test command on any line of a block; a test suite's cleanup
 		"touch /etc/fstab\nchown -R tester .\nsu tester -c \"make -k check\"": true, "groupdel dummy": true}
+	notWanted := "ABI=32 ./configure ..." // a command in a note box: an alternative, not a step
 	for _, s := range b.Pkgs["pkg"].Steps {
+		if s.Cmd == notWanted {
+			t.Errorf("a command from a note box is a step: %q", s.Cmd)
+			continue
+		}
 		if w, ok := want[s.Cmd]; !ok || w != s.Test {
 			t.Errorf("%q: test %v, want %v", s.Cmd, s.Test, w)
 		}

@@ -82,7 +82,7 @@ type Package struct {
 // 7: no section number in an LFS package's name ("8.80. Procps-ng").
 // 8: pages of several packages are split into them (Package.Parts); two
 // names without a comma in a list ("cxpm and sxpm") are both read.
-const ParserVersion = 10
+const ParserVersion = 11
 
 // testParaRE: a paragraph that introduces a test block ("To test the
 // results", "the test suite", "shut down the server during the tests",
@@ -419,7 +419,25 @@ func parseSection(id, titleHTML, sec, chapter string) *Package {
 	}
 	for _, inst := range divs(sec, "installation") {
 		prev := 0
+		// a note or warning box holds alternatives and special cases (gmp's
+		// "ABI=32 ./configure ...", openldap's client-only build, upgrade
+		// precautions): its commands are not the package's steps
+		var boxes [][]int
+		for _, b := range admonRE.FindAllStringIndex(inst, -1) {
+			boxes = append(boxes, b)
+		}
+		inBox := func(at int) bool {
+			for _, b := range boxes {
+				if at >= b[0] && at < b[1] {
+					return true
+				}
+			}
+			return false
+		}
 		for _, m := range preRE.FindAllStringSubmatchIndex(inst, -1) {
+			if inBox(m[0]) {
+				continue
+			}
 			// the paragraph right before the block says what it is ("To test the
 			// results, issue:", "Install the package:"); text further up may
 			// talk about tests without this block being one
