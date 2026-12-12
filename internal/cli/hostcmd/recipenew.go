@@ -148,7 +148,8 @@ func uniq(s []string) []string {
 }
 
 // archiveVersionRE finds the version in an archive's file name.
-var archiveVersionRE = regexp.MustCompile(`^(.*?)[-_]v?([0-9][0-9A-Za-z.+_~]*?)\.(tar\.(gz|xz|bz2|zst|lz|lzma)|tgz|tbz2|txz|zip|crate)$`)
+// (name-1.2, name_1.2, v1.2, or LVM2.2.03.44: a dot before the version)
+var archiveVersionRE = regexp.MustCompile(`^(.*?)(?:[-_]v?|\.)([0-9][0-9A-Za-z.+_~]*?)\.(tar\.(gz|xz|bz2|zst|lz|lzma)|tgz|tbz2|txz|zip|crate)$`)
 
 // versionFromFile returns the version in an archive name (bluez-5.88.tar.xz: 5.88).
 func versionFromFile(base string) string {
