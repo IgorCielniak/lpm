@@ -7,6 +7,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/IgorCielniak/lpm/internal/blfs"
@@ -69,7 +70,7 @@ func (a app) sysAdopt(from string, names []string) error {
 	extra := map[string]bool{}
 	for _, n := range names {
 		n = sysNameFor(strings.TrimPrefix(n, "sys:"))
-		given := n // its install record's name (Class::Inspector)
+		given := n                  // its install record's name (Class::Inspector)
 		if !sysstore.ValidName(n) { // a module's name: the package is its book page's (perl-class-inspector)
 			for _, b := range []*blfs.Book{bb, lb} {
 				if b == nil {
@@ -183,6 +184,7 @@ func (a app) sysAdopt(from string, names []string) error {
 	}
 	verbose := a.Opts.Bool("v", "verbose")
 	recorded := 0
+	memo, contested := a.archiveClaims(x, jobs, useArchive)
 	var own map[string]string // for the dry run's count
 	for _, j := range jobs {
 		label := j.name + " " + j.ver
@@ -289,13 +291,24 @@ func (a app) sysAdopt(from string, names []string) error {
 				ui.Info("would write the recipe %s from the %s book (%s:%s); its archive then tells its files", j.name, strings.ToUpper(j.kind), j.kind, j.id)
 				hows = append(hows, "its archive's files (known once the recipe is written)")
 			default:
-				matches, total, err := x.archiveFiles(file)
+				read, ok := memo[file]
+				matches, total, err := read.matches, read.total, error(nil)
+				if !ok {
+					matches, total, err = x.archiveFiles(file)
+				}
 				if err != nil {
 					failed = filepath.Base(file) + ": " + err.Error()
 					break
 				}
-				stamped, added := 0, 0
+				stamped, added, others := 0, 0, 0
 				for _, m := range matches {
+					if o := contested[m.path]; o != "" && o != j.name {
+						others++
+						if verbose && a.Dry() {
+							fmt.Printf("    %s %s %s\n", m.member, ui.Dim("is, but another package's archive has it too:"), m.path)
+						}
+						continue
+					}
 					if !have[m.path] {
 						have[m.path] = true
 						mine = append(mine, m.path)
@@ -316,7 +329,10 @@ func (a app) sysAdopt(from string, names []string) error {
 					failed = fmt.Sprintf("none of the %d files of %s are on this system (another version installed?)", total, filepath.Base(file))
 					break
 				}
-				hows = append(hows, fmt.Sprintf("its archive (%d of its %d files: %d the same, %d with a few lines changed at install)", len(matches), total, len(matches)-stamped, stamped))
+				hows = append(hows, fmt.Sprintf("its archive (%d of its %d files: %d the same, %d with a few lines changed at install)", len(matches)-others, total, len(matches)-others-stamped, stamped))
+				if others > 0 {
+					note += fmt.Sprintf("; %s other packages' archives have too, left out", ui.NOf(others, "path"))
+				}
 				if source == "" {
 					source = sysstore.SourceArchive
 				}
@@ -609,4 +625,65 @@ func sysNameFor(id string) string {
 		return strings.ToLower(id)
 	}
 	return id
+}
+
+// archiveRead is what archiveFiles found in one archive.
+type archiveRead struct {
+	matches []archiveMatch
+	total   int
+}
+
+// archiveClaims reads the archives of a batch's packages once: a file that
+// more than one package's archive has (zlib.h in gcc's and binutils' too)
+// is none of theirs, unless all but one have it in a directory named after
+// that one (gcc-16/zlib/zlib.h: zlib's copy). contested maps such a file
+// to its package ("-": none).
+func (a app) archiveClaims(x *sysIndex, jobs []adoptJob, useArchive bool) (memo map[string]archiveRead, contested map[string]string) {
+	memo, contested = map[string]archiveRead{}, map[string]string{}
+	if !useArchive || len(jobs) < 2 {
+		return
+	}
+	type claim struct{ job, member string }
+	by := map[string][]claim{}
+	for _, j := range jobs {
+		rec, err := a.findRecipe(j.name)
+		if err != nil {
+			continue
+		}
+		file, err := a.recipeArchive(rec.Archive)
+		if err != nil {
+			continue
+		}
+		ms, total, err := x.archiveFiles(file)
+		if err != nil {
+			continue
+		}
+		memo[file] = archiveRead{ms, total}
+		for _, m := range ms {
+			by[m.path] = append(by[m.path], claim{j.name, m.member})
+		}
+	}
+	for p, cs := range by {
+		jobsOf := map[string]bool{}
+		for _, c := range cs {
+			jobsOf[c.job] = true
+		}
+		if len(jobsOf) < 2 {
+			continue
+		}
+		owner := "-"
+		for cand := range jobsOf { // the one whose copy the others bundle
+			bundled := true
+			for _, c := range cs {
+				if c.job != cand && !slices.Contains(strings.Split(strings.ToLower(c.member), "/"), strings.ToLower(cand)) {
+					bundled = false
+				}
+			}
+			if bundled {
+				owner = cand
+			}
+		}
+		contested[p] = owner
+	}
+	return
 }

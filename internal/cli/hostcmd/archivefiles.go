@@ -61,9 +61,11 @@ var genericNameRE = regexp.MustCompile(`(?i)^(copying|license|licence|readme|aut
 	`compile|config\.guess|config\.sub|depcomp|missing|mkinstalldirs|ltmain\.sh|test-driver|ar-lib|py-compile|ylwrap|texinfo\.tex|mdate-sh|.*\.m4)([._-].*)?$`)
 
 // vendoredRE: directories of an archive that hold another project's copies
-// (iproute2's include/uapi has the kernel's headers, identical to the
-// installed Linux API headers): never this package's files.
-var vendoredRE = regexp.MustCompile(`(^|/)(uapi|third[_-]party|3rdparty|vendor|vendored|bundled)/`)
+// (iproute2's include/uapi and mesa's include/drm-uapi have the kernel's
+// headers, identical to the installed Linux API headers) or test data
+// (libxkbcommon's test/data: xkeyboard-config's files): never this
+// package's files.
+var vendoredRE = regexp.MustCompile(`(^|/)([^/]*uapi|third[_-]party|3rdparty|vendor|vendored|bundled|tests?|testdata|test-data)/`)
 
 // archiveMatch is an archive's file found on the system.
 type archiveMatch struct {
