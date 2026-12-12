@@ -108,6 +108,7 @@ func cmdOpt(a *App) error {
 		if err := root(); err != nil {
 			return err
 		}
+		defer warnMissingLibs(l)
 		for _, n := range args {
 			res, err := l.Unlink(n)
 			if err != nil {
@@ -126,6 +127,7 @@ func cmdOpt(a *App) error {
 			if err != nil {
 				return err
 			}
+			defer warnMissingLibs(l)
 			showSnapshot(res.Snapshot)
 			ui.Info("%s: removed version %s", args[0], args[1])
 			return nil
@@ -150,6 +152,7 @@ func cmdOpt(a *App) error {
 		if err := root(); err != nil {
 			return err
 		}
+		defer warnMissingLibs(l)
 		res, err := l.Switch(args[0], args[1])
 		if err != nil {
 			return err
@@ -363,4 +366,28 @@ func treeSize(dir string) int64 {
 		return nil
 	})
 	return n
+}
+
+// warnMissingLibs tells, after a change in /opt, which programs and libraries
+// of /opt packages no longer find a library they need (lpm opt check lists
+// the same). It returns the packages concerned.
+func warnMissingLibs(l *optstore.Layout) []string {
+	missing, err := l.MissingLibs()
+	if err != nil {
+		ui.Warn("library check: %v", err)
+		return nil
+	}
+	var pkgs []string
+	seen := map[string]bool{}
+	for _, m := range missing {
+		ui.Warn("%s: %s needs %s, which is not found any more", m.Package, m.File, m.Lib)
+		if !seen[m.Package] {
+			seen[m.Package] = true
+			pkgs = append(pkgs, m.Package)
+		}
+	}
+	if len(pkgs) > 0 {
+		ui.Warn("rebuild %s against the new libraries (sudo lpm build --native --rebuild recipe:NAME for recipe builds), or switch the changed package back (lpm opt switch)", strings.Join(pkgs, ", "))
+	}
+	return pkgs
 }
