@@ -152,6 +152,7 @@ func (a *App) buildTrackedRecipe(name, cur string, rec *recipe.Recipe, next stri
 	}
 	ui.Info("%s: the previous version stays in /opt/%s/%s (`lpm opt switch %s %s` goes back, `lpm opt remove %s %s` deletes it)",
 		name, name, cur, name, cur, name, cur)
+	a.rebuildBroken(name)
 	return nil
 }
 
@@ -279,6 +280,7 @@ func (a *App) buildArchiveRecipe(name, cur string, rec *recipe.Recipe, next stri
 	}
 	ui.Info("%s: the previous version stays in /opt/%s/%s (`lpm opt switch %s %s` goes back, `lpm opt remove %s %s` deletes it)",
 		name, name, cur, name, cur, name, cur)
+	a.rebuildBroken(name)
 	return nil
 }
 

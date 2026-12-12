@@ -67,6 +67,7 @@ type Recipe struct {
 	SigningKey string // fingerprint of the key that must have made Signature
 	Patches    []string
 	Files      []string
+	Depends    []string // recipes built before this one by lpm upgrade --builds
 	Extra      []Archive
 	Installed  string
 	Notes      string
@@ -127,7 +128,7 @@ func Parse(name, src string) (*Recipe, error) {
 		"cache": &r.Archive.Cache, "git": &r.Git, "commit": &r.Commit, "installed": &r.Installed, "notes": &r.Notes,
 		"upstream": &r.Upstream, "track": &r.Track, "upgrade": &r.Upgrade,
 		"checksums": &r.Checksums, "signature": &r.Signature, "signing_key": &r.SigningKey}
-	lists := map[string]*[]string{"patches": &r.Patches, "files": &r.Files}
+	lists := map[string]*[]string{"patches": &r.Patches, "files": &r.Files, "depends": &r.Depends}
 	for k, v := range tabs[""] {
 		if p, ok := strs[k]; ok {
 			s, ok := v.(string)

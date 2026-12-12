@@ -36,7 +36,9 @@ func init() {
 			"Run as a user, list, show, check and the lpm upgrade report also read the machine's\n" +
 			"recipes in /etc/lpm/recipes (your own ~/.config/lpm/recipes come first).\n\n" +
 			"recipe.toml keys: version, source, sha256, cache, git, commit, patches, files,\n" +
-			"installed, notes, upstream, track, upgrade, checksums, signature, signing_key, and\n" +
+			"installed, notes, upstream, track, upgrade, checksums, signature, signing_key, depends\n" +
+			"(recipes lpm upgrade --builds builds first; a program that loses a library through an\n" +
+			"upgrade is rebuilt against the new one when it is a recipe build), and\n" +
 			"an [extra] table: NAME = [url,\n" +
 			"sha256, cache], unpacked next to the source tree (../NAME from the build steps).\n\n" +
 			"Following upstream (git recipes): upstream = the repository new commits come from,\n" +
@@ -317,7 +319,13 @@ func cmdRecipes(a *App) error {
 				continue
 			}
 			found[r.Name] = true
-			if probs := r.Check(); len(probs) > 0 {
+			probs := r.Check()
+			for _, d := range r.Depends {
+				if _, err := a.findRecipe(d); err != nil {
+					probs = append(probs, "depends on "+d+", which has no recipe")
+				}
+			}
+			if len(probs) > 0 {
 				bad++
 				for _, p := range probs {
 					fmt.Printf("%s %s: %s\n", mark(false), r.Name, p)

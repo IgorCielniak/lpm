@@ -69,7 +69,7 @@ func optBuilds(l *optstore.Layout) []optBuild {
 // when it was built from one, else its branch.
 func (a *App) upgradeOptBuilds(rebuild bool) {
 	c := a.forgeClient()
-	for _, b := range optBuilds(a.optLayout()) {
+	for _, b := range a.orderBuilds(optBuilds(a.optLayout())) {
 		if only := a.Opts.Pos; len(only) > 0 && !contains(only, b.Name) && !contains(only, "opt:"+b.Name) {
 			continue
 		}
@@ -217,4 +217,74 @@ func contains(l []string, s string) bool {
 		}
 	}
 	return false
+}
+
+// orderBuilds puts recipe builds after the recipes they depend on (recipe
+// depends = [...]), keeping the order otherwise: a library is upgraded before
+// the programs that need its new version (mpv 0.42 needs libplacebo 7.387).
+func (a *App) orderBuilds(builds []optBuild) []optBuild {
+	deps := map[string][]string{}
+	index := map[string]int{}
+	for i, b := range builds {
+		index[b.Name] = i
+		if r, ok := forge.Parse(b.Origin); ok && r.Host == "recipe" {
+			if rec, err := a.findRecipe(r.Repo); err == nil {
+				deps[b.Name] = rec.Depends
+			}
+		}
+	}
+	var out []optBuild
+	state := map[string]int{} // 1 visiting, 2 done
+	var visit func(i int)
+	visit = func(i int) {
+		n := builds[i].Name
+		if state[n] != 0 {
+			if state[n] == 1 {
+				ui.Warn("recipes depend on each other in a cycle around %s", n)
+			}
+			return
+		}
+		state[n] = 1
+		for _, d := range deps[n] {
+			if j, ok := index[d]; ok {
+				visit(j)
+			}
+		}
+		state[n] = 2
+		out = append(out, builds[i])
+	}
+	for i := range builds {
+		visit(i)
+	}
+	return out
+}
+
+// rebuildBroken rebuilds, at the same version, the recipe builds that lost a
+// library they need through an upgrade (warnMissingLibs found them), so they
+// link against the new one. Builds not from a recipe are only reported.
+func (a *App) rebuildBroken(after string) {
+	broken := a.brokenByInstall
+	a.brokenByInstall = nil
+	if len(broken) == 0 {
+		return
+	}
+	builds := map[string]optBuild{}
+	for _, b := range optBuilds(a.optLayout()) {
+		builds[b.Name] = b
+	}
+	for _, name := range broken {
+		b, ok := builds[name]
+		r, rok := forge.Parse(b.Origin)
+		if !ok || !rok || r.Host != "recipe" {
+			ui.Warn("%s lost a library through the upgrade of %s and is not a recipe build: rebuild it by hand", name, after)
+			continue
+		}
+		ui.Info("%s: rebuilding %s against the new libraries of %s", name, b.Version, after)
+		a.Opts.Bools["native"], a.Opts.Bools["build"], a.Opts.Bools["rebuild"] = true, true, true
+		err := a.installForge(r)
+		a.Opts.Bools["rebuild"] = false
+		if err != nil {
+			ui.Error("%s: %v", name, err)
+		}
+	}
 }
