@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -16,7 +17,9 @@ import (
 
 	"github.com/IgorCielniak/lpm/internal/archive"
 	"github.com/IgorCielniak/lpm/internal/blfs"
+	"github.com/IgorCielniak/lpm/internal/build"
 	"github.com/IgorCielniak/lpm/internal/fetch"
+	"github.com/IgorCielniak/lpm/internal/fsx"
 	"github.com/IgorCielniak/lpm/internal/kconfig"
 	"github.com/IgorCielniak/lpm/internal/optstore"
 	"github.com/IgorCielniak/lpm/internal/ui"
@@ -29,8 +32,8 @@ import (
 func init() {
 	valueFlags["skip"] = true
 	valueFlags["release"] = true
-	register(&command{name: "blfs", dry: readOnly, drySub: map[string]dryMode{"sync": dryRefused, "install": dryRun}, args: "sync | search TERM... | info PKG | install PKG [--skip N,…] [--test] [-n]",
-		help: "Beyond Linux From Scratch packages, built from the book's instructions into /opt\n\n" +
+	register(&command{Name: "blfs", Dry: readOnly, DrySub: map[string]dryMode{"sync": dryRefused, "install": dryRun}, Args: "sync | search TERM... | info PKG | install PKG [--skip N,…] [--test] [-n]",
+		Help: "Beyond Linux From Scratch packages, built from the book's instructions into /opt\n\n" +
 			"  sync [--release R]   fetch the single-page book (13.1, 13.1-systemd, …; default: the\n" +
 			"                       release in /etc/os-release, the plain then the systemd edition)\n" +
 			"  search TERM...       packages whose name or chapter has every term\n" +
@@ -49,7 +52,7 @@ func init() {
 			"    -n, --dry-run      show what would run\n\n" +
 			"The book has no signature: it comes over HTTPS from linuxfromscratch.org, and the\n" +
 			"downloads are checked against its MD5 sums. Configuration sections are not run.",
-		run: cmdBLFS})
+		Run: cmdBLFS})
 }
 
 func (a *App) blfsDir() string { return filepath.Join(a.Cfg.Paths.Cache, "blfs") }
@@ -151,7 +154,7 @@ func (a *App) blfsBook() (*blfs.Book, error) {
 // pkg-config module, as one of its programs, or as a library in /usr/lib.
 func blfsHave(p *blfs.Package, pcPath string) (bool, string) {
 	name := strings.ToLower(p.ID)
-	if isDirPath(filepath.Join("/opt", name)) {
+	if fsx.IsDir(filepath.Join("/opt", name)) {
 		return true, "/opt/" + name
 	}
 	for _, m := range []string{p.ID, strings.ToLower(p.Name)} {
@@ -219,12 +222,12 @@ func kernelMarks(p *blfs.Package) (lines []string, missing []string) {
 			lines = append(lines, r.String()+" (no configuration of the running kernel to check)")
 		default:
 			if ok, v := cfg.Met(r); ok {
-				lines = append(lines, mark(true)+" "+r.String())
+				lines = append(lines, ui.Mark(true)+" "+r.String())
 			} else {
 				if v == "" {
 					v = "not set"
 				}
-				lines = append(lines, mark(false)+" "+r.String()+" ("+v+")")
+				lines = append(lines, ui.Mark(false)+" "+r.String()+" ("+v+")")
 				missing = append(missing, r.String())
 			}
 		}
@@ -392,11 +395,11 @@ func (a *App) blfsInstall(b *blfs.Book, p *blfs.Package) error {
 	if err != nil {
 		return err
 	}
-	bu := lfsBuildUser()
+	bu := build.Invoker()
 	if !ui.Quiet {
 		a.blfsInfo(b, p, prefix, run)
-		if bu.drop {
-			fmt.Printf("  your steps run as %s\n", bu.name)
+		if bu.Drop {
+			fmt.Printf("  your steps run as %s\n", bu.Name)
 		}
 	}
 	pcPath, libPath := lfsSearchPaths()
@@ -416,11 +419,11 @@ func (a *App) blfsInstall(b *blfs.Book, p *blfs.Package) error {
 	if os.Geteuid() != 0 {
 		return errors.New("lpm blfs install needs root (sudo lpm blfs install …); your steps run as you")
 	}
-	if !bu.drop {
+	if !bu.Drop {
 		ui.Warn("no sudo, doas or pkexec user: the build steps run as root")
 	}
 	if !ui.Confirm(fmt.Sprintf("Run %d step(s) and install into %s?", len(run), prefix)) {
-		return &exitError{code: 1}
+		return &ExitError{Code: 1}
 	}
 	start := time.Now()
 	// 1. sources
@@ -469,7 +472,7 @@ func (a *App) blfsInstall(b *blfs.Book, p *blfs.Package) error {
 		if _, err := a.Env.Fetch.Fetch(a.Ctx, []string{e}, dest, fetch.Opts{Label: filepath.Base(e)}); err != nil {
 			return err
 		}
-		if err := copyFile(dest, filepath.Join(work, filepath.Base(e))); err != nil {
+		if err := fsx.CopyFile(dest, filepath.Join(work, filepath.Base(e))); err != nil {
 			return err
 		}
 	}
@@ -480,13 +483,13 @@ func (a *App) blfsInstall(b *blfs.Book, p *blfs.Package) error {
 	if err := os.WriteFile(cwdFile, []byte(srcDir+"\n"), 0o644); err != nil {
 		return err
 	}
-	if bu.drop {
-		if out, err := exec.Command("chown", "-R", fmt.Sprintf("%d:%d", bu.uid, bu.gid), "--", work).CombinedOutput(); err != nil {
+	if bu.Drop {
+		if out, err := exec.Command("chown", "-R", fmt.Sprintf("%d:%d", bu.UID, bu.GID), "--", work).CombinedOutput(); err != nil {
 			return fmt.Errorf("chown %s: %v: %s", work, err, out)
 		}
 	}
-	n := a.buildJobs()
-	common := []string{"TERM=" + firstNonEmpty(os.Getenv("TERM"), "dumb"), "LANG=" + firstNonEmpty(os.Getenv("LANG"), "C.UTF-8"),
+	n := a.BuildJobs()
+	common := []string{"TERM=" + cmp.Or(os.Getenv("TERM"), "dumb"), "LANG=" + cmp.Or(os.Getenv("LANG"), "C.UTF-8"),
 		fmt.Sprintf("MAKEFLAGS=-j%d", n), fmt.Sprintf("NINJAJOBS=%d", n), fmt.Sprintf("CMAKE_BUILD_PARALLEL_LEVEL=%d", n),
 		"XORG_PREFIX=" + prefix, "XORG_CONFIG=--prefix=" + prefix + " --sysconfdir=/etc --localstatedir=/var --disable-static"}
 	if pcPath != "" {
@@ -503,7 +506,7 @@ func (a *App) blfsInstall(b *blfs.Book, p *blfs.Package) error {
 		}
 		return strings.Join(out, " ")
 	}
-	userEnv := append([]string{"PATH=/usr/local/bin:/usr/bin", "HOME=" + bu.home, "USER=" + bu.name, "LOGNAME=" + bu.name}, common...)
+	userEnv := append([]string{"PATH=/usr/local/bin:/usr/bin", "HOME=" + bu.Home, "USER=" + bu.Name, "LOGNAME=" + bu.Name}, common...)
 	rootEnv := append([]string{"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin", "HOME=/root", "USER=root", "LOGNAME=root"}, common...)
 	tmp, err := os.MkdirTemp("/run", "lpm-blfs-")
 	if err != nil {
@@ -533,8 +536,8 @@ mount --bind "$W" "$T/m$W"
 		who, chroot, env := "you", `chroot "$T/m"`, rootEnv
 		if s.Root {
 			who = "root"
-		} else if bu.drop {
-			chroot = fmt.Sprintf(`chroot --userspec=%d:%d "$T/m"`, bu.uid, bu.gid)
+		} else if bu.Drop {
+			chroot = fmt.Sprintf(`chroot --userspec=%d:%d "$T/m"`, bu.UID, bu.GID)
 			env = userEnv
 		}
 		fmt.Fprintf(&sh, "echo %s\n%s /usr/bin/env -i %s /bin/bash %s\n",
@@ -551,7 +554,7 @@ mount --bind "$W" "$T/m$W"
 	}
 	// 3. sort out what the steps wrote
 	staged := upperCopy + prefix
-	if !isDirPath(staged) {
+	if !fsx.IsDir(staged) {
 		os.MkdirAll(staged, 0o755)
 	}
 	rep, err := collectUpper(upperCopy, staged, prefix, work)
@@ -577,7 +580,7 @@ mount --bind "$W" "$T/m$W"
 		verified = "not verified (the BLFS book gives no MD5 sum)"
 	}
 	info := fmt.Sprintf("built by lpm blfs install on %s\norigin   blfs:%s\nref      %s\nsystem   BLFS %s steps %s\nbuilt as %s\nverified %s\n",
-		time.Now().Format(time.RFC3339), p.ID, p.Version, b.Release, stepList(run), bu.name, verified)
+		time.Now().Format(time.RFC3339), p.ID, p.Version, b.Release, stepList(run), bu.Name, verified)
 	if err := os.WriteFile(filepath.Join(staged, "BUILD-INFO"), []byte(info), 0o644); err != nil {
 		return err
 	}

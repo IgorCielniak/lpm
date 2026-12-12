@@ -20,8 +20,8 @@ import (
 )
 
 func init() {
-	register(&command{name: "config", dry: dryRefused, drySub: map[string]dryMode{"": readOnly, "list": readOnly, "ls": readOnly, "show": readOnly, "get": readOnly, "path": readOnly}, lock: true, args: "[list | get <key> | set <key> <value> | unset <key> | path]",
-		help: `Show or change settings in lpm.toml without opening the file
+	register(&command{Name: "config", Dry: dryRefused, DrySub: map[string]dryMode{"": readOnly, "list": readOnly, "ls": readOnly, "show": readOnly, "get": readOnly, "path": readOnly}, Lock: true, Args: "[list | get <key> | set <key> <value> | unset <key> | path]",
+		Help: `Show or change settings in lpm.toml without opening the file
 
   lpm config                    every setting with its effective value
   lpm config get parallel
@@ -32,9 +32,9 @@ func init() {
 Values are checked before the file is written; comments and the rest of the file are kept.
 home, bin_dir and export_mode are better changed with ` + "`lpm setup`" + `, which also moves
 existing data (set them here with --force).`,
-		run: cmdConfig})
-	register(&command{name: "prefer", lock: true, args: "[<package> <source|native> | --clear <package>]",
-		help: `Pin a package to a source when it is installed by bare name
+		Run: cmdConfig})
+	register(&command{Name: "prefer", Lock: true, Args: "[<package> <source|native> | --clear <package>]",
+		Help: `Pin a package to a source when it is installed by bare name
 
   lpm prefer python3 debian     lpm install python3 now means debian:python3
   lpm prefer htop native        always use the host package manager for htop
@@ -42,7 +42,7 @@ existing data (set them here with --force).`,
   lpm prefer                    list preferences
 
 An explicit source:name, -s, --native or --foreign on the command line still wins.`,
-		run: cmdPrefer})
+		Run: cmdPrefer})
 }
 
 // ---------------------------------------------------------------- config

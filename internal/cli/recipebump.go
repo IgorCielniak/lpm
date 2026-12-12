@@ -5,6 +5,7 @@ package cli
 
 import (
 	"bufio"
+	"cmp"
 	"crypto/sha256"
 	"crypto/sha512"
 	"encoding/hex"
@@ -84,7 +85,7 @@ func (a *App) recipeBump(args []string) error {
 	case rec.GentooAtom() != "":
 		fmt.Printf("  check   SHA512 and size in Gentoo's Manifest for %s\n", rec.GentooAtom())
 	case rec.Signature != "":
-		fmt.Printf("  check   signature by %s over %s\n", rec.Fingerprint(), firstNonEmpty(recipe.ReleaseURL(rec.Checksums, next), "the download"))
+		fmt.Printf("  check   signature by %s over %s\n", rec.Fingerprint(), cmp.Or(recipe.ReleaseURL(rec.Checksums, next), "the download"))
 	case rec.Checksums != "":
 		fmt.Printf("  check   unsigned checksum list %s\n", recipe.ReleaseURL(rec.Checksums, next))
 	default:

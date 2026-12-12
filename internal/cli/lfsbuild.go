@@ -1,16 +1,16 @@
 package cli
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"os/exec"
-	"os/user"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
-	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -19,6 +19,7 @@ import (
 	"github.com/IgorCielniak/lpm/internal/db"
 	"github.com/IgorCielniak/lpm/internal/fetch"
 	"github.com/IgorCielniak/lpm/internal/forge"
+	"github.com/IgorCielniak/lpm/internal/fsx"
 	"github.com/IgorCielniak/lpm/internal/optstore"
 	"github.com/IgorCielniak/lpm/internal/ui"
 )
@@ -106,7 +107,7 @@ func optVersion(v string) string {
 func lfsDataDirs() string {
 	dirs := []string{"/usr/local/share", "/usr/share"}
 	for _, d := range strings.Split(os.Getenv("XDG_DATA_DIRS"), ":") {
-		if d != "" && !contains(dirs, d) {
+		if d != "" && !slices.Contains(dirs, d) {
 			dirs = append(dirs, d)
 		}
 	}
@@ -116,12 +117,12 @@ func lfsDataDirs() string {
 func lfsSearchPaths() (pkgConfigPath, libraryPath string) {
 	var pc, lib []string
 	for _, d := range []string{"/usr/local/lib/pkgconfig", "/usr/local/share/pkgconfig", "/usr/lib64/pkgconfig"} {
-		if isDirPath(d) {
+		if fsx.IsDir(d) {
 			pc = append(pc, d)
 		}
 	}
 	for _, d := range []string{"/usr/local/lib", "/usr/lib64"} {
-		if isDirPath(d) {
+		if fsx.IsDir(d) {
 			lib = append(lib, d)
 		}
 	}
@@ -132,11 +133,6 @@ func lfsSearchPaths() (pkgConfigPath, libraryPath string) {
 		lib = append(lib, v)
 	}
 	return strings.Join(pc, ":"), strings.Join(lib, ":")
-}
-
-func isDirPath(p string) bool {
-	fi, err := os.Stat(p)
-	return err == nil && fi.IsDir()
 }
 
 // missingPkgConfig lists the pkg-config modules pkg-config cannot find.
@@ -160,44 +156,6 @@ func missingPkgConfig(mods []string, pcPath string) []string {
 		}
 	}
 	return missing
-}
-
-// buildUser is who runs the build steps: under sudo the invoking user,
-// otherwise the current user.
-type buildUser struct {
-	uid, gid uint32
-	home     string
-	name     string
-	drop     bool // run the steps with uid/gid (we are root under sudo)
-}
-
-func lfsBuildUser() buildUser {
-	u := buildUser{uid: uint32(os.Geteuid()), gid: uint32(os.Getegid()), home: os.Getenv("HOME"), name: "root"}
-	if cu, err := user.Current(); err == nil {
-		u.name, u.home = cu.Username, cu.HomeDir
-	}
-	if os.Geteuid() != 0 {
-		return u
-	}
-	// the user who ran sudo, doas or pkexec
-	var su *user.User
-	switch {
-	case os.Getenv("SUDO_UID") != "":
-		su, _ = user.LookupId(os.Getenv("SUDO_UID"))
-	case os.Getenv("DOAS_USER") != "":
-		su, _ = user.Lookup(os.Getenv("DOAS_USER"))
-	case os.Getenv("PKEXEC_UID") != "":
-		su, _ = user.LookupId(os.Getenv("PKEXEC_UID"))
-	}
-	if su == nil {
-		return u
-	}
-	uid, err1 := strconv.ParseUint(su.Uid, 10, 32)
-	gid, err2 := strconv.ParseUint(su.Gid, 10, 32)
-	if err1 != nil || err2 != nil || uid == 0 {
-		return u
-	}
-	return buildUser{uid: uint32(uid), gid: uint32(gid), home: su.HomeDir, name: su.Username, drop: true}
 }
 
 // strayFiles lists staged paths outside PREFIX, /etc and /var.
@@ -246,7 +204,7 @@ func hostRunsSystemd() bool {
 	case "1":
 		return true
 	}
-	return isDirPath("/run/systemd/system")
+	return fsx.IsDir("/run/systemd/system")
 }
 
 // dropSystemdFiles removes a build's systemd-only files outside its prefix
@@ -255,7 +213,7 @@ func dropSystemdFiles(stage string) ([]string, error) {
 	var dropped []string
 	for _, d := range systemdOnly {
 		dir := filepath.Join(stage, d)
-		if !isDirPath(dir) {
+		if !fsx.IsDir(dir) {
 			continue
 		}
 		err := filepath.WalkDir(dir, func(p string, e fs.DirEntry, err error) error {
@@ -286,7 +244,7 @@ func dropSystemdFiles(stage string) ([]string, error) {
 func installSystemFiles(stage string) (installed, kept []string, err error) {
 	for _, top := range []string{"etc", "var"} {
 		base := filepath.Join(stage, top)
-		if !isDirPath(base) {
+		if !fsx.IsDir(base) {
 			continue
 		}
 		err = filepath.WalkDir(base, func(p string, d fs.DirEntry, err error) error {
@@ -364,8 +322,8 @@ func (a *App) buildOnLFS(r *forge.Ref, info *forge.Repo, rel *forge.Release) err
 	if version == "" {
 		version = time.Now().Format("20060102")
 	}
-	bu := lfsBuildUser()
-	if os.Geteuid() == 0 && !bu.drop && !dry {
+	bu := build.Invoker()
+	if os.Geteuid() == 0 && !bu.Drop && !dry {
 		ui.Warn("the build runs as root: no sudo, doas or pkexec user to run it as (only the install needs root)")
 	}
 	// 1. sources
@@ -451,7 +409,7 @@ func (a *App) buildOnLFS(r *forge.Ref, info *forge.Repo, rel *forge.Release) err
 		if err := cmd.Run(); err != nil {
 			return fmt.Errorf("git clone failed: %v", err)
 		}
-		a.verifiedHow = "git clone of " + firstNonEmpty(ref, "the default branch") + " from " + r.CloneURL() + " over HTTPS"
+		a.verifiedHow = "git clone of " + cmp.Or(ref, "the default branch") + " from " + r.CloneURL() + " over HTTPS"
 		if out, err := exec.Command("git", "-C", srcDir, "rev-parse", "HEAD").Output(); err == nil {
 			a.verifiedHow += " (commit " + strings.TrimSpace(string(out)) + ")"
 		}
@@ -520,8 +478,8 @@ func (a *App) buildOnLFS(r *forge.Ref, info *forge.Repo, rel *forge.Release) err
 			fmt.Printf("  pkg-config    %s\n", strings.Join(plan.PkgConfig, " "))
 		}
 		fmt.Printf("  installs to   %s (linked into /usr/local)\n", prefix)
-		if bu.drop {
-			fmt.Printf("  builds as     %s\n", bu.name)
+		if bu.Drop {
+			fmt.Printf("  builds as     %s\n", bu.Name)
 		}
 	}
 	if len(missing) > 0 {
@@ -537,21 +495,21 @@ func (a *App) buildOnLFS(r *forge.Ref, info *forge.Repo, rel *forge.Release) err
 	}
 	if !ui.Confirm("Build and install into " + prefix + "?") {
 		cleanup()
-		return &exitError{code: 1}
+		return &ExitError{Code: 1}
 	}
 	// 3. build
 	stage := filepath.Join(work, "stage")
 	if err := os.MkdirAll(stage, 0o755); err != nil {
 		return err
 	}
-	if bu.drop {
-		if out, err := exec.Command("chown", "-R", fmt.Sprintf("%d:%d", bu.uid, bu.gid), "--", work).CombinedOutput(); err != nil {
+	if bu.Drop {
+		if out, err := exec.Command("chown", "-R", fmt.Sprintf("%d:%d", bu.UID, bu.GID), "--", work).CombinedOutput(); err != nil {
 			return fmt.Errorf("chown %s: %v: %s", work, err, out)
 		}
 	}
-	jobs := a.buildJobs()
-	env := []string{"PATH=" + os.Getenv("PATH"), "HOME=" + bu.home, "USER=" + bu.name, "LOGNAME=" + bu.name,
-		"TERM=" + os.Getenv("TERM"), "LANG=" + firstNonEmpty(os.Getenv("LANG"), "C.UTF-8"),
+	jobs := a.BuildJobs()
+	env := []string{"PATH=" + os.Getenv("PATH"), "HOME=" + bu.Home, "USER=" + bu.Name, "LOGNAME=" + bu.Name,
+		"TERM=" + os.Getenv("TERM"), "LANG=" + cmp.Or(os.Getenv("LANG"), "C.UTF-8"),
 		"PREFIX=" + prefix, "DESTDIR=" + stage, "LPM_LIBDIR=lib",
 		fmt.Sprintf("JOBS=%d", jobs), fmt.Sprintf("MAKEFLAGS=-j%d", jobs),
 		fmt.Sprintf("CMAKE_BUILD_PARALLEL_LEVEL=%d", jobs),
@@ -576,15 +534,15 @@ func (a *App) buildOnLFS(r *forge.Ref, info *forge.Repo, rel *forge.Release) err
 	cmd.Dir = filepath.Join(srcDir, ov.Subdir)
 	cmd.Env = env
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = nil, os.Stdout, os.Stderr
-	if bu.drop {
-		cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: bu.uid, Gid: bu.gid}}
+	if bu.Drop {
+		cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: bu.UID, Gid: bu.GID}}
 	}
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("build failed (%v); the tree is kept at %s for inspection\n(extra steps or environment go in %s, see `lpm help build`)", err, srcDir, userOverride)
 	}
 	// 4. check what was installed
 	staged := stage + prefix
-	if !isDirPath(staged) || empty(staged) {
+	if !fsx.IsDir(staged) || empty(staged) {
 		return fmt.Errorf("the build installed nothing under %s (tree kept at %s)", prefix, srcDir)
 	}
 	if !hostRunsSystemd() {
@@ -615,7 +573,7 @@ func (a *App) buildOnLFS(r *forge.Ref, info *forge.Repo, rel *forge.Release) err
 			prefix, srcDir)
 	}
 	infoText := fmt.Sprintf("built by lpm build --native on %s\norigin   %s\nref      %s\nsystem   %s\nbuilt as %s\n",
-		time.Now().Format(time.RFC3339), r.Key(), version, plan.System, bu.name)
+		time.Now().Format(time.RFC3339), r.Key(), version, plan.System, bu.Name)
 	for _, f := range ov.Files {
 		infoText += "override " + f + "\n"
 	}
@@ -636,7 +594,7 @@ func (a *App) buildOnLFS(r *forge.Ref, info *forge.Repo, rel *forge.Release) err
 		rebuild = false // removed while it was building
 	}
 	if rebuild {
-		res, err := l.Reinstall(name, ver, staged, bu.drop)
+		res, err := l.Reinstall(name, ver, staged, bu.Drop)
 		if err != nil {
 			return fmt.Errorf("%w\n(tree kept at %s)", err, work)
 		}
@@ -646,7 +604,7 @@ func (a *App) buildOnLFS(r *forge.Ref, info *forge.Repo, rel *forge.Release) err
 			ui.Info("%s: replaced %s (not the current version: nothing to link)", name, prefix)
 		}
 	} else {
-		res, err := l.Install(name, ver, staged, bu.drop)
+		res, err := l.Install(name, ver, staged, bu.Drop)
 		if err != nil {
 			return fmt.Errorf("%w\n(tree kept at %s)", err, work)
 		}

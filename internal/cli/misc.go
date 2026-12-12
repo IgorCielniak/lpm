@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -23,34 +24,34 @@ import (
 )
 
 func init() {
-	register(&command{name: "list", dry: readOnly, aliases: []string{"ls", "l"}, args: "[-s source] [--all] [--native] [--json]",
-		help: "List installed packages (stores, plus packages lpm installed natively, plus /opt on Linux From Scratch)\n\n" +
+	register(&command{Name: "list", Dry: readOnly, Aliases: []string{"ls", "l"}, Args: "[-s source] [--all] [--native] [--json]",
+		Help: "List installed packages (stores, plus packages lpm installed natively, plus /opt on Linux From Scratch)\n\n" +
 			"Only the packages you installed are shown; -a/--all (or --deps) adds the dependencies\n" +
-			"they pulled in, marked (dep).", run: cmdList})
-	register(&command{name: "files", dry: readOnly, args: "<package>", help: "List files installed by a package", run: cmdFiles})
-	register(&command{name: "owns", dry: readOnly, aliases: []string{"which"}, args: "<path|command>",
-		help: "Find which store package owns a file or provides a command", run: cmdOwns})
-	register(&command{name: "sources", dry: dryRefused, drySub: map[string]dryMode{"": readOnly, "list": readOnly, "ls": readOnly}, aliases: []string{"repos"}, lock: true,
-		args: "[list | enable <name> | disable <name> | rm <name> | add <name> --backend B --url U [--suite S] [--components a,b] [--priority N] [--flavor F] [--keys k1.asc,k2.asc] [--insecure] | set <name> key=value...]",
-		help: "Show or edit package sources", run: cmdSources})
-	register(&command{name: "rollback", dry: dryRun, lock: true, args: "<source> [--to N]",
-		help: "Return a store to its previous generation (packages come from the download cache)", run: cmdRollback})
-	register(&command{name: "generations", dryFor: unless(readOnly, "convert"), aliases: []string{"gens"}, lock: true, args: "<source> [--convert]",
-		help: "List saved generations of a store\n\n" +
+			"they pulled in, marked (dep).", Run: cmdList})
+	register(&command{Name: "files", Dry: readOnly, Args: "<package>", Help: "List files installed by a package", Run: cmdFiles})
+	register(&command{Name: "owns", Dry: readOnly, Aliases: []string{"which"}, Args: "<path|command>",
+		Help: "Find which store package owns a file or provides a command", Run: cmdOwns})
+	register(&command{Name: "sources", Dry: dryRefused, DrySub: map[string]dryMode{"": readOnly, "list": readOnly, "ls": readOnly}, Aliases: []string{"repos"}, Lock: true,
+		Args: "[list | enable <name> | disable <name> | rm <name> | add <name> --backend B --url U [--suite S] [--components a,b] [--priority N] [--flavor F] [--keys k1.asc,k2.asc] [--insecure] | set <name> key=value...]",
+		Help: "Show or edit package sources", Run: cmdSources})
+	register(&command{Name: "rollback", Dry: dryRun, Lock: true, Args: "<source> [--to N]",
+		Help: "Return a store to its previous generation (packages come from the download cache)", Run: cmdRollback})
+	register(&command{Name: "generations", DryFor: Unless(readOnly, "convert"), Aliases: []string{"gens"}, Lock: true, Args: "<source> [--convert]",
+		Help: "List saved generations of a store\n\n" +
 			"On btrfs a store root is a subvolume and every generation keeps a read-only snapshot of\n" +
 			"it (marked \"snapshot\"): rolling back to one swaps the trees instantly, without the\n" +
 			"package cache. Stores created before lpm did this are converted with --convert (a copy\n" +
 			"with reflinks; earlier generations get no snapshot). LPM_STORE_SUBVOLUMES=0 turns it off.",
-		run: cmdGenerations})
-	register(&command{name: "repair", dry: dryRun, lock: true, args: "<source> [--scripts]",
-		help: "Re-extract every package of a store (after an interrupted transaction or damaged files)\n\nPackages come from the cache or are downloaded again. Maintainer scripts are not re-run unless --scripts is given.",
-		run:  cmdRepair})
-	register(&command{name: "clean", lock: true, args: "[--all]",
-		help: "Delete cached package files (--all also drops indexes and metadata)", run: cmdClean})
-	register(&command{name: "destroy", lock: true, args: "<source>",
-		help: "Delete a store with everything installed in it", run: cmdDestroy})
-	register(&command{name: "doctor", dryFor: unless(readOnly, "fix", "proot"), aliases: []string{"status"}, lock: true, args: "[--fix] [--proot]", help: "Check the environment and show what lpm detected\n\n--fix fetches proot when no isolating runtime exists, rewrites shims, adds the bin directory to\nPATH in your shell startup files, removes exports of removed packages and stale temporary files,\nand downloads missing indexes; --proot forces fetching proot.", run: cmdDoctor})
-	register(&command{name: "version", dry: readOnly, help: "Print the version", run: func(a *App) error {
+		Run: cmdGenerations})
+	register(&command{Name: "repair", Dry: dryRun, Lock: true, Args: "<source> [--scripts]",
+		Help: "Re-extract every package of a store (after an interrupted transaction or damaged files)\n\nPackages come from the cache or are downloaded again. Maintainer scripts are not re-run unless --scripts is given.",
+		Run:  cmdRepair})
+	register(&command{Name: "clean", Lock: true, Args: "[--all]",
+		Help: "Delete cached package files (--all also drops indexes and metadata)", Run: cmdClean})
+	register(&command{Name: "destroy", Lock: true, Args: "<source>",
+		Help: "Delete a store with everything installed in it", Run: cmdDestroy})
+	register(&command{Name: "doctor", DryFor: Unless(readOnly, "fix", "proot"), Aliases: []string{"status"}, Lock: true, Args: "[--fix] [--proot]", Help: "Check the environment and show what lpm detected\n\n--fix fetches proot when no isolating runtime exists, rewrites shims, adds the bin directory to\nPATH in your shell startup files, removes exports of removed packages and stale temporary files,\nand downloads missing indexes; --proot forces fetching proot.", Run: cmdDoctor})
+	register(&command{Name: "version", Dry: readOnly, Help: "Print the version", Run: func(a *App) error {
 		// a binary named getod… (v0.3.x) says so: its self-update only
 		// accepts a new binary printing "getod …"
 		name := "lpm"
@@ -60,7 +61,7 @@ func init() {
 		fmt.Printf("%s %s (%s)\n", name, Version, arch.Host())
 		return nil
 	}})
-	register(&command{name: "completion", dry: readOnly, args: "<bash|zsh|fish>", help: "Print a shell completion script", run: cmdCompletion})
+	register(&command{Name: "completion", Dry: readOnly, Args: "<bash|zsh|fish>", Help: "Print a shell completion script", Run: cmdCompletion})
 }
 
 type listRow struct {
@@ -514,7 +515,7 @@ func cmdDestroy(a *App) error {
 	}
 	size := dirSize(st.Dir)
 	if !ui.Confirm(fmt.Sprintf("Delete the %s store (%d packages, %s)?", s.Name, len(st.State.Packages), fetch.HumanSize(size))) {
-		return &exitError{code: 1}
+		return &ExitError{Code: 1}
 	}
 	export.RemoveShims(a.Global, a.Cfg.Paths, s.Name, "")
 	export.RemoveDesktop(a.Global, s.Name, "")
@@ -532,7 +533,7 @@ func cmdDoctor(a *App) error {
 		return ui.Yellow("!")
 	}
 	osr := native.ReadOSRelease("")
-	fmt.Printf("%s lpm %s on %s (%s)\n", ok(true), Version, orStr(osr.PrettyName, "unknown OS"), arch.Host())
+	fmt.Printf("%s lpm %s on %s (%s)\n", ok(true), Version, cmp.Or(osr.PrettyName, "unknown OS"), arch.Host())
 	if a.Cfg.Paths.Termux {
 		fmt.Printf("%s Termux detected (prefix %s)\n", ok(true), a.Cfg.Paths.TermuxPrefix)
 	}
@@ -554,11 +555,12 @@ func cmdDoctor(a *App) error {
 		}
 	} else if d.LFS {
 		fmt.Printf("%s Linux From Scratch: no distribution package manager; system software lives in /opt\n", ok(true))
-		doctorOpt()
 	} else {
 		fmt.Printf("%s native package manager: none (%s)\n", ok(false), d.Reason)
 	}
-	doctorKernel()
+	for _, c := range doctorChecks { // /opt on an LFS host, the kernel's features, …
+		c.Run(a)
+	}
 	if sm := a.Snapshots(); sm.Kind != sysnap.None {
 		fmt.Printf("%s snapshots before host changes: %s (%s)\n", ok(true), sm.Kind, sm.Reason)
 	} else {
@@ -600,13 +602,6 @@ func cmdDoctor(a *App) error {
 		fmt.Printf("%s rewrote %d shims\n", ok(true), fixed)
 	}
 	return nil
-}
-
-func orStr(s, d string) string {
-	if s == "" {
-		return d
-	}
-	return s
 }
 
 func cmdCompletion(a *App) error {

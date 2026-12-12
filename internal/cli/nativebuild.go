@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"debug/elf"
 	"errors"
 	"fmt"
@@ -17,6 +18,7 @@ import (
 	"github.com/IgorCielniak/lpm/internal/db"
 	"github.com/IgorCielniak/lpm/internal/debpkg"
 	"github.com/IgorCielniak/lpm/internal/forge"
+	"github.com/IgorCielniak/lpm/internal/fsx"
 	"github.com/IgorCielniak/lpm/internal/native"
 	"github.com/IgorCielniak/lpm/internal/store"
 	"github.com/IgorCielniak/lpm/internal/ui"
@@ -71,11 +73,11 @@ func matchHostSource(srcs []*config.Source, osr native.OSRelease) *config.Source
 func (a *App) nativeBuildSource() (*config.Source, error) {
 	osr := hostOSRelease()
 	src := matchHostSource(a.Cfg.Sources, osr)
-	release := strings.TrimSpace(osr.ID + " " + firstNonEmpty(osr.Codename, osr.VersionID))
+	release := strings.TrimSpace(osr.ID + " " + cmp.Or(osr.Codename, osr.VersionID))
 	if src == nil {
 		return nil, fmt.Errorf("no source matches this host (%s); add one for the same distribution and release, e.g.\n"+
 			"  lpm source add %s --backend deb --flavor %s --url <mirror> --suite %s --components main,universe",
-			release, osr.ID, osr.ID, firstNonEmpty(osr.Codename, osr.VersionID))
+			release, osr.ID, osr.ID, cmp.Or(osr.Codename, osr.VersionID))
 	}
 	if !src.Enabled {
 		return nil, fmt.Errorf("the %s source matches this host (%s) but is disabled; enable it with `lpm source enable %s`", src.Name, release, src.Name)
@@ -84,15 +86,6 @@ func (a *App) nativeBuildSource() (*config.Source, error) {
 		return nil, fmt.Errorf("--native builds in the store matching the host (%s), not %s: binaries from another distribution or release would not fit the host's libraries", src.Name, in)
 	}
 	return src, nil
-}
-
-func firstNonEmpty(l ...string) string {
-	for _, s := range l {
-		if s != "" {
-			return s
-		}
-	}
-	return ""
 }
 
 // nativePackageName is the package name of a native build: the override's
@@ -304,7 +297,7 @@ func readableCopy(pkg string) (string, func(), error) {
 			continue
 		}
 		dst := filepath.Join(dir, filepath.Base(pkg))
-		err = copyFile(pkg, dst)
+		err = fsx.CopyFile(pkg, dst)
 		if err == nil {
 			err = os.Chmod(dst, 0o644) // umask may have masked bits off
 		}

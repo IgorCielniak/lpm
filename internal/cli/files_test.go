@@ -1,6 +1,8 @@
 package cli
 
-import "testing"
+import (
+	"testing"
+)
 
 func TestPathMatcher(t *testing.T) {
 	cases := []struct {

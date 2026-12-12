@@ -18,15 +18,15 @@ import (
 )
 
 func init() {
-	register(&command{name: "remove", dry: dryRun, aliases: []string{"rm", "uninstall", "r"}, lock: true,
-		args: "<package...> [--cascade] [--native] [-n] [-y]",
-		help: "Remove packages\n\n--cascade also removes packages depending on them. Unneeded dependencies are removed too (disable with --keep-deps).",
-		run:  cmdRemove})
-	register(&command{name: "autoremove", dry: dryRun, lock: true, args: "[-s source]",
-		help: "Remove dependencies no explicitly installed package needs", run: cmdAutoremove})
-	register(&command{name: "upgrade", dry: dryRun, aliases: []string{"up", "u"}, lock: true, args: "[source...] [--no-native] [--native-only] [--download-only] [-n] [-y]",
-		help: "Upgrade packages in every store and (with --native or by default) the host system\n\nRun `lpm update` first to fetch new indexes; --refresh does both.",
-		run:  cmdUpgrade})
+	register(&command{Name: "remove", Dry: dryRun, Aliases: []string{"rm", "uninstall", "r"}, Lock: true,
+		Args: "<package...> [--cascade] [--native] [-n] [-y]",
+		Help: "Remove packages\n\n--cascade also removes packages depending on them. Unneeded dependencies are removed too (disable with --keep-deps).",
+		Run:  cmdRemove})
+	register(&command{Name: "autoremove", Dry: dryRun, Lock: true, Args: "[-s source]",
+		Help: "Remove dependencies no explicitly installed package needs", Run: cmdAutoremove})
+	register(&command{Name: "upgrade", Dry: dryRun, Aliases: []string{"up", "u"}, Lock: true, Args: "[source...] [--no-native] [--native-only] [--download-only] [-n] [-y]",
+		Help: "Upgrade packages in every store and (with --native or by default) the host system\n\nRun `lpm update` first to fetch new indexes; --refresh does both.",
+		Run:  cmdUpgrade})
 }
 
 // storeOf finds which store holds a package. Returns nil, nil if none.
@@ -175,7 +175,7 @@ func cmdRemove(a *App) error {
 		return nil
 	}
 	if !ui.Confirm("Proceed?") {
-		return &exitError{code: 1}
+		return &ExitError{Code: 1}
 	}
 	o := store.ApplyOpts{NoScripts: a.Opts.Bool("no-scripts")}
 	for _, t := range txs {
@@ -401,11 +401,10 @@ func cmdUpgrade(a *App) error {
 	if !a.Opts.Bool("native-only") && len(a.Opts.Pos) == 0 && a.Opts.Value("s", "source") == "" && a.hasNativeBuilds() {
 		a.upgradeNativeBuilds(a.Opts.Bool("builds") && !a.dry())
 	}
-	if !a.Opts.Bool("native-only") && a.Opts.Value("s", "source") == "" && a.Native().LFS {
-		a.upgradeOptBuilds(a.Opts.Bool("builds") && !a.dry())
-	}
-	if !a.Opts.Bool("native-only") && a.Opts.Value("s", "source") == "" && len(a.Opts.Pos) == 0 {
-		a.reportKernelUpdates() // kernels lpm kernel built: reported, rebuilt by lpm kernel upgrade
+	if !a.Opts.Bool("native-only") && a.Opts.Value("s", "source") == "" {
+		for _, s := range upgradeSteps { // the /opt builds of an LFS host, kernels lpm built, …
+			s.Run(a)
+		}
 	}
 	if !a.Opts.Bool("no-native") && len(a.Opts.Pos) == 0 && a.Opts.Value("s", "source") == "" {
 		r, err := a.nativeRunner()

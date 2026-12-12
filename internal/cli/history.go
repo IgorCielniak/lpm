@@ -20,23 +20,23 @@ import (
 )
 
 func init() {
-	register(&command{name: "history", dry: readOnly, args: "[ID] [--limit N] [--json] [-s source] [-v]",
-		help: `Show the transaction log, newest first
+	register(&command{Name: "history", Dry: readOnly, Args: "[ID] [--limit N] [--json] [-s source] [-v]",
+		Help: `Show the transaction log, newest first
 
 Every store transaction (install, upgrade, remove, rollback, undo, repair,
 reinstall, build) and every host program or native install/removal is
 appended to history.jsonl in the lpm data directory. Changes read
 +new, -removed, name old→new, ~reinstalled. 'lpm history ID' shows one
 entry in full; --limit 0 shows everything.`,
-		run: cmdHistory})
-	register(&command{name: "undo", dry: dryRun, lock: true, args: "[-s source] [-n] [-y] [--no-scripts]",
-		help: `Revert the most recent store transaction
+		Run: cmdHistory})
+	register(&command{Name: "undo", Dry: dryRun, Lock: true, Args: "[-s source] [-n] [-y] [--no-scripts]",
+		Help: `Revert the most recent store transaction
 
 The store is returned to the generation before that transaction, with the
 packages taken from the download cache (as 'lpm rollback' does). Repeated
 undos walk further back; transactions already undone and undos themselves
 are skipped. Host programs and native packages are not reverted.`,
-		run: cmdUndo})
+		Run: cmdUndo})
 	store.OnTransaction(func(s *store.Store, tx *store.Tx) {
 		e := histEntry{Tx: *tx, Cmd: cmdLine()}
 		if tx.Op == "undo" && tx.Err == "" {
@@ -400,7 +400,7 @@ func cmdUndo(a *App) error {
 		return nil
 	}
 	if !ui.Confirm("Proceed?") {
-		return &exitError{code: 1}
+		return &ExitError{Code: 1}
 	}
 	undoing = e.ID
 	return a.applyRollback(st, plan, "undo")

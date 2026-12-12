@@ -103,6 +103,14 @@ func (f *Flags) Int(def int, names ...string) int {
 	return def
 }
 
+// RegisterValueFlags names options that take a value (--keep N) for every
+// command; a command lists in Switches those that are plain switches there.
+func RegisterValueFlags(names ...string) {
+	for _, n := range names {
+		valueFlags[n] = true
+	}
+}
+
 // options that take a value
 var valueFlags = map[string]bool{
 	"s": true, "source": true, "limit": true, "to": true, "as": true, "runtime": true, "arch": true,
@@ -164,64 +172,78 @@ func parseFlags(args []string, stopAtFirst bool, switches ...string) (*Flags, er
 	return f, nil
 }
 
-type command struct {
-	name    string
-	aliases []string
-	args    string
-	help    string
-	lock    bool
-	stop    bool // stop option parsing at first positional
-	// switches: options that are plain switches here though another
+// Command is an lpm command. Packages with more commands (kernelcmd,
+// lfscmd) register theirs with Register from an init function.
+type Command struct {
+	Name    string
+	Aliases []string
+	Args    string
+	Help    string
+	Lock    bool // take lpm's state lock before running
+	Stop    bool // stop option parsing at first positional
+	// Switches: options that are plain switches here though another
 	// command registered them as taking a value (x --keep vs gc --keep N)
-	switches []string
-	run      func(a *App) error
-	// dry says what -n/--dry-run means for the command; drySub per
+	Switches []string
+	Run      func(a *App) error
+	// Dry says what -n/--dry-run means for the command; DrySub per
 	// subcommand (the first positional argument; "" is none, and one it does
-	// not name gets dry); dryFor, when set, decides per invocation instead.
+	// not name gets Dry); DryFor, when set, decides per invocation instead.
 	// A command that declares nothing refuses -n: none ignores it by accident.
-	dry    dryMode
-	drySub map[string]dryMode
-	dryFor func(f *Flags) dryMode
+	Dry    DryMode
+	DrySub map[string]DryMode
+	DryFor func(f *Flags) DryMode
 }
 
-// dryMode is what -n/--dry-run means for a command or one of its subcommands.
-type dryMode int
+// command is the name the files of this package use.
+type command = Command
+
+// DryMode is what -n/--dry-run means for a command or one of its subcommands.
+type DryMode int
 
 const (
-	// dryRefused: the command changes things and has no dry run; -n is an
+	// DryRefused: the command changes things and has no dry run; -n is an
 	// error before anything happens (the zero value: the safe default)
-	dryRefused dryMode = iota
-	// dryRun: with -n the command shows what it would do and changes nothing
-	dryRun
-	// readOnly: the command never changes the system (caches and an output
+	DryRefused DryMode = iota
+	// DryRun: with -n the command shows what it would do and changes nothing
+	DryRun
+	// ReadOnly: the command never changes the system (caches and an output
 	// file named with -o aside), so -n changes nothing either
-	readOnly
+	ReadOnly
 )
 
-func (m dryMode) String() string {
+// the names the files of this package use
+type dryMode = DryMode
+
+const (
+	dryRefused = DryRefused
+	dryRun     = DryRun
+	readOnly   = ReadOnly
+)
+
+func (m DryMode) String() string {
 	return [...]string{"refused", "dry-run", "read-only"}[m]
 }
 
 // dryModeFor is the dry mode of an invocation of c.
 func (c *command) dryModeFor(f *Flags) dryMode {
-	if c.dryFor != nil {
-		return c.dryFor(f)
+	if c.DryFor != nil {
+		return c.DryFor(f)
 	}
-	if c.drySub != nil {
+	if c.DrySub != nil {
 		sub := ""
 		if len(f.Pos) > 0 {
 			sub = f.Pos[0]
 		}
-		if m, ok := c.drySub[sub]; ok {
+		if m, ok := c.DrySub[sub]; ok {
 			return m
 		}
 	}
-	return c.dry
+	return c.Dry
 }
 
-// unless returns a dryFor that is m, or dryRefused when one of the options
+// Unless returns a DryFor that is m, or dryRefused when one of the options
 // is given (doctor --fix, self-update without --check …).
-func unless(m dryMode, opts ...string) func(*Flags) dryMode {
+func Unless(m DryMode, opts ...string) func(*Flags) DryMode {
 	return func(f *Flags) dryMode {
 		if f.Bool(opts...) || f.Value(opts...) != "" {
 			return dryRefused
@@ -230,19 +252,34 @@ func unless(m dryMode, opts ...string) func(*Flags) dryMode {
 	}
 }
 
-// dry reports whether this run is a dry run (-n, --dry-run).
-func (a *App) dry() bool { return a.Opts.Bool("dry-run", "n") }
+// Dry reports whether this run is a dry run (-n, --dry-run).
+func (a *App) Dry() bool { return a.Opts.Bool("dry-run", "n") }
+
+func (a *App) dry() bool { return a.Dry() }
 
 var commands []*command
 
-func register(c *command) { commands = append(commands, c) }
+// Register adds a command; a name or alias registered twice panics.
+func Register(c *Command) {
+	if findCommand(c.Name) != nil {
+		panic("lpm: command " + c.Name + " registered twice")
+	}
+	for _, al := range c.Aliases {
+		if findCommand(al) != nil {
+			panic("lpm: command alias " + al + " registered twice")
+		}
+	}
+	commands = append(commands, c)
+}
+
+func register(c *command) { Register(c) }
 
 func findCommand(name string) *command {
 	for _, c := range commands {
-		if c.name == name {
+		if c.Name == name {
 			return c
 		}
-		for _, al := range c.aliases {
+		for _, al := range c.Aliases {
 			if al == name {
 				return c
 			}
@@ -269,7 +306,7 @@ func Main(args []string) int {
 	if name == "-h" || name == "--help" || name == "help" {
 		if len(args) > 1 {
 			if c := findCommand(args[1]); c != nil {
-				fmt.Printf("usage: lpm %s %s\n\n%s\n", c.name, c.args, c.help)
+				fmt.Printf("usage: lpm %s %s\n\n%s\n", c.Name, c.Args, c.Help)
 				return 0
 			}
 		}
@@ -283,18 +320,18 @@ func Main(args []string) int {
 	if c == nil {
 		return runPlugin(name, args[1:]) // lpm-<name> on PATH
 	}
-	fl, err := parseFlags(args[1:], c.stop, c.switches...)
+	fl, err := parseFlags(args[1:], c.Stop, c.Switches...)
 	if err != nil {
 		ui.Error("%v", err)
 		return 2
 	}
 	if fl.Bool("h", "help") {
-		fmt.Printf("usage: lpm %s %s\n\n%s\n", c.name, c.args, c.help)
+		fmt.Printf("usage: lpm %s %s\n\n%s\n", c.Name, c.Args, c.Help)
 		return 0
 	}
 	if fl.Bool("dry-run", "n") && c.dryModeFor(fl) == dryRefused {
-		what := c.name
-		if len(fl.Pos) > 0 && (c.dryFor != nil || c.drySub != nil) {
+		what := c.Name
+		if len(fl.Pos) > 0 && (c.DryFor != nil || c.DrySub != nil) {
 			what += " " + fl.Pos[0]
 		}
 		ui.Error("lpm %s has no dry run (-n): it would change things, so nothing was done", what)
@@ -306,7 +343,7 @@ func Main(args []string) int {
 		return 1
 	}
 	defer app.close()
-	if c.lock {
+	if c.Lock {
 		if _, err := app.lockState(); err != nil {
 			if errors.Is(err, context.Canceled) {
 				ui.Error("interrupted")
@@ -316,10 +353,10 @@ func Main(args []string) int {
 			return 1
 		}
 	}
-	if err := c.run(app); err != nil {
-		var ee *exitError
+	if err := c.Run(app); err != nil {
+		var ee *ExitError
 		if errors.As(err, &ee) {
-			return ee.code
+			return ee.Code
 		}
 		if errors.Is(err, context.Canceled) {
 			ui.Error("interrupted")
@@ -331,9 +368,11 @@ func Main(args []string) int {
 	return 0
 }
 
-type exitError struct{ code int }
+// ExitError ends lpm with Code without printing an error (a check that
+// found problems: lpm kernel check, lpm recipes audit).
+type ExitError struct{ Code int }
 
-func (e *exitError) Error() string { return fmt.Sprintf("exit status %d", e.code) }
+func (e *ExitError) Error() string { return fmt.Sprintf("exit status %d", e.Code) }
 
 func newApp(fl *Flags) (*App, error) {
 	cfg, err := config.Load()
@@ -415,7 +454,7 @@ func (a *App) nativeRunner() (*native.Runner, error) {
 		return nil, fmt.Errorf("no native package manager detected (%s)", d.Reason)
 	}
 	return &native.Runner{M: d.Manager, Escalate: a.Cfg.Settings.Escalate, Yes: ui.Yes, DryRun: a.dry(),
-		Before: func(action string) { showSnapshot(a.Snapshots().Before("native-" + action)) }}, nil
+		Before: func(action string) { ShowSnapshot(a.Snapshots().Before("native-" + action)) }}, nil
 }
 
 // Index loads the cached index of a source.
@@ -542,11 +581,11 @@ usage: lpm <command> [options] [args]
 	sorted := append([]*command{}, commands...)
 	sort.SliceStable(sorted, func(i, j int) bool { return false })
 	for _, c := range sorted {
-		if strings.HasPrefix(c.name, "__") {
+		if strings.HasPrefix(c.Name, "__") {
 			continue
 		}
-		first, _, _ := strings.Cut(c.help, "\n")
-		fmt.Printf("  %-12s %s\n", c.name, first)
+		first, _, _ := strings.Cut(c.Help, "\n")
+		fmt.Printf("  %-12s %s\n", c.Name, first)
 	}
 	fmt.Print(`
 Package specs: name | source:name | name=1.2 | source:name>=1.2 | native:name

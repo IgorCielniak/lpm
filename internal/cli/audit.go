@@ -19,15 +19,15 @@ import (
 )
 
 func init() {
-	register(&command{name: "sbom", dry: readOnly, args: "[source...] [--format spdx|cyclonedx] [-o FILE]",
-		help: "Write a software bill of materials of installed packages\n\nSPDX 2.3 (default) or CycloneDX 1.5 JSON with name, version, supplier, license and package URL\n(pkg:deb/debian/…, pkg:apk/alpine/…, pkg:rpm/fedora/…, pkg:alpm/arch/…) of every package in the\ngiven stores (default: all stores, plus installed GitHub programs). -o writes to a file.",
-		run:  cmdSBOM})
-	register(&command{name: "audit", dry: readOnly, args: "[source...] [--json] [--fixable]",
-		help: "Check installed packages for known vulnerabilities (OSV.dev)\n\nCovers Debian, Ubuntu, Alpine and openSUSE stores; other distributions are reported as not covered.\nShows vulnerability ids, summaries and the fixed version, and whether the synced index already has\nthe fix (then `lpm upgrade` installs it). --fixable shows only vulnerabilities with a fix.\nExits with status 1 when vulnerabilities are found.",
-		run:  cmdAudit})
-	register(&command{name: "licenses", dry: readOnly, args: "[source...] [--json]",
-		help: "List the licenses of installed packages, with a count per license\n\nLicenses come from the package index; for Debian/Ubuntu packages from their machine-readable\n/usr/share/doc/<pkg>/copyright files.",
-		run:  cmdLicenses})
+	register(&command{Name: "sbom", Dry: readOnly, Args: "[source...] [--format spdx|cyclonedx] [-o FILE]",
+		Help: "Write a software bill of materials of installed packages\n\nSPDX 2.3 (default) or CycloneDX 1.5 JSON with name, version, supplier, license and package URL\n(pkg:deb/debian/…, pkg:apk/alpine/…, pkg:rpm/fedora/…, pkg:alpm/arch/…) of every package in the\ngiven stores (default: all stores, plus installed GitHub programs). -o writes to a file.",
+		Run:  cmdSBOM})
+	register(&command{Name: "audit", Dry: readOnly, Args: "[source...] [--json] [--fixable]",
+		Help: "Check installed packages for known vulnerabilities (OSV.dev)\n\nCovers Debian, Ubuntu, Alpine and openSUSE stores; other distributions are reported as not covered.\nShows vulnerability ids, summaries and the fixed version, and whether the synced index already has\nthe fix (then `lpm upgrade` installs it). --fixable shows only vulnerabilities with a fix.\nExits with status 1 when vulnerabilities are found.",
+		Run:  cmdAudit})
+	register(&command{Name: "licenses", Dry: readOnly, Args: "[source...] [--json]",
+		Help: "List the licenses of installed packages, with a count per license\n\nLicenses come from the package index; for Debian/Ubuntu packages from their machine-readable\n/usr/share/doc/<pkg>/copyright files.",
+		Run:  cmdLicenses})
 	valueFlags["format"] = true
 	valueFlags["o"] = true
 	valueFlags["output"] = true
@@ -390,7 +390,7 @@ func cmdAudit(a *App) error {
 		printAudit(report, total, fixable)
 	}
 	if total > 0 {
-		return &exitError{code: 1}
+		return &ExitError{Code: 1}
 	}
 	return nil
 }

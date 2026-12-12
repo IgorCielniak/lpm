@@ -14,8 +14,8 @@ import (
 )
 
 func init() {
-	register(&command{name: "alias", lock: true, args: "[<name> <source:command | command>] [--force]",
-		help: `Export a store command under another name
+	register(&command{Name: "alias", Lock: true, Args: "[<name> <source:command | command>] [--force]",
+		Help: `Export a store command under another name
 
   lpm alias python3.12 alpine:python3
   lpm alias py2 debian:python2.7
@@ -25,9 +25,9 @@ func init() {
 The alias works in every export mode (shim, symlink, alias) and goes away with its package.
 An existing export, a file lpm did not create or (without --force) a host command of the
 same name is never replaced. Remove an alias with lpm unalias.`,
-		run: cmdAlias})
-	register(&command{name: "unalias", lock: true, args: "<name>...",
-		help: "Remove command aliases created with lpm alias", run: cmdUnalias})
+		Run: cmdAlias})
+	register(&command{Name: "unalias", Lock: true, Args: "<name>...",
+		Help: "Remove command aliases created with lpm alias", Run: cmdUnalias})
 }
 
 func cmdAlias(a *App) error {

@@ -21,9 +21,9 @@ import (
 )
 
 func init() {
-	register(&command{name: "install", dry: dryRun, aliases: []string{"i", "add"}, lock: true,
-		args: "<package...> [--native|--foreign] [-s source] [--no-scripts] [--no-export] [--download-only] [-n] [-y]",
-		help: `Install packages, release binaries or source builds
+	register(&command{Name: "install", Dry: dryRun, Aliases: []string{"i", "add"}, Lock: true,
+		Args: "<package...> [--native|--foreign] [-s source] [--no-scripts] [--no-export] [--download-only] [-n] [-y]",
+		Help: `Install packages, release binaries or source builds
 
   lpm install htop arch:neovim native:nvidia-dkms
   lpm install github:BurntSushi/ripgrep     prebuilt release binary (else a source build)
@@ -44,7 +44,7 @@ Use source:name to pick a source, native:name to force the host manager.
 
 AUR, Flatpak and AppImage installs are documented in docs/features/aur-flatpak-appimage.md;
 --as NAME exports a Flatpak or AppImage under another command name.`,
-		run: cmdInstall})
+		Run: cmdInstall})
 }
 
 // Spec is a parsed package argument.
@@ -441,7 +441,7 @@ func cmdInstall(a *App) error {
 		return nil
 	}
 	if !ui.Confirm("Proceed?") {
-		return &exitError{code: 1}
+		return &ExitError{Code: 1}
 	}
 
 	opts := store.ApplyOpts{NoScripts: a.Opts.Bool("no-scripts"), DownloadOnly: a.Opts.Bool("download-only"),

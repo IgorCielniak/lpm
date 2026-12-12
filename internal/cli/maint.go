@@ -18,41 +18,41 @@ import (
 )
 
 func init() {
-	register(&command{name: "verify", dry: readOnly, args: "[source | source:package | package]... [-s source]",
-		help: `Check that installed files are present and of the right type
+	register(&command{Name: "verify", Dry: readOnly, Args: "[source | source:package | package]... [-s source]",
+		Help: `Check that installed files are present and of the right type
 
 Every file and directory recorded for the packages must exist in the store
 (directories as directories). Symlinks whose target is missing inside the
 store are listed as warnings. Exits 1 when files are missing.`,
-		run: cmdVerify})
-	register(&command{name: "check", dry: readOnly, args: "[source...]",
-		help: `Check dependency consistency of stores
+		Run: cmdVerify})
+	register(&command{Name: "check", Dry: readOnly, Args: "[source...]",
+		Help: `Check dependency consistency of stores
 
 Reports installed packages whose dependencies no installed package satisfies
 (by name, version constraint, virtual provides or file), and installed
 packages that conflict with each other. Exits 1 on problems.`,
-		run: cmdCheck})
-	register(&command{name: "gc", dry: dryRun, lock: true, args: "[--keep N] [-s source] [-n]",
-		help: `Prune old generations and unreferenced cached packages
+		Run: cmdCheck})
+	register(&command{Name: "gc", Dry: dryRun, Lock: true, Args: "[--keep N] [-s source] [-n]",
+		Help: `Prune old generations and unreferenced cached packages
 
 Keeps the newest N generation snapshots of every store (default 10, the
 current one always) and deletes cached package files that neither the
 current state nor a kept generation refers to. Rollback and undo work as far
 back as the kept generations.`,
-		run: cmdGC})
-	register(&command{name: "mark", lock: true, args: "<package...> --explicit|--dep",
-		help: `Change why a package is installed
+		Run: cmdGC})
+	register(&command{Name: "mark", Lock: true, Args: "<package...> --explicit|--dep",
+		Help: `Change why a package is installed
 
 --explicit makes it a package you asked for (autoremove keeps it); --dep makes
 it a dependency that autoremove deletes once nothing needs it.`,
-		run: cmdMark})
-	register(&command{name: "reinstall", dry: dryRun, lock: true, args: "<package...> [--no-scripts] [-n] [-y]",
-		help: `Extract installed packages again at the same version
+		Run: cmdMark})
+	register(&command{Name: "reinstall", Dry: dryRun, Lock: true, Args: "<package...> [--no-scripts] [-n] [-y]",
+		Help: `Extract installed packages again at the same version
 
 The package files come from the cache or are downloaded again; maintainer
 scripts run as for an upgrade to the same version. Modified config files are
 kept (the packaged copy is saved as .lpmnew).`,
-		run: cmdReinstall})
+		Run: cmdReinstall})
 	valueFlags["keep"] = true
 }
 
@@ -227,7 +227,7 @@ func cmdVerify(a *App) error {
 	} else {
 		ui.Info("restore them with `lpm reinstall %s`", strings.Join(specs, " "))
 	}
-	return &exitError{code: 1}
+	return &ExitError{Code: 1}
 }
 
 func cmdCheck(a *App) error {
@@ -264,7 +264,7 @@ func cmdCheck(a *App) error {
 	}
 	if problems > 0 {
 		ui.Info("%s in %s; `lpm install SOURCE:PKG` adds a missing dependency, `lpm upgrade SOURCE` re-resolves the store", nOf(problems, "problem"), nOf(len(stores), "store"))
-		return &exitError{code: 1}
+		return &ExitError{Code: 1}
 	}
 	ui.Info("%s consistent", nOf(len(stores), "store"))
 	return nil
@@ -488,7 +488,7 @@ func cmdReinstall(a *App) error {
 		return nil
 	}
 	if !ui.Confirm("Proceed?") {
-		return &exitError{code: 1}
+		return &ExitError{Code: 1}
 	}
 	o := store.ApplyOpts{NoScripts: a.Opts.Bool("no-scripts"), Parallel: a.Cfg.Settings.Parallel, Progress: !ui.Quiet, Op: "reinstall"}
 	for _, t := range txs {

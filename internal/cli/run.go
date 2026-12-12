@@ -15,17 +15,17 @@ import (
 )
 
 func init() {
-	register(&command{name: "run", stop: true, args: "<source:command | command> [args...]",
-		help: "Run a command from a store\n\nWithout a source prefix the command is looked up in every store.\nOptions must come before the command: lpm run --runtime proot arch:htop",
-		run:  cmdRun})
-	register(&command{name: "shell", aliases: []string{"enter", "sh"}, args: "<source> [--root]",
-		help: "Open an interactive shell inside a store (--root: fake root, for debugging)", run: cmdShell})
-	register(&command{name: "__exec", stop: true, args: "<source> <command> [args...]",
-		help: "internal: entry point used by shims", run: cmdExec})
-	register(&command{name: "export", lock: true, args: "<package...> [--force]",
-		help: "Create command shims and desktop entries for installed packages", run: cmdExport})
-	register(&command{name: "unexport", lock: true, args: "<package...>",
-		help: "Remove command shims and desktop entries of packages", run: cmdUnexport})
+	register(&command{Name: "run", Stop: true, Args: "<source:command | command> [args...]",
+		Help: "Run a command from a store\n\nWithout a source prefix the command is looked up in every store.\nOptions must come before the command: lpm run --runtime proot arch:htop",
+		Run:  cmdRun})
+	register(&command{Name: "shell", Aliases: []string{"enter", "sh"}, Args: "<source> [--root]",
+		Help: "Open an interactive shell inside a store (--root: fake root, for debugging)", Run: cmdShell})
+	register(&command{Name: "__exec", Stop: true, Args: "<source> <command> [args...]",
+		Help: "internal: entry point used by shims", Run: cmdExec})
+	register(&command{Name: "export", Lock: true, Args: "<package...> [--force]",
+		Help: "Create command shims and desktop entries for installed packages", Run: cmdExport})
+	register(&command{Name: "unexport", Lock: true, Args: "<package...>",
+		Help: "Remove command shims and desktop entries of packages", Run: cmdUnexport})
 }
 
 func (a *App) runtimeFor(s *config.Source) (runtime.Kind, error) {
@@ -60,7 +60,7 @@ func (a *App) execIn(s *config.Source, argv []string, asRoot bool) error {
 		return err
 	}
 	if code != 0 {
-		return &exitError{code: code}
+		return &ExitError{Code: code}
 	}
 	return nil
 }

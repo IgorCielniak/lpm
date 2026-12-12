@@ -34,9 +34,9 @@ import (
 )
 
 func init() {
-	register(&command{name: "build", dryFor: unless(dryRun, "override"),
-		args: "<github:owner/repo[@ref] | gitlab:… | codeberg:… | git+URL[@ref] | ./dir | gentoo:CAT/PN[@VER] | recipe:NAME> [--in SOURCE] [--native [--no-install] [--rebuild]] [--with pkg,…] [--keep-build] [--override] [-y]",
-		help: `Build software from source inside a store
+	register(&command{Name: "build", DryFor: Unless(dryRun, "override"),
+		Args: "<github:owner/repo[@ref] | gitlab:… | codeberg:… | git+URL[@ref] | ./dir | gentoo:CAT/PN[@VER] | recipe:NAME> [--in SOURCE] [--native [--no-install] [--rebuild]] [--with pkg,…] [--keep-build] [--override] [-y]",
+		Help: `Build software from source inside a store
 
 The build system and language are detected (Cargo, Go, Meson, CMake, Autotools,
 Make, Python, Node, Zig). The toolchain and the libraries named in the build files
@@ -106,7 +106,7 @@ twice at once fails at once.
 
 'lpm install github:owner/repo' prefers a prebuilt release binary and falls back
 to a build; 'lpm build' always builds.`,
-		run: func(a *App) error {
+		Run: func(a *App) error {
 			if a.Opts.Bool("override") {
 				return cmdBuildOverride(a)
 			}
@@ -233,7 +233,7 @@ func (a *App) installProgram(r *forge.Ref, info *forge.Repo, rel *forge.Release,
 		return nil
 	}
 	if !ui.Confirm("Install?") {
-		return &exitError{code: 1}
+		return &ExitError{Code: 1}
 	}
 	dl := filepath.Join(a.Cfg.Paths.PkgCacheDir(), "programs", r.Host, r.Owner, r.Repo, asset.Name)
 	if _, err := a.Env.Fetch.Fetch(a.Ctx, []string{asset.URL}, dl, fetch.Opts{Checksum: asset.Digest, Size: asset.Size, Label: asset.Name}); err != nil {
@@ -652,7 +652,7 @@ func (a *App) buildFromSource(r *forge.Ref, info *forge.Repo, rel *forge.Release
 	}
 	if !ui.Confirm(question) {
 		os.RemoveAll(hostWork)
-		return &exitError{code: 1}
+		return &ExitError{Code: 1}
 	}
 	if err := a.ensureStorePackages(st, ix, tools, libs); err != nil {
 		return err

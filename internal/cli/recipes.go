@@ -6,12 +6,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
 	"github.com/IgorCielniak/lpm/internal/build"
 	"github.com/IgorCielniak/lpm/internal/fetch"
 	"github.com/IgorCielniak/lpm/internal/forge"
+	"github.com/IgorCielniak/lpm/internal/fsx"
 	"github.com/IgorCielniak/lpm/internal/recipe"
 	"github.com/IgorCielniak/lpm/internal/ui"
 )
@@ -20,8 +22,8 @@ import (
 // that lpm build recipe:NAME rebuilds it after the source tree is gone.
 
 func init() {
-	register(&command{name: "recipes", dry: readOnly, drySub: map[string]dryMode{"bump": dryRun, "new": dryRun, "audit": dryRun}, args: "[list] | show NAME | check [NAME...] | bump NAME [VERSION] [--unverified] [-n] | new NAME URL | audit [NAME...] [--apply]",
-		help: "Machine recipes: how this machine builds a package, kept for rebuilding it later\n\n" +
+	register(&command{Name: "recipes", Dry: readOnly, DrySub: map[string]dryMode{"bump": dryRun, "new": dryRun, "audit": dryRun}, Args: "[list] | show NAME | check [NAME...] | bump NAME [VERSION] [--unverified] [-n] | new NAME URL | audit [NAME...] [--apply]",
+		Help: "Machine recipes: how this machine builds a package, kept for rebuilding it later\n\n" +
 			"A recipe lives in <config>/recipes/NAME (/etc/lpm/recipes/NAME for root): recipe.toml\n" +
 			"says where the source comes from (an archive with its sha256 and an optional local\n" +
 			"copy, or a git commit) and what this machine changes in it (patches, files, extra\n" +
@@ -87,7 +89,7 @@ func init() {
 			"                        and is checked with sqv: a key with another fingerprint fails\n" +
 			"Without checksums or signature, bump refuses unless --unverified (you checked the\n" +
 			"download yourself). On any failure the download is deleted and the recipe is kept.",
-		run: cmdRecipes})
+		Run: cmdRecipes})
 }
 
 func (a *App) recipeRoot() string { return filepath.Join(a.Cfg.Paths.Config, "recipes") }
@@ -236,7 +238,7 @@ func (a *App) recipeSources(r *forge.Ref, work, srcDir string) error {
 		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 			return err
 		}
-		if err := copyFile(src, dst); err != nil {
+		if err := fsx.CopyFile(src, dst); err != nil {
 			return err
 		}
 		if fi, err := os.Stat(src); err == nil {
@@ -339,7 +341,7 @@ func cmdRecipes(a *App) error {
 		}
 		found := map[string]bool{}
 		for _, r := range recs {
-			if len(args) > 0 && !contains(args, r.Name) {
+			if len(args) > 0 && !slices.Contains(args, r.Name) {
 				continue
 			}
 			found[r.Name] = true
@@ -352,20 +354,20 @@ func cmdRecipes(a *App) error {
 			if len(probs) > 0 {
 				bad++
 				for _, p := range probs {
-					fmt.Printf("%s %s: %s\n", mark(false), r.Name, p)
+					fmt.Printf("%s %s: %s\n", ui.Mark(false), r.Name, p)
 				}
 			} else {
-				fmt.Printf("%s %s %s\n", mark(true), r.Name, r.Version)
+				fmt.Printf("%s %s %s\n", ui.Mark(true), r.Name, r.Version)
 			}
 		}
 		for _, n := range args {
 			if !found[n] {
 				bad++
-				fmt.Printf("%s %s: no recipe (looked in %s)\n", mark(false), n, strings.Join(roots, ", "))
+				fmt.Printf("%s %s: no recipe (looked in %s)\n", ui.Mark(false), n, strings.Join(roots, ", "))
 			}
 		}
 		if bad > 0 {
-			return &exitError{code: 1}
+			return &ExitError{Code: 1}
 		}
 		return nil
 	}

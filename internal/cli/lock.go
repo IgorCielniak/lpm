@@ -19,22 +19,22 @@ import (
 )
 
 func init() {
-	register(&command{name: "freeze", dry: readOnly, args: "[-o lpm.lock] [-s source]",
-		help: `Write a lockfile of explicitly installed packages and programs
+	register(&command{Name: "freeze", Dry: readOnly, Args: "[-o lpm.lock] [-s source]",
+		Help: `Write a lockfile of explicitly installed packages and programs
 
 The lockfile (JSON) lists, per store, the source with its backend, flavor and
 suite and the explicitly installed packages with exact versions, plus host
 programs with their release tags and holds. It goes to stdout without -o.
 Recreate the set elsewhere with 'lpm restore'.`,
-		run: cmdFreeze})
-	register(&command{name: "restore", dry: dryRun, lock: true, args: "<lockfile> [-n] [-y]",
-		help: `Install everything listed in a lockfile
+		Run: cmdFreeze})
+	register(&command{Name: "restore", Dry: dryRun, Lock: true, Args: "<lockfile> [-n] [-y]",
+		Help: `Install everything listed in a lockfile
 
 Each package is requested at its locked version; when the repository no
 longer has that version the newest one is installed instead (with a
 warning). Programs are reinstalled at their locked release tag and holds are
 set again. Packages installed but not in the lockfile are left alone.`,
-		run: cmdRestore})
+		Run: cmdRestore})
 	valueFlags["o"] = true
 	valueFlags["output"] = true
 }
@@ -369,7 +369,7 @@ func cmdRestore(a *App) error {
 		ui.Warn("%s", p)
 	}
 	if len(problems) > 0 {
-		return &exitError{code: 1}
+		return &ExitError{Code: 1}
 	}
 	return nil
 }

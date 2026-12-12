@@ -7,13 +7,13 @@ import (
 )
 
 func init() {
-	register(&command{name: "reconfigure", lock: true, args: "<package...>",
-		help: `Run a package's configuration step
+	register(&command{Name: "reconfigure", Lock: true, Args: "<package...>",
+		Help: `Run a package's configuration step
 
 For Gentoo packages this is the ebuild's pkg_config (what 'emerge --config' runs),
 e.g. setting up the database of dev-db/mariadb. It runs as root in the store's
 sandbox with the terminal attached, since it may ask questions.`,
-		run: cmdReconfigure})
+		Run: cmdReconfigure})
 }
 
 func cmdReconfigure(a *App) error {
@@ -34,7 +34,7 @@ func cmdReconfigure(a *App) error {
 			return fmt.Errorf("%s has no configuration step", pk.name)
 		}
 		if code != 0 {
-			return &exitError{code: code}
+			return &ExitError{Code: code}
 		}
 	}
 	return nil
