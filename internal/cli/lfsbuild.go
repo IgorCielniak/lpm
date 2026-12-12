@@ -646,6 +646,7 @@ func (a *App) buildOnLFS(r *forge.Ref, info *forge.Repo, rel *forge.Release) err
 		cleanup()
 	}
 	ui.Info("built %s %s in %s → %s", r.Key(), version, time.Since(start).Round(time.Second), prefix)
+	a.brokenByInstall = warnMissingLibs(l)
 	return nil
 }
 

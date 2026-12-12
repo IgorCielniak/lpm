@@ -48,6 +48,9 @@ type Layout struct {
 	System        string
 	PixbufLoaders string
 	GIOModules    string
+	// LibDirs replaces the dynamic loader's search directories in the library
+	// check (tests; nil = /usr/local/lib, /etc/ld.so.conf and the defaults).
+	LibDirs []string
 
 	Hooks Hooks
 }
@@ -877,7 +880,7 @@ func (l *Layout) Owner(p string) (name string, script bool, err error) {
 
 // Problem is one inconsistency found by Check.
 type Problem struct {
-	Kind   string // broken, not-linked, missing-link
+	Kind   string // broken, not-linked, missing-link, missing-lib
 	Path   string
 	Detail string
 }
@@ -888,6 +891,8 @@ func (p Problem) String() string {
 		return fmt.Sprintf("broken: %s -> %s", p.Path, p.Detail)
 	case "not-linked":
 		return fmt.Sprintf("not linked: %s (lpm opt link %s)", p.Path, p.Path)
+	case "missing-lib":
+		return fmt.Sprintf("missing library: %s needs %s", p.Path, p.Detail)
 	default:
 		return fmt.Sprintf("missing link: %s (%s)", p.Path, p.Detail)
 	}
@@ -944,6 +949,13 @@ func (l *Layout) Check() ([]Problem, error) {
 				probs = append(probs, Problem{"missing-link", t, filepath.Base(r)})
 			}
 		}
+	}
+	missing, err := l.MissingLibs()
+	if err != nil {
+		return probs, err
+	}
+	for _, m := range missing {
+		probs = append(probs, Problem{"missing-lib", m.File, m.Lib})
 	}
 	return probs, nil
 }

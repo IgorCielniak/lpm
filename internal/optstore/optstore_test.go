@@ -3,6 +3,7 @@ package optstore
 import (
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -614,5 +615,67 @@ func TestOldVersions(t *testing.T) {
 		if err != nil || strings.Join(got, " ") != want {
 			t.Errorf("keep %d: %v %v, want %q", keep, got, err, want)
 		}
+	}
+}
+
+// TestMissingLibs: a program of one package needs a library of another (linked
+// into /usr/local/lib); unlinking that package leaves the program without it,
+// which the library check and Check report. A program that brings its own
+// library in its package (Firefox) is fine without an rpath.
+func TestMissingLibs(t *testing.T) {
+	if _, err := exec.LookPath("cc"); err != nil {
+		t.Skip("needs cc")
+	}
+	l, _ := newLayout(t)
+	l.LibDirs = []string{l.Local + "/lib", "/usr/lib64", "/usr/lib", "/lib64", "/lib"}
+	tmp := t.TempDir()
+	cc := func(args ...string) {
+		t.Helper()
+		if out, err := exec.Command("cc", args...).CombinedOutput(); err != nil {
+			t.Fatalf("cc %v: %v\n%s", args, err, out)
+		}
+	}
+	os.WriteFile(filepath.Join(tmp, "foo.c"), []byte("int foo(void){return 1;}\n"), 0o644)
+	os.WriteFile(filepath.Join(tmp, "main.c"), []byte("int foo(void);\nint main(void){return foo();}\n"), 0o644)
+	cc("-shared", "-fPIC", "-Wl,-soname,libfoo.so.1", "-o", filepath.Join(tmp, "libfoo.so.1"), filepath.Join(tmp, "foo.c"))
+	cc("-o", filepath.Join(tmp, "prog"), filepath.Join(tmp, "main.c"), filepath.Join(tmp, "libfoo.so.1"))
+	copyTo := func(src, dst string) {
+		b, _ := os.ReadFile(src)
+		os.MkdirAll(filepath.Dir(dst), 0o755)
+		os.WriteFile(dst, b, 0o755)
+	}
+	// libfoo in package lib, prog in package app, and a bundled app with its own copy
+	da := version(t, l, "lib", "1.0")
+	copyTo(filepath.Join(tmp, "libfoo.so.1"), filepath.Join(da, "lib/libfoo.so.1"))
+	db := version(t, l, "app", "1.0")
+	copyTo(filepath.Join(tmp, "prog"), filepath.Join(db, "bin/prog"))
+	dc := version(t, l, "bundled", "1.0")
+	copyTo(filepath.Join(tmp, "prog"), filepath.Join(dc, "bin/bundled"))
+	copyTo(filepath.Join(tmp, "libfoo.so.1"), filepath.Join(dc, "lib/bundled/libfoo.so.1"))
+	for _, n := range []string{"lib", "app"} {
+		if _, err := l.Link(n); err != nil {
+			t.Fatal(err)
+		}
+	}
+	l.setCurrent("bundled", "1.0")
+	if ms, err := l.MissingLibs(); err != nil || len(ms) != 0 {
+		t.Fatalf("missing before: %v %v", ms, err)
+	}
+	if _, err := l.Unlink("lib"); err != nil {
+		t.Fatal(err)
+	}
+	ms, err := l.MissingLibs()
+	if err != nil || len(ms) != 1 || ms[0].Package != "app" || ms[0].Lib != "libfoo.so.1" {
+		t.Fatalf("missing after unlink: %+v %v", ms, err)
+	}
+	probs, _ := l.Check()
+	found := false
+	for _, p := range probs {
+		if p.Kind == "missing-lib" && strings.HasSuffix(p.Path, "bin/prog") {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("Check: %v", probs)
 	}
 }

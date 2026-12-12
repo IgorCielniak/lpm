@@ -1,0 +1,200 @@
+package optstore
+
+import (
+	"bufio"
+	"debug/elf"
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+)
+
+// The library check: every ELF file of the packages' current versions must
+// find the shared libraries it needs (DT_NEEDED) the way the dynamic loader
+// would: in its RPATH/RUNPATH ($ORIGIN expanded), in the system's library
+// directories (/etc/ld.so.conf and the defaults), or, for programs that bring
+// their own libraries (Firefox), in a library directory of the same package.
+// An upgrade that renames a library (libplacebo.so.360 -> .387) shows up here
+// before a program that still needs the old one fails to start.
+
+// MissingLib is one library an ELF file needs and does not find.
+type MissingLib struct {
+	Package string // NAME of /opt/NAME
+	File    string // the ELF file
+	Lib     string // the DT_NEEDED name
+}
+
+// MissingLibs checks the current versions of the named packages (all when
+// none are given; scripts are skipped).
+func (l *Layout) MissingLibs(names ...string) ([]MissingLib, error) {
+	if len(names) == 0 {
+		pkgs, err := l.List()
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return nil, err
+		}
+		for _, p := range pkgs {
+			if !p.Script {
+				names = append(names, p.Name)
+			}
+		}
+	}
+	sysDirs := l.libDirs()
+	var out []MissingLib
+	for _, name := range names {
+		root, err := filepath.EvalSymlinks(filepath.Join(l.Opt, name, "current"))
+		if err != nil {
+			continue // no current version: nothing that runs
+		}
+		var elfs []string
+		own := map[string]bool{} // directories of this package with shared libraries
+		filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+			if err != nil || !d.Type().IsRegular() {
+				return nil
+			}
+			// only programs (executable) and shared libraries (.so in the name) can need
+			// libraries: opening every header, source and icon is what makes this slow
+			if !strings.Contains(d.Name(), ".so") {
+				fi, err := d.Info()
+				if err != nil || fi.Mode()&0o111 == 0 {
+					return nil
+				}
+			}
+			if isELF(p) {
+				elfs = append(elfs, p)
+				if strings.Contains(d.Name(), ".so") {
+					own[filepath.Dir(p)] = true
+				}
+			}
+			return nil
+		})
+		var ownDirs []string
+		for d := range own {
+			ownDirs = append(ownDirs, d)
+		}
+		sort.Strings(ownDirs)
+		for _, f := range elfs {
+			for _, lib := range missingFor(f, sysDirs, ownDirs) {
+				out = append(out, MissingLib{Package: name, File: f, Lib: lib})
+			}
+		}
+	}
+	return out, nil
+}
+
+func isELF(p string) bool {
+	f, err := os.Open(p)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	var m [4]byte
+	n, _ := f.Read(m[:])
+	return n == 4 && string(m[:]) == "\x7fELF"
+}
+
+// missingFor returns the DT_NEEDED libraries of an executable or shared
+// library that are found nowhere.
+func missingFor(file string, sysDirs, ownDirs []string) []string {
+	f, err := elf.Open(file)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	if f.Type != elf.ET_EXEC && f.Type != elf.ET_DYN {
+		return nil // objects, kernel modules
+	}
+	needed, err := f.DynString(elf.DT_NEEDED)
+	if err != nil || len(needed) == 0 {
+		return nil
+	}
+	var dirs []string
+	for _, tag := range []elf.DynTag{elf.DT_RUNPATH, elf.DT_RPATH} {
+		vals, _ := f.DynString(tag)
+		for _, v := range vals {
+			for _, d := range strings.Split(v, ":") {
+				d = strings.ReplaceAll(strings.ReplaceAll(d, "${ORIGIN}", "$ORIGIN"), "$ORIGIN", filepath.Dir(file))
+				if d != "" {
+					dirs = append(dirs, d)
+				}
+			}
+		}
+	}
+	dirs = append(append(dirs, sysDirs...), ownDirs...)
+	var missing []string
+	for _, lib := range needed {
+		if strings.Contains(lib, "/") {
+			if _, err := os.Stat(lib); err != nil {
+				missing = append(missing, lib)
+			}
+			continue
+		}
+		found := false
+		for _, d := range dirs {
+			if _, err := os.Stat(filepath.Join(d, lib)); err == nil {
+				found = true
+				break
+			}
+		}
+		if !found {
+			missing = append(missing, lib)
+		}
+	}
+	return missing
+}
+
+// libDirs are the directories the dynamic loader searches: /usr/local/lib
+// (lpm's links), the ones in /etc/ld.so.conf (and the files it includes) and
+// the defaults, all under System.
+func (l *Layout) libDirs() []string {
+	if l.LibDirs != nil {
+		return l.LibDirs
+	}
+	dirs := []string{l.Local + "/lib"}
+	var read func(p string, depth int)
+	read = func(p string, depth int) {
+		if depth > 5 {
+			return
+		}
+		f, err := os.Open(p)
+		if err != nil {
+			return
+		}
+		defer f.Close()
+		sc := bufio.NewScanner(f)
+		for sc.Scan() {
+			line := strings.TrimSpace(sc.Text())
+			if i := strings.IndexByte(line, '#'); i >= 0 {
+				line = strings.TrimSpace(line[:i])
+			}
+			if line == "" {
+				continue
+			}
+			if inc, ok := strings.CutPrefix(line, "include"); ok && (strings.HasPrefix(inc, " ") || strings.HasPrefix(inc, "\t")) {
+				pat := strings.TrimSpace(inc)
+				if !filepath.IsAbs(pat) {
+					pat = filepath.Join(filepath.Dir(p), pat)
+				} else {
+					pat = l.System + pat
+				}
+				ms, _ := filepath.Glob(pat)
+				sort.Strings(ms)
+				for _, m := range ms {
+					read(m, depth+1)
+				}
+				continue
+			}
+			for _, d := range strings.FieldsFunc(line, func(r rune) bool { return r == ':' || r == ',' || r == ' ' || r == '\t' }) {
+				if filepath.IsAbs(d) {
+					dirs = append(dirs, l.System+d)
+				}
+			}
+		}
+	}
+	read(l.System+"/etc/ld.so.conf", 0)
+	for _, d := range []string{"/lib64", "/usr/lib64", "/lib", "/usr/lib"} {
+		dirs = append(dirs, l.System+d)
+	}
+	return dirs
+}

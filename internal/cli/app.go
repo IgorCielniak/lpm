@@ -35,11 +35,14 @@ var Version = "0.1.0-dev"
 
 // App holds per-invocation state.
 type App struct {
-	Cfg    *config.Config
-	Env    *backend.Env
-	Ctx    context.Context
-	Global *db.Global
-	Opts   *Flags
+	// brokenByInstall: /opt packages whose programs lost a library they need,
+	// as found after the last lpm build --native install (lpm upgrade rebuilds them)
+	brokenByInstall []string
+	Cfg             *config.Config
+	Env             *backend.Env
+	Ctx             context.Context
+	Global          *db.Global
+	Opts            *Flags
 
 	nativeOnce sync.Once
 	nativeDet  *native.Detection
