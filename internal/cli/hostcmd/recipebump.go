@@ -254,7 +254,7 @@ func (a app) verifyRelease(rec *recipe.Recipe, version, srcURL, file string) (st
 			return "", err
 		}
 		fpr := rec.Fingerprint()
-		if err := a.checkSignature(fpr, sig, signed); err != nil {
+		if err := a.checkSignature(fpr, rec.SigningKeyURL, sig, signed); err != nil {
 			return "", err
 		}
 		did = append(did, "OpenPGP signature by "+fpr)
@@ -277,35 +277,57 @@ func (a app) verifyRelease(rec *recipe.Recipe, version, srcURL, file string) (st
 // the key with fingerprint fpr. The key comes from the keyserver by that
 // fingerprint (cached); a fingerprint is a hash of the key, so a wrong key
 // cannot pass.
-func (a app) checkSignature(fpr, sig, file string) error {
+func (a app) checkSignature(fpr, keyURL, sig, file string) error {
 	sqv, err := exec.LookPath("sqv")
 	if err != nil {
 		return errors.New("checking OpenPGP signatures needs sqv (Sequoia's verifier) on PATH")
 	}
 	keyring := filepath.Join(a.Cfg.Paths.Data, "keys", fpr+".asc")
-	if _, err := os.Stat(keyring); err != nil {
+	fetchKey := func() error {
 		if err := os.MkdirAll(filepath.Dir(keyring), 0o755); err != nil {
 			return err
 		}
 		u := keyServer + "/vks/v1/by-fingerprint/" + url.PathEscape(fpr)
+		if keyURL != "" {
+			u = keyURL // the project's own copy; the signer must still be fpr
+		}
 		if _, err := a.Env.Fetch.Fetch(a.Ctx, []string{u}, keyring, fetch.Opts{Label: "key " + fpr[len(fpr)-16:]}); err != nil {
-			return fmt.Errorf("fetching key %s: %w", fpr, err)
+			return fmt.Errorf("fetching key %s from %s: %w", fpr, u, err)
+		}
+		return nil
+	}
+	cached := true
+	if _, err := os.Stat(keyring); err != nil {
+		cached = false
+		if err := fetchKey(); err != nil {
+			return err
 		}
 	}
-	out, err := exec.Command(sqv, "--keyring", keyring, sig, file).Output()
-	if err != nil {
-		msg := ""
-		if ee, ok := err.(*exec.ExitError); ok {
-			msg = strings.TrimSpace(string(ee.Stderr))
+	verify := func() error {
+		out, err := exec.Command(sqv, "--keyring", keyring, sig, file).Output()
+		if err != nil {
+			msg := ""
+			if ee, ok := err.(*exec.ExitError); ok {
+				msg = strings.TrimSpace(string(ee.Stderr))
+			}
+			return fmt.Errorf("the signature does not verify with key %s: %v %s", fpr, err, msg)
 		}
-		return fmt.Errorf("the signature does not verify with key %s: %v %s", fpr, err, msg)
+		for _, l := range strings.Fields(string(out)) {
+			if strings.EqualFold(l, fpr) {
+				return nil
+			}
+		}
+		return fmt.Errorf("the signature was made by %s, not by %s", strings.TrimSpace(string(out)), fpr)
 	}
-	for _, l := range strings.Fields(string(out)) {
-		if strings.EqualFold(l, fpr) {
-			return nil
+	err = verify()
+	if err != nil && cached {
+		// keys are renewed (a new expiry, new binding signatures), and a key
+		// cached from the keyserver may not be the project's: fetch once more
+		if ferr := fetchKey(); ferr == nil {
+			err = verify()
 		}
 	}
-	return fmt.Errorf("the signature was made by %s, not by %s", strings.TrimSpace(string(out)), fpr)
+	return err
 }
 
 // checkListed finds the download in a checksum list ("HASH  PATH" lines, as
