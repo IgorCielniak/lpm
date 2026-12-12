@@ -193,10 +193,18 @@ func (a *App) recipeSources(r *forge.Ref, work, srcDir string) error {
 				return fmt.Errorf("git %s: %v", strings.Join(args, " "), err)
 			}
 		}
+		a.verifiedHow = "git commit " + rec.Commit + " (pinned in the recipe) from " + rec.Git
 	} else {
 		file, err := a.recipeArchive(rec.Archive)
 		if err != nil {
 			return err
+		}
+		a.verifiedHow = "sha256 " + rec.Archive.SHA256 + " pinned in the recipe"
+		if len(rec.Extra) > 0 {
+			a.verifiedHow += fmt.Sprintf(" (and %d extra archive(s) by theirs)", len(rec.Extra))
+		}
+		if rec.Verified != "" {
+			a.verifiedHow += "; that release: " + rec.Verified
 		}
 		if err := unpackAsset(file, filepath.Base(file), srcDir, rec.Name); err != nil {
 			return err

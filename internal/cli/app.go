@@ -38,11 +38,14 @@ type App struct {
 	// brokenByInstall: /opt packages whose programs lost a library they need,
 	// as found after the last lpm build --native install (lpm upgrade rebuilds them)
 	brokenByInstall []string
-	Cfg             *config.Config
-	Env             *backend.Env
-	Ctx             context.Context
-	Global          *db.Global
-	Opts            *Flags
+	// verifiedHow: how the sources of the current lpm build --native were
+	// checked (written to its BUILD-INFO)
+	verifiedHow string
+	Cfg         *config.Config
+	Env         *backend.Env
+	Ctx         context.Context
+	Global      *db.Global
+	Opts        *Flags
 
 	nativeOnce sync.Once
 	nativeDet  *native.Detection

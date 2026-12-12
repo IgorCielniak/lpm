@@ -35,10 +35,12 @@ func init() {
 			"  files NAME            the recorded links of NAME\n" +
 			"  owner PATH            the package a linked path belongs to\n" +
 			"  remove NAME [VERSION] delete a package (links and all versions), or one old version\n" +
+			"  builds [NAME...]      lpm's builds in /opt: origin, version, how the sources were\n" +
+			"                        verified; with names, everything recorded (BUILD-INFO)\n" +
 			"  clean [--keep N] [NAME...]  delete old versions: all but the current one and the N\n" +
 			"                        most recently installed others (default 1); -n shows them\n" +
-			"  builds                packages lpm built (lpm build --native) and their origin\n" +
-			"  check                 broken links, unlinked packages, missing links\n\n" +
+			"  check                 broken links, unlinked packages, missing links, programs\n" +
+			"                        missing a library they need\n\n" +
 			"lpm remove NAME (or opt:NAME) also removes /opt packages; lpm upgrade reports newer\n" +
 			"releases of lpm's builds and lpm upgrade --builds [NAME...] rebuilds them (the old\n" +
 			"version stays until removed; hold one with lpm hold opt:NAME).\n" +
@@ -139,10 +141,37 @@ func cmdOpt(a *App) error {
 	case "clean":
 		return a.optClean(l, args)
 	case "builds":
+		builds := optBuilds(l)
+		if len(args) > 0 {
+			// named: what lpm recorded about each (BUILD-INFO)
+			for i, n := range args {
+				var found *optBuild
+				for j := range builds {
+					if builds[j].Name == n {
+						found = &builds[j]
+					}
+				}
+				if found == nil {
+					return fmt.Errorf("%s: not an lpm build in %s (lpm opt builds lists them)", n, l.Opt)
+				}
+				b, err := os.ReadFile(found.Info)
+				if err != nil {
+					return err
+				}
+				if i > 0 {
+					fmt.Println()
+				}
+				fmt.Printf("%s %s  (%s)\n%s", ui.Bold(found.Name), found.Version, found.Info, b)
+				if found.Verified == "" {
+					fmt.Println(ui.Dim("(built before lpm recorded how sources were verified)"))
+				}
+			}
+			return nil
+		}
 		w := ui.Table(os.Stdout)
-		fmt.Fprintln(w, "NAME	VERSION	ORIGIN	REF")
-		for _, b := range optBuilds(l) {
-			fmt.Fprintf(w, "%s	%s	%s	%s\n", b.Name, b.Version, b.Origin, b.Ref)
+		fmt.Fprintln(w, "NAME	VERSION	ORIGIN	REF	VERIFIED")
+		for _, b := range builds {
+			fmt.Fprintf(w, "%s	%s	%s	%s	%s\n", b.Name, b.Version, b.Origin, b.Ref, verifiedShort(b.Verified))
 		}
 		return w.Flush()
 	case "switch":

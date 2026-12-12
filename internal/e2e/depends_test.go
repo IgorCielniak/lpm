@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -115,6 +116,11 @@ cp prog $DESTDIR$PREFIX/bin/
 	e.run("build", "--native", "recipe:lib", "-y")
 	e.run("build", "--native", "recipe:app", "-y")
 	mustContain(t, e.run("opt", "check"), "consistent")
+	// how the sources were verified: recorded in BUILD-INFO, shown by lpm opt builds
+	builds := e.run("opt", "builds")
+	if !regexp.MustCompile(`(?m)^lib\s+1\.0\s+recipe:lib\s+1\.0\s+pinned sha256$`).MatchString(builds) {
+		t.Fatalf("opt builds:\n%s", builds)
+	}
 
 	current := func(n string) string { l, _ := os.Readlink(filepath.Join(sys, "opt", n, "current")); return l }
 	// lib 2.0 (libfoo.so.2) and app 1.1 (needs it): lib must be built first
@@ -128,6 +134,18 @@ cp prog $DESTDIR$PREFIX/bin/
 		t.Fatalf("lib was not built before app:\n%s", out)
 	}
 	mustContain(t, e.run("opt", "check"), "consistent")
+	builds = e.run("opt", "builds")
+	if !regexp.MustCompile(`(?m)^lib\s+2\.0\s+recipe:lib\s+2\.0\s+Gentoo$`).MatchString(builds) {
+		t.Fatalf("opt builds after the upgrade:\n%s", builds)
+	}
+	info := e.run("opt", "builds", "lib")
+	mustContain(t, info, "verified sha256 ")
+	mustContain(t, info, "pinned in the recipe; that release: SHA512 in Gentoo's Manifest for test/lib (as lib-2.0.tar.gz) (")
+	rb, _ := os.ReadFile(filepath.Join(e.Root, "etc", "recipes", "lib", "recipe.toml"))
+	mustContain(t, string(rb), `verified = "SHA512 in Gentoo's Manifest for test/lib (as lib-2.0.tar.gz) (`)
+	if _, err := e.try("opt", "builds", "nosuch"); err == nil {
+		t.Error("opt builds nosuch: no error")
+	}
 
 	// lib 3.0 renames the library (libfoo.so.3); app has no new release: rebuilt
 	dist("test/lib", "lib-3.0.tar.gz", libTar("3.0", "3"))

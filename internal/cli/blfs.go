@@ -534,8 +534,12 @@ mount --bind "$W" "$T/m$W"
 		keep = true
 		return fmt.Errorf("the steps installed nothing (tree kept at %s)", work)
 	}
-	info := fmt.Sprintf("built by lpm blfs install on %s\norigin   blfs:%s\nref      %s\nsystem   BLFS %s steps %s\nbuilt as %s\n",
-		time.Now().Format(time.RFC3339), p.ID, p.Version, b.Release, stepList(run), bu.name)
+	verified := "MD5 " + p.MD5 + " from the BLFS " + b.Release + " book"
+	if p.MD5 == "" {
+		verified = "not verified (the BLFS book gives no MD5 sum)"
+	}
+	info := fmt.Sprintf("built by lpm blfs install on %s\norigin   blfs:%s\nref      %s\nsystem   BLFS %s steps %s\nbuilt as %s\nverified %s\n",
+		time.Now().Format(time.RFC3339), p.ID, p.Version, b.Release, stepList(run), bu.name, verified)
 	if err := os.WriteFile(filepath.Join(staged, "BUILD-INFO"), []byte(info), 0o644); err != nil {
 		return err
 	}

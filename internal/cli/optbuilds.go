@@ -22,6 +22,33 @@ type optBuild struct {
 	Name, Version string // /opt/NAME/VERSION (the current one)
 	Origin        string // forge spec, e.g. github:owner/repo
 	Ref           string // tag, or branch@sha
+	Verified      string // how its sources were checked ("" for builds before lpm recorded it)
+	Info          string // the BUILD-INFO file
+}
+
+// verifiedShort sums up a BUILD-INFO verified line for lpm opt builds.
+func verifiedShort(v string) string {
+	switch {
+	case v == "":
+		return "-"
+	case strings.Contains(v, "OpenPGP signature"):
+		return "signature"
+	case strings.Contains(v, "in the signed checksum list"):
+		return "signed sums"
+	case strings.Contains(v, "Gentoo's Manifest"):
+		return "Gentoo"
+	case strings.Contains(v, "from the BLFS"):
+		return "BLFS md5"
+	case strings.Contains(v, "unsigned checksum list"):
+		return "upstream sums"
+	case strings.Contains(v, "not verified"), strings.Contains(v, "no checksum"), strings.Contains(v, "not signature-checked"):
+		return "unverified"
+	case strings.HasPrefix(v, "git commit"):
+		return "pinned commit"
+	case strings.HasPrefix(v, "sha256"):
+		return "pinned sha256"
+	}
+	return "see info"
 }
 
 // readBuildInfo parses a BUILD-INFO file ("key   value" lines).
@@ -59,7 +86,8 @@ func optBuilds(l *optstore.Layout) []optBuild {
 		if info["origin"] == "" {
 			continue
 		}
-		out = append(out, optBuild{Name: p.Name, Version: p.Current, Origin: info["origin"], Ref: info["ref"]})
+		out = append(out, optBuild{Name: p.Name, Version: p.Current, Origin: info["origin"], Ref: info["ref"],
+			Verified: info["verified"], Info: filepath.Join(l.Opt, p.Name, p.Current, "BUILD-INFO")})
 	}
 	return out
 }
