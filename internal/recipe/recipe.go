@@ -526,8 +526,15 @@ func (r *Recipe) DistroChecksums() (kind, id string) {
 	return kind, id
 }
 
-// ReleaseURL fills {version} in a URL template (checksums, signature).
-func ReleaseURL(tmpl, version string) string { return strings.ReplaceAll(tmpl, "{version}", version) }
+// ReleaseURL fills {version} in a URL template (checksums, signature), and
+// {series}: its major.minor (GNOME's directories: /sources/gtk/4.24/).
+func ReleaseURL(tmpl, version string) string {
+	s := strings.ReplaceAll(tmpl, "{version}", version)
+	if mm := majorMinor(version); mm != "" {
+		s = strings.ReplaceAll(s, "{series}", mm)
+	}
+	return s
+}
 
 var (
 	sourceLine = regexp.MustCompile(`(?m)^source[ \t]*=[ \t]*"[^"\n]*"[ \t]*$`)

@@ -370,3 +370,15 @@ func TestSourceVersionDirectory(t *testing.T) {
 		}
 	}
 }
+
+func TestReleaseURL(t *testing.T) {
+	for _, c := range [][3]string{
+		{"https://download.gnome.org/sources/gtk/{series}/gtk-{version}.sha256sum", "4.26.1", "https://download.gnome.org/sources/gtk/4.26/gtk-4.26.1.sha256sum"},
+		{"https://x.org/SHA256SUMS-{version}", "2.0", "https://x.org/SHA256SUMS-2.0"},
+		{"https://x.org/{series}/sums", "7", "https://x.org/{series}/sums"}, // no major.minor: left for the fetch to fail
+	} {
+		if got := ReleaseURL(c[0], c[1]); got != c[2] {
+			t.Errorf("ReleaseURL(%q, %q) = %q, want %q", c[0], c[1], got, c[2])
+		}
+	}
+}
