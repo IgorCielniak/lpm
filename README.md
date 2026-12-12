@@ -357,6 +357,56 @@ setuid/setgid, chroot, file capabilities) with `no_new_privs` set.
 Every transaction creates a **generation**; `lpm rollback` restores the previous package set
 from the download cache.
 
+## Hosts without a package manager (Linux From Scratch)
+
+On a system without a distribution package manager, lpm manages the host's own software too:
+everything is built from source, every download is verified, and every change can be undone.
+
+| part of the system | lpm | what it does |
+|---|---|---|
+| `/opt/NAME/VERSION` | `lpm build --native`, `lpm opt` | builds from recipes, forges, Gentoo or the BLFS book side by side; `current` and the links in `/usr/local` switch atomically (`lpm opt switch`) |
+| `/usr`, `/etc`, `/var` | `lpm sys` | system packages: a manifest of every file, installs that swap files in by rename, a backup of what they replace (`lpm sys undo`), configuration you changed is kept (`FILE.lpmnew`), `check`, `owner`, `unowned` |
+| kernels | `lpm kernel` | kernel.org releases checked against their signatures, built with your configuration and fragments, installed with their GRUB entries; `try` boots one once |
+| the base system | `lpm lfs`, `lpm blfs` | the LFS and BLFS books' packages and steps; `lpm recipes new NAME --from lfs:gzip` turns a book package into a system recipe |
+| snapshots | `lpm snapshots` | a btrfs snapshot before every change |
+
+**Recipes** (`/etc/lpm/recipes/NAME/{recipe.toml,build.toml}`) say where a package comes from and how it is built:
+
+```toml
+version = "15.2.0"
+source = "https://github.com/harfbuzz/harfbuzz/releases/download/15.2.0/harfbuzz-15.2.0.tar.xz"
+sha256 = "…"
+target = "system"                 # /usr (lpm sys); without it: /opt/NAME/VERSION
+checksums = "fedora:harfbuzz"     # a new release is verified against Fedora's sources
+upstream = "github:harfbuzz/harfbuzz"
+```
+
+- `lpm upgrade` reports new releases. `lpm upgrade --builds` then builds them: download, verify, build,
+  install, in dependency order.
+- A release is verified against an independent list:
+  - `gentoo:CAT/PN` or `fedora:PKG` (the distributions' SHA512 sums);
+  - `blfs:ID` or `lfs:ID` (the books);
+  - a checksum list, plain or JSON (go.dev, crates.io, signed manifests);
+  - an OpenPGP `signature` by a pinned `signing_key` (with `signing_key_url` where the project publishes it).
+- Release sources:
+  - forges (`github:`, `gitlab:`, `codeberg:`), `gentoo:` and the books;
+  - `golang:` and `crates:NAME`;
+  - `version:URL` (a file naming the latest version);
+  - `follows = NAME`: the version of another package, as introspection data follows its library.
+- `depends` orders builds. Every build adds the recipes whose libraries it links.
+- `lpm recipes audit` finds recipes that cannot be verified, and the distributions' lines for them.
+- `lpm recipes repo init` makes the recipes a git repository: every change lpm makes to a recipe is a commit,
+  and `lpm recipes repo sync` keeps a copy on a forge.
+
+**Adopting what was there before lpm.** `lpm sys adopt NAME` builds the installed version of a system
+recipe and records the files of it that are on disk as package NAME, changing nothing. Upgrades then replace
+exactly those files and remove the ones a new version drops. With `lpm recipes new NAME --from lfs:NAME`, the
+whole LFS base system can be adopted package by package. Its install steps run as root over an overlay of `/`,
+so the book's commands run as written and only what they install is recorded. `lpm sys unowned --count` shows
+what is left.
+
+Every command that changes something has a dry run (`-n`), or refuses `-n` rather than ignoring it.
+
 ## Limitations
 
 - Things that need the real system (services started at boot, kernel modules, PAM,
