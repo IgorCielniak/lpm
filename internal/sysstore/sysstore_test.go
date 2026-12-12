@@ -432,3 +432,100 @@ func TestPruneTx(t *testing.T) {
 		t.Errorf("%d transactions kept, want 5", len(h))
 	}
 }
+
+// TestAdoptPathsApproximate: a package adopted from a list (a book's) gets
+// the listed paths that are on disk (a directory with what is below it),
+// not other packages' files; nothing on disk changes. Its upgrade removes
+// nothing on the list's word alone: those paths are Uncertain until
+// RemoveUncertain, and undo restores them.
+func TestAdoptPathsApproximate(t *testing.T) {
+	s := newRoot(t)
+	install(t, s, "other", "1", map[string]string{"usr/bin/shared": "theirs"}, PlanOptions{})
+	for p, c := range map[string]string{"/usr/bin/tool": "t1", "/usr/bin/helper": "h1", "/usr/share/tool/a.dat": "a", "/usr/share/tool/sub/b.dat": "b", "/etc/tool.conf": "c"} {
+		os.MkdirAll(filepath.Dir(s.real(p)), 0o755)
+		os.WriteFile(s.real(p), []byte(c), 0o644)
+	}
+	before := snapshotTree(t, s)
+	if _, _, err := s.AdoptPaths(&Package{Name: "tool", Version: "1.0"}, []string{"/usr/bin/tool"}); err == nil {
+		t.Error("AdoptPaths without a Source")
+	}
+	rep, _, err := s.AdoptPaths(&Package{Name: "tool", Version: "1.0", Source: SourceBook},
+		[]string{"/usr/bin/tool", "/usr/bin/helper", "/usr/bin/shared", "/usr/bin/absent", "/usr/share/tool", "/etc/tool.conf"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := diffTrees(before, snapshotTree(t, s)); len(d) > 0 {
+		t.Fatalf("adopting changed the system: %v", d)
+	}
+	if len(rep.Owned) != 1 || !strings.HasPrefix(rep.Owned[0], "/usr/bin/shared") || len(rep.Missing) != 1 || rep.Missing[0] != "/usr/bin/absent" {
+		t.Errorf("report: %+v", rep)
+	}
+	p, _ := s.Load("tool")
+	got := map[string]bool{}
+	for _, e := range p.Entries {
+		got[e.Path] = true
+		if e.Path == "/etc/tool.conf" && !e.Config {
+			t.Error("/etc/tool.conf is not configuration")
+		}
+	}
+	for _, want := range []string{"/usr/bin/tool", "/usr/bin/helper", "/usr/share/tool", "/usr/share/tool/a.dat", "/usr/share/tool/sub", "/usr/share/tool/sub/b.dat", "/etc/tool.conf"} {
+		if !got[want] {
+			t.Errorf("%s not recorded (%v)", want, got)
+		}
+	}
+	if got["/usr/bin/shared"] || !p.Approximate() || p.Source != SourceBook {
+		t.Errorf("shared recorded %v, approximate %v", got["/usr/bin/shared"], p.Approximate())
+	}
+	if o, _ := s.Owner("/usr/bin/shared"); o != "other" {
+		t.Errorf("/usr/bin/shared owned by %q", o)
+	}
+
+	// version 2.0 has no helper, b.dat or tool.conf: they are uncertain, not removed
+	plan, err := s.PlanInstall(&Package{Name: "tool", Version: "2.0"}, stage(t, map[string]string{"usr/bin/tool": "t2", "usr/share/tool/a.dat": "a2"}), PlanOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.Remove) != 0 || len(plan.Uncertain) != 3 {
+		t.Fatalf("remove %v, uncertain %v", plan.Remove, plan.Uncertain)
+	}
+	if _, err := s.Apply(plan); err != nil {
+		t.Fatal(err)
+	}
+	if read(t, s, "/usr/bin/helper") != "h1" {
+		t.Error("an uncertain file was removed without RemoveUncertain")
+	}
+	if np, _ := s.Load("tool"); np.Approximate() {
+		t.Error("the version installed from a build is still approximate")
+	}
+	if o, _ := s.Owner("/usr/bin/helper"); o != "" {
+		t.Errorf("the kept file is still owned by %q", o)
+	}
+
+	// the same upgrade with RemoveUncertain removes them, and undo brings them back
+	s2 := newRoot(t)
+	os.MkdirAll(s2.real("/usr/bin"), 0o755)
+	os.WriteFile(s2.real("/usr/bin/tool"), []byte("t1"), 0o755)
+	os.WriteFile(s2.real("/usr/bin/helper"), []byte("h1"), 0o755)
+	before2 := snapshotTree(t, s2)
+	if _, _, err := s2.AdoptPaths(&Package{Name: "tool", Version: "1.0", Source: SourceBook}, []string{"/usr/bin/tool", "/usr/bin/helper"}); err != nil {
+		t.Fatal(err)
+	}
+	plan, err = s2.PlanInstall(&Package{Name: "tool", Version: "2.0"}, stage(t, map[string]string{"usr/bin/tool": "t2"}), PlanOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan.RemoveUncertain()
+	tx, err := s2.Apply(plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(s2.real("/usr/bin/helper")); err == nil {
+		t.Error("RemoveUncertain did not remove the file")
+	}
+	if _, err := s2.Undo(tx.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	if d := diffTrees(before2, snapshotTree(t, s2)); len(d) > 0 {
+		t.Errorf("undo left: %v", d)
+	}
+}

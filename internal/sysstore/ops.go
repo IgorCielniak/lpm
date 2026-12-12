@@ -27,23 +27,102 @@ type AdoptReport struct {
 // package then replaces exactly those files and removes the ones the new
 // version drops.
 func (s *Store) Adopt(pkg *Package, stage string) (*AdoptReport, *Tx, error) {
-	if !ValidName(pkg.Name) {
-		return nil, nil, fmt.Errorf("%q is not a system package name", pkg.Name)
-	}
-	if s.Installed(pkg.Name) {
-		return nil, nil, fmt.Errorf("%s is a system package already", pkg.Name)
+	if err := s.canAdopt(pkg); err != nil {
+		return nil, nil, err
 	}
 	st, err := s.scan(stage)
 	if err != nil {
 		return nil, nil, err
 	}
+	var built []Entry
+	for _, e := range st {
+		built = append(built, e.Entry)
+	}
+	pkg.Source = SourceBuild
+	return s.record(pkg, built, true)
+}
+
+// AdoptPaths records software installed before lpm as package pkg from a
+// list of its paths instead of a build: what the software recorded itself,
+// an archive's contents, a book's lists (pkg.Source says which). A listed
+// directory brings everything below it. Paths that are not on disk, or that
+// another package owns, are left out (and reported); nothing on disk changes.
+func (s *Store) AdoptPaths(pkg *Package, paths []string) (*AdoptReport, *Tx, error) {
+	if pkg.Source == "" || pkg.Source == SourceBuild {
+		return nil, nil, errors.New("AdoptPaths needs the Source of the list")
+	}
+	if err := s.canAdopt(pkg); err != nil {
+		return nil, nil, err
+	}
+	seen := map[string]bool{}
+	var listed []Entry
+	var missing []string
+	add := func(p string) error {
+		c, err := s.Canonical(p)
+		if err != nil {
+			return err
+		}
+		if seen[c] {
+			return nil
+		}
+		seen[c] = true
+		e, there, err := s.onDisk(c)
+		if err != nil {
+			return err
+		}
+		if !there {
+			missing = append(missing, c)
+			return nil
+		}
+		listed = append(listed, e)
+		return nil
+	}
+	for _, p := range paths {
+		if err := add(p); err != nil {
+			return nil, nil, err
+		}
+		c, _ := s.Canonical(p)
+		if fi, err := os.Lstat(s.real(c)); err == nil && fi.IsDir() {
+			err := filepath.WalkDir(s.real(c), func(q string, d fs.DirEntry, err error) error {
+				if err != nil {
+					return err
+				}
+				rel, _ := filepath.Rel(s.Root, q)
+				return add(filepath.Join("/", rel))
+			})
+			if err != nil {
+				return nil, nil, err
+			}
+		}
+	}
+	rep, tx, err := s.record(pkg, listed, false)
+	if rep != nil {
+		rep.Missing = append(rep.Missing, missing...)
+	}
+	return rep, tx, err
+}
+
+func (s *Store) canAdopt(pkg *Package) error {
+	if !ValidName(pkg.Name) {
+		return fmt.Errorf("%q is not a system package name", pkg.Name)
+	}
+	if s.Installed(pkg.Name) {
+		return fmt.Errorf("%s is a system package already", pkg.Name)
+	}
+	return nil
+}
+
+// record makes pkg from candidate entries: each that is on disk and no
+// other package (or Others) owns, as it is on disk. compare: the candidates
+// are what a build made, and differences from the disk are reported.
+func (s *Store) record(pkg *Package, cands []Entry, compare bool) (*AdoptReport, *Tx, error) {
 	own, err := s.Owners()
 	if err != nil {
 		return nil, nil, err
 	}
 	rep := &AdoptReport{}
 	pkg.Entries = nil
-	for _, e := range st {
+	for _, e := range cands {
 		disk, there, err := s.onDisk(e.Path)
 		if err != nil {
 			return nil, nil, err
@@ -57,17 +136,25 @@ func (s *Store) Adopt(pkg *Package, stage string) (*AdoptReport, *Tx, error) {
 		case e.Type != "d" && own[e.Path] != "":
 			rep.Owned = append(rep.Owned, e.Path+" ("+own[e.Path]+")")
 			continue
+		case e.Type != "d" && s.other(e.Path) != "":
+			rep.Owned = append(rep.Owned, e.Path+" ("+s.other(e.Path)+")")
+			continue
+		case !compare:
 		case disk.Type != e.Type:
 			rep.Differ = append(rep.Differ, e.Path+" (a "+kindName(disk.Type)+" on disk)")
-		case !same(disk, e.Entry):
+		case !same(disk, e):
 			rep.Differ = append(rep.Differ, e.Path)
 		}
 		disk.Config = e.Config
+		if !compare {
+			disk.Config = isConfig(e.Path) && e.Type != "d"
+		}
 		pkg.Entries = append(pkg.Entries, disk)
 	}
-	if len(pkg.Entries) == 0 {
-		return rep, nil, fmt.Errorf("nothing the build of %s %s installs is on this system: not adopted", pkg.Name, pkg.Version)
+	if countFiles(pkg.Entries) == 0 {
+		return rep, nil, fmt.Errorf("none of the files of %s %s are on this system (or they are other packages'): not adopted", pkg.Name, pkg.Version)
 	}
+	sort.Slice(pkg.Entries, func(i, j int) bool { return pkg.Entries[i].Path < pkg.Entries[j].Path })
 	pkg.Adopted = true
 	pkg.Installed = time.Now()
 	if err := s.save(pkg); err != nil {
@@ -80,6 +167,16 @@ func (s *Store) Adopt(pkg *Package, stage string) (*AdoptReport, *Tx, error) {
 		return rep, nil, err
 	}
 	return rep, tx, nil
+}
+
+func countFiles(es []Entry) int {
+	n := 0
+	for _, e := range es {
+		if e.Type != "d" {
+			n++
+		}
+	}
+	return n
 }
 
 // Problem is a difference between a package's manifest and the disk.

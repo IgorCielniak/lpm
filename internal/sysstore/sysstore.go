@@ -41,10 +41,39 @@ type Package struct {
 	Origin    string    `json:"origin,omitempty"`   // what it was built from: recipe:harfbuzz, blfs:harfbuzz
 	Verified  string    `json:"verified,omitempty"` // how its sources were checked
 	Installed time.Time `json:"installed"`
-	// Adopted: recorded from the files of a build of the version that was
-	// installed before lpm (lpm sys adopt); the files on disk were not changed
-	Adopted bool    `json:"adopted,omitempty"`
+	// Adopted: recorded from what was installed before lpm (lpm sys adopt);
+	// the files on disk were not changed
+	Adopted bool `json:"adopted,omitempty"`
+	// Source: how the list of files was obtained (one of the Source*
+	// constants; "" is SourceBuild)
+	Source  string  `json:"source,omitempty"`
 	Entries []Entry `json:"entries"`
+}
+
+// How a package's list of files was obtained.
+const (
+	SourceBuild   = "build"   // the staging tree of a build: exact
+	SourceRecords = "records" // a list the software installed itself (Python RECORD, Perl .packlist): exact
+	SourceArchive = "archive" // the contents of an archive that is only copied: exact
+	SourceBook    = "book"    // the programs, libraries and directories a book lists: may be incomplete
+)
+
+// Approximate reports whether the package's list of files may be wrong in
+// places (taken from a book's lists, not from what was installed): files it
+// lists are not removed without asking.
+func (p *Package) Approximate() bool { return p.Source == SourceBook }
+
+// SourceName describes Source for people.
+func (p *Package) SourceName() string {
+	switch p.Source {
+	case SourceRecords:
+		return "the list the software installed itself"
+	case SourceArchive:
+		return "the contents of its archive"
+	case SourceBook:
+		return "the programs, libraries and directories the book lists (may be incomplete)"
+	}
+	return "a build"
 }
 
 // Hooks are run by the store around changes; nil hooks are skipped.

@@ -106,6 +106,18 @@ func Confirm(q string) bool {
 	return line == "" || line == "y" || line == "yes"
 }
 
+// ConfirmRisky asks a question whose answer defaults to no: -y does not
+// answer it, and without a terminal the answer is no.
+func ConfirmRisky(q string) bool {
+	if !isTTY(os.Stdin) {
+		return false
+	}
+	fmt.Fprintf(os.Stderr, "%s [y/N] ", wrap("1", q))
+	line, _ := stdin().ReadString('\n')
+	line = strings.TrimSpace(strings.ToLower(line))
+	return line == "y" || line == "yes"
+}
+
 // Choose asks the user to pick one option; returns -1 when cancelled.
 func Choose(q string, options []string) int {
 	if len(options) == 0 {

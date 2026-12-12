@@ -164,6 +164,14 @@ func (a app) installSystemBuild(name, ver, origin, stage string, adopt bool) err
 	if !ui.Confirm("Apply these changes to the system (a backup of what is replaced or removed is kept for lpm sys undo)?") {
 		return &cli.ExitError{Code: 1}
 	}
+	if len(plan.Uncertain) > 0 {
+		n := ui.NOf(len(plan.Uncertain), "file")
+		if ui.ConfirmRisky(fmt.Sprintf("Also remove the %s only the book's list of %s %s names (the new version does not have them)?", n, name, plan.Old.Version)) {
+			plan.RemoveUncertain()
+		} else {
+			ui.Info("kept the %s (no package owns them now: lpm sys unowned lists them)", n)
+		}
+	}
 	tx, err := s.Apply(plan)
 	if tx != nil {
 		cli.ShowSnapshot(tx.Snapshot)
@@ -237,12 +245,24 @@ func showSysPlan(p *sysstore.Plan, verbose bool) {
 	for _, k := range p.KeptConfig {
 		fmt.Printf("  keep    %s %s\n", k, ui.Dim("(configuration the new version drops; you changed it)"))
 	}
+	if len(p.Uncertain) > 0 {
+		fmt.Printf("  %s the new version does not have; %s %s's list of them is the book's, not a build's, so they are removed only if you say so:\n",
+			ui.NOf(len(p.Uncertain), "file"), p.Old.Name, p.Old.Version)
+		for i, e := range p.Uncertain {
+			if i == 20 && !verbose {
+				fmt.Printf("    … %d more (-v lists every file)\n", len(p.Uncertain)-20)
+				break
+			}
+			fmt.Println("    " + e.Path)
+		}
+	}
 }
 
 // sysRemove removes system packages after showing what goes and asking.
 func (a app) sysRemove(names []string) error {
 	s := a.sysStore()
 	var plans []*sysstore.RemovePlan
+	var approx []string
 	for _, n := range names {
 		rp, err := s.PlanRemove(strings.TrimPrefix(n, "sys:"))
 		if err != nil {
@@ -260,9 +280,16 @@ func (a app) sysRemove(names []string) error {
 		if rp.Pkg.Adopted {
 			ui.Warn("%s was installed before lpm (adopted): removing it removes those files", rp.Pkg.Name)
 		}
+		if rp.Pkg.Approximate() {
+			ui.Warn("%s's list of files is the book's, not a build's: it may name a file that is really another program's (lpm sys files %s lists them)", rp.Pkg.Name, rp.Pkg.Name)
+			approx = append(approx, rp.Pkg.Name)
+		}
 	}
 	if a.Dry() || !ui.Confirm("Remove (a backup is kept for lpm sys undo)?") {
 		return nil
+	}
+	if len(approx) > 0 && !ui.ConfirmRisky("Remove "+strings.Join(approx, ", ")+" although the list of files is the book's?") {
+		return &cli.ExitError{Code: 1}
 	}
 	release, err := a.LockState()
 	if err != nil {
@@ -345,7 +372,7 @@ func cmdSys(a app) error {
 		if p.Adopted {
 			fmt.Print(" (adopted: recorded from what was installed before lpm)")
 		}
-		fmt.Printf("\n  files      %d (%s)\n", files, fetch.HumanSize(size))
+		fmt.Printf("\n  files      %d (%s), listed from %s\n", files, fetch.HumanSize(size), p.SourceName())
 		return nil
 	case "files":
 		n, err := one("files NAME")

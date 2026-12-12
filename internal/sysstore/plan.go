@@ -36,7 +36,18 @@ type Plan struct {
 	// KeptConfig: configuration of the old version the new one drops, kept
 	// because it was changed
 	KeptConfig []string
-	stage      string
+	// Uncertain: entries the new version does not have that only an
+	// approximate list of the old version (Package.Approximate) says were
+	// its. They stay unless RemoveUncertain moves them to Remove (after
+	// asking): an imperfect list never deletes anything by itself.
+	Uncertain []Entry
+	stage     string
+}
+
+// RemoveUncertain removes the Uncertain entries too.
+func (p *Plan) RemoveUncertain() {
+	p.Remove = append(p.Remove, p.Uncertain...)
+	p.Uncertain = nil
 }
 
 // PlanOptions change what an install may do.
@@ -158,6 +169,8 @@ func (s *Store) PlanInstall(pkg *Package, stage string, opt PlanOptions) (*Plan,
 			case !there:
 			case e.Config && !same(disk, e):
 				p.KeptConfig = append(p.KeptConfig, e.Path)
+			case p.Old.Approximate():
+				p.Uncertain = append(p.Uncertain, e)
 			default:
 				p.Remove = append(p.Remove, e)
 			}
