@@ -101,13 +101,15 @@ func (a *App) recipeBump(args []string) error {
 }
 
 // bumpTargets derives the new source URL and the file to save it to: the
-// version is replaced in the source URL and in the cache file name.
+// release (the version without a local suffix) is replaced in the source URL
+// and in the cache file name.
 func (a *App) bumpTargets(rec *recipe.Recipe, next string) (newURL, dest string) {
-	newURL = strings.ReplaceAll(rec.Archive.URL, rec.Version, next)
+	rel, _ := rec.SourceVersion()
+	newURL = strings.ReplaceAll(rec.Archive.URL, rel, next)
 	dest = rec.Archive.Cache
 	if dest != "" {
 		base := filepath.Base(dest)
-		nb := strings.ReplaceAll(base, rec.Version, next)
+		nb := strings.ReplaceAll(base, rel, next)
 		if nb == base {
 			nb = path.Base(newURL)
 		}
@@ -119,13 +121,15 @@ func (a *App) bumpTargets(rec *recipe.Recipe, next string) (newURL, dest string)
 // applyBump downloads release next of an archive recipe, verifies it as the
 // recipe says and rewrites the recipe (version, source, sha256, cache; the old
 // file stays as recipe.toml.prev). It returns what was verified. On failure
-// nothing changes and the download is deleted.
+// nothing changes and the download is deleted. next is the upstream release;
+// a local suffix of the version (1.6.12-bt) is kept (1.6.13-bt).
 func (a *App) applyBump(rec *recipe.Recipe, next string) (string, error) {
-	if !strings.Contains(rec.Archive.URL, rec.Version) {
+	rel, local := rec.SourceVersion()
+	if !strings.Contains(rec.Archive.URL, rel) {
 		return "", fmt.Errorf("%s: the source URL does not contain the version %s", rec.Name, rec.Version)
 	}
 	for _, x := range rec.Extra {
-		if strings.Contains(x.URL, rec.Version) {
+		if strings.Contains(x.URL, rel) {
 			return "", fmt.Errorf("%s: the extra archive %s has the version in its URL too (a release of several archives): move them together by hand", rec.Name, x.Name)
 		}
 	}
@@ -148,10 +152,10 @@ func (a *App) applyBump(rec *recipe.Recipe, next string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if err := rec.SetRelease(next, newURL, sum, dest, how+" ("+time.Now().Format("2006-01-02")+")"); err != nil {
+	if err := rec.SetRelease(next+local, newURL, sum, dest, how+" ("+time.Now().Format("2006-01-02")+")"); err != nil {
 		return "", err
 	}
-	ui.Info("%s: recipe now builds %s (%s; the old recipe is recipe.toml.prev)", rec.Name, next, how)
+	ui.Info("%s: recipe now builds %s (%s; the old recipe is recipe.toml.prev)", rec.Name, next+local, how)
 	return how, nil
 }
 

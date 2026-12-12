@@ -258,3 +258,20 @@ func TestSetReleaseVerified(t *testing.T) {
 		t.Fatalf("prev:\n%s", prev)
 	}
 }
+
+func TestSourceVersion(t *testing.T) {
+	for _, c := range []struct{ ver, url, rel, local string }{
+		{"1.6.12-bt", "https://example.org/pipewire/-/archive/1.6.12/pipewire-1.6.12.tar.bz2", "1.6.12", "-bt"},
+		{"2.0-a-b", "https://example.org/x-2.0.tar.gz", "2.0", "-a-b"},
+		{"1.29.1", "https://example.org/pycairo-1.29.1.tar.gz", "1.29.1", ""},
+		{"3.0-deb16", "https://example.org/zip30.tar.gz", "3.0-deb16", ""}, // not in the URL at all
+		{"7-x", "https://example.org/7/tool.tar.gz", "7-x", ""},            // no dot: not a release
+	} {
+		r := &Recipe{Version: c.ver}
+		r.Archive.URL = c.url
+		rel, local := r.SourceVersion()
+		if rel != c.rel || local != c.local {
+			t.Errorf("%s in %s: got %q %q, want %q %q", c.ver, c.url, rel, local, c.rel, c.local)
+		}
+	}
+}

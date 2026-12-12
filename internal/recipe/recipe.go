@@ -37,6 +37,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -374,6 +375,28 @@ func IsCommit(s string) bool { return commitRE.MatchString(s) }
 // old at commit prev: a version ending in "-" plus a prefix of prev (7 to 40
 // characters) keeps its base and gets the same length of next; any other
 // version becomes git-DATE-SHORT (date = the commit's, YYYYMMDD).
+// SourceVersion splits Version into the release its source archive is and a
+// local suffix: pipewire "1.6.12-bt" builds pipewire-1.6.12.tar.bz2, so the
+// release is "1.6.12" and "-bt" stays on upgrades (1.6.13-bt). A version the
+// source URL contains whole has no suffix; a shortened one must appear in the
+// URL's file name and still look like a version (a dot in it).
+func (r *Recipe) SourceVersion() (release, local string) {
+	if strings.Contains(r.Archive.URL, r.Version) {
+		return r.Version, ""
+	}
+	base := path.Base(r.Archive.URL)
+	for v := r.Version; ; {
+		i := strings.LastIndexByte(v, '-')
+		if i <= 0 {
+			return r.Version, ""
+		}
+		v = v[:i]
+		if strings.Contains(v, ".") && strings.Contains(base, v) {
+			return v, r.Version[len(v):]
+		}
+	}
+}
+
 func NextVersion(old, prev, next, date string) string {
 	if i := strings.LastIndexByte(old, '-'); i >= 0 {
 		tail := old[i+1:]

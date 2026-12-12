@@ -199,3 +199,69 @@ chmod 755 $DESTDIR$PREFIX/bin/tool
 		t.Fatalf("bump with a versioned extra archive was not refused:\n%s", out)
 	}
 }
+
+// TestGentooLocalSuffix: a recipe version with a local suffix (1.0-bt, built
+// from tool-1.0.tar.gz) is found in Gentoo's Manifest by its release, sees
+// 1.1 as newer and upgrades to 1.1-bt (the suffix kept, /opt/tool/1.1-bt).
+func TestGentooLocalSuffix(t *testing.T) {
+	for _, tool := range []string{"tar", "cc", "make", "pkg-config"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skipf("needs %s", tool)
+		}
+	}
+	dist := func(name string, b []byte) string {
+		s := sha512.Sum512(b)
+		return fmt.Sprintf("DIST %s %d BLAKE2B 00 SHA512 %s\n", name, len(b), hex.EncodeToString(s[:]))
+	}
+	t10 := tgz(t, "tool-1.0", map[string]string{"version": "1.0\n"})
+	t11 := tgz(t, "tool-1.1", map[string]string{"version": "1.1\n"})
+	manifest := dist("tool-1.0.tar.gz", t10) + dist("tool-1.1.tar.gz", t11)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/gentoo/app-misc/tool/Manifest":
+			w.Write([]byte(manifest))
+		case "/dl/tool-1.1.tar.gz":
+			w.Write(t11)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	e := newEnv(t, "LPM_GENTOO_REPO="+srv.URL+"/gentoo")
+	osr := filepath.Join(e.Root, "os-release")
+	os.WriteFile(osr, []byte("ID=lfs\nNAME=\"Linux From Scratch\"\n"), 0o644)
+	sys := filepath.Join(e.Root, "sys")
+	e.vars = append(e.vars, "LPM_OS_RELEASE="+osr, "LPM_NATIVE=lfs", "LPM_OPT_ROOT="+sys, "LPM_BUILD_ROOT="+filepath.Join(e.Root, "build"))
+	sources := filepath.Join(e.Root, "sources")
+	os.MkdirAll(sources, 0o755)
+	os.WriteFile(filepath.Join(sources, "tool-1.0.tar.gz"), t10, 0o644)
+	s0 := sha256.Sum256(t10)
+	rdir := filepath.Join(e.Root, "etc", "recipes", "tool")
+	os.MkdirAll(rdir, 0o755)
+	os.WriteFile(filepath.Join(rdir, "recipe.toml"), []byte(`version = "1.0-bt"
+source = "`+srv.URL+`/dl/tool-1.0.tar.gz"
+sha256 = "`+hex.EncodeToString(s0[:])+`"
+cache = "`+filepath.Join(sources, "tool-1.0.tar.gz")+`"
+upstream = "gentoo:app-misc/tool"
+checksums = "gentoo:app-misc/tool"
+`), 0o644)
+	os.WriteFile(filepath.Join(rdir, "build.toml"), []byte(`steps = """
+mkdir -p $DESTDIR$PREFIX/bin
+printf '#!/bin/sh\necho %s\n' "$(cat version)" > $DESTDIR$PREFIX/bin/tool
+chmod 755 $DESTDIR$PREFIX/bin/tool
+"""
+`), 0o644)
+	e.run("build", "--native", "recipe:tool", "-y")
+	out := e.run("upgrade", "--no-native")
+	mustLack(t, out, "could not check")
+	mustContain(t, out, "1.0-bt installed, Gentoo (app-misc/tool) released 1.1")
+	e.run("upgrade", "--no-native", "--builds", "-y")
+	if l, _ := os.Readlink(filepath.Join(sys, "opt", "tool", "current")); l != "1.1-bt" {
+		t.Fatalf("current %q after --builds, want 1.1-bt", l)
+	}
+	b, _ := os.ReadFile(filepath.Join(rdir, "recipe.toml"))
+	mustContain(t, string(b), `version = "1.1-bt"`)
+	mustContain(t, string(b), `/dl/tool-1.1.tar.gz"`)
+	// now current: nothing more to do
+	mustLack(t, e.run("upgrade", "--no-native"), "released")
+}
