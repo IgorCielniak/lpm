@@ -349,6 +349,12 @@ func TestTestSteps(t *testing.T) {
 <pre class="userinput"><kbd class="command">rm -rf tests/x</kbd></pre>
 <p>To test the results, issue (as the root user):</p>
 <pre class="root"><kbd class="command">pushd tests; ./cli-tests.sh; popd</kbd></pre>
+<p>Now run the suite:</p>
+<pre class="userinput"><kbd class="command">touch /etc/fstab
+chown -R tester .
+su tester -c "make -k check"</kbd></pre>
+<p>Remove the temporary group:</p>
+<pre class="root"><kbd class="command">groupdel dummy</kbd></pre>
 <p>Install the package as the root user:</p>
 <pre class="root"><kbd class="command">make install</kbd></pre>
 <p>If the tests of the server are wanted, install as the root user:</p>
@@ -362,7 +368,9 @@ func TestTestSteps(t *testing.T) {
 		"make check": true, "killall httpd": true, "make install": false,
 		// btrfs-progs: the root block "To test the results" is a test (it makes loop devices);
 		// a root block after a looser mention of tests is not
-		"make fssum": true, "rm -rf tests/x": true, "pushd tests; ./cli-tests.sh; popd": true, "make install-tests": false}
+		"make fssum": true, "rm -rf tests/x": true, "pushd tests; ./cli-tests.sh; popd": true, "make install-tests": false,
+		// a test command on any line of a block; a test suite's cleanup
+		"touch /etc/fstab\nchown -R tester .\nsu tester -c \"make -k check\"": true, "groupdel dummy": true}
 	for _, s := range b.Pkgs["pkg"].Steps {
 		if w, ok := want[s.Cmd]; !ok || w != s.Test {
 			t.Errorf("%q: test %v, want %v", s.Cmd, s.Test, w)

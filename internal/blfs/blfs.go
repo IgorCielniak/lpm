@@ -82,13 +82,13 @@ type Package struct {
 // 7: no section number in an LFS package's name ("8.80. Procps-ng").
 // 8: pages of several packages are split into them (Package.Parts); two
 // names without a comma in a list ("cxpm and sxpm") are both read.
-const ParserVersion = 9
+const ParserVersion = 10
 
 // testParaRE: a paragraph that introduces a test block ("To test the
 // results", "the test suite", "shut down the server during the tests",
 // "the number of tests which passed"); not one that only mentions tests
 // ("a dependency only used if you are running the unit tests" is a build fix).
-var testParaRE = regexp.MustCompile(`test.*results|results.*test|test ?suite|\bthe tests\b|\btests which\b|\brun the test|\brunning (the )?tests\b|\btests that are known to fail\b`)
+var testParaRE = regexp.MustCompile(`test.*results|results.*test|test ?suite|\bthe tests\b|\btests which\b|\brun the test|\bbefore running (the )?tests\b|\btests that are known to fail\b`)
 
 // rootTestParaRE: a paragraph that says outright that the block runs the
 // tests, a root block too ("To test the results, issue (as the root user):",
@@ -99,8 +99,11 @@ var rootTestParaRE = regexp.MustCompile(`^to test the (results|package)\b`)
 // admonRE: a note, tip, warning or caution box (no nested divs inside).
 var admonRE = regexp.MustCompile(`(?s)<div class="admon [a-z]+">.*?</div>`)
 
-// testCmdRE: commands that only run or prepare a test suite.
-var testCmdRE = regexp.MustCompile(`^(chown -R tester\b|make (-k )?(check|test)\b|ninja test\b|su tester\b|python3 -m venv [^\n]*\btestenv\b)`)
+// testCmdRE: commands that only run, prepare or clean up after a test suite,
+// on any line of a block (LFS's util-linux block starts with touch
+// /etc/fstab, then chown -R tester and su tester; coreutils removes its
+// test group with groupdel dummy).
+var testCmdRE = regexp.MustCompile(`(?m)^\s*(chown -R tester\b|make (-k )?(check|test)\b|ninja test\b|su tester\b|python3 -m venv [^\n]*\btestenv\b|groupdel dummy\b|groupadd [^\n]*\bdummy\b)`)
 
 // Book is a parsed edition.
 type Book struct {
