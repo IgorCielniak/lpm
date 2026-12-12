@@ -126,6 +126,11 @@ func (s *Store) PlanInstall(pkg *Package, stage string, opt PlanOptions) (*Plan,
 				a.Kind = Keep // changed since the package installed it, or never the package's
 			}
 		}
+		if e.Type != "d" && there {
+			if o := s.other(e.Path); o != "" {
+				conflicts[e.Path] = o // never replaced, not even with Replace
+			}
+		}
 		if e.Type != "d" {
 			if o, ok := own[e.Path]; ok && o != pkg.Name {
 				if !opt.Replace {

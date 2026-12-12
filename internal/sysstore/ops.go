@@ -251,7 +251,7 @@ func (s *Store) Unowned(dirs []string) ([]string, error) {
 			if d.IsDir() {
 				return nil
 			}
-			if own[sys] == "" && (s.Owned == nil || !s.Owned(sys)) {
+			if own[sys] == "" && s.other(sys) == "" {
 				set[sys] = true
 			}
 			return nil

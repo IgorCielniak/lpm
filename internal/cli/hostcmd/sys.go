@@ -77,6 +77,14 @@ func init() {
 func (a app) sysStore() *sysstore.Store {
 	root := cmp.Or(os.Getenv("LPM_SYS_ROOT"), "/")
 	s := sysstore.New(root)
+	opt := a.OptLayout().Opt
+	s.Others = func(p string) string { // links of /opt builds (girepository, D-Bus, udev …)
+		if t, err := os.Readlink(filepath.Join(s.Root, p)); err == nil && strings.HasPrefix(t, opt+"/") {
+			name, _, _ := strings.Cut(strings.TrimPrefix(t, opt+"/"), "/")
+			return "/opt build " + name
+		}
+		return ""
+	}
 	if root == "/" {
 		sm := a.Snapshots()
 		s.Hooks.Snapshot = sm.Before
@@ -413,13 +421,6 @@ func cmdSys(a app) error {
 		dirs := pos
 		if len(dirs) == 0 {
 			dirs = []string{"/usr", "/etc"}
-		}
-		l := a.OptLayout()
-		s.Owned = func(p string) bool { // links of /opt builds outside /usr/local (D-Bus, udev …)
-			if t, err := os.Readlink(filepath.Join(s.Root, p)); err == nil && strings.HasPrefix(t, l.Opt+"/") {
-				return true
-			}
-			return false
 		}
 		files, err := s.Unowned(dirs)
 		if err != nil {
