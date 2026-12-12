@@ -46,6 +46,10 @@ func init() {
 			"  audit [NAME...] [--apply]  archive recipes that lpm upgrade --builds cannot\n" +
 			"               upgrade (no checksums/signature, no release source) and the lines\n" +
 			"               the distributions offer for them; --apply adds those lines\n" +
+			"  new NAME --from lfs:PKG|blfs:PKG  a system recipe from the LFS or BLFS book: the\n" +
+			"               download checked against the book's MD5 (and by hash in the\n" +
+			"               distributions), patches in files/, the book's build steps as steps and\n" +
+			"               its install steps as install (as root over an overlay of /)\n" +
 			"  depends [NAME...] [--apply]  what the installed builds link (libraries of other\n" +
 			"               recipes' builds) against their depends; --apply adds the missing ones\n" +
 			"               (every build from a recipe adds them by itself)\n" +

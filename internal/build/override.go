@@ -39,14 +39,19 @@ const TreeOverrideFile = ".lpm-build.toml"
 //	[env]                     # environment of the build
 //	CFLAGS = "-O2"
 type Override struct {
-	System     string
-	Subdir     string
-	Deps       []string
-	Tools      []string
-	PkgConfig  []string
-	Pre        string
-	Steps      string
-	Post       string
+	System    string
+	Subdir    string
+	Deps      []string
+	Tools     []string
+	PkgConfig []string
+	Pre       string
+	Steps     string
+	Post      string
+	// Install: commands run as root in a private namespace over an overlay
+	// of / after the build, for system recipes (target = "system"): what
+	// they write there is the package. For instructions that install with
+	// absolute paths and no DESTDIR (the LFS and BLFS books).
+	Install    string
 	DistroDeps map[string][]string
 	Env        map[string]string
 	Package    string   // native package name (lpm build --native)
@@ -145,7 +150,7 @@ func (o *Override) merge(src string) error {
 	}
 	for k, v := range tabs[""] {
 		switch k {
-		case "system", "subdir", "pre", "steps", "post", "package":
+		case "system", "subdir", "pre", "steps", "post", "package", "install":
 		case "deps", "tools", "pkgconfig", "depends":
 			l, err := list(v, k)
 			if err != nil {
@@ -168,7 +173,7 @@ func (o *Override) merge(src string) error {
 	for _, f := range []struct {
 		k string
 		p *string
-	}{{"system", &o.System}, {"subdir", &o.Subdir}, {"pre", &o.Pre}, {"steps", &o.Steps}, {"post", &o.Post}, {"package", &o.Package}} {
+	}{{"system", &o.System}, {"subdir", &o.Subdir}, {"pre", &o.Pre}, {"steps", &o.Steps}, {"post", &o.Post}, {"package", &o.Package}, {"install", &o.Install}} {
 		if err := str(f.k, f.p); err != nil {
 			return err
 		}

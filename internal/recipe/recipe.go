@@ -93,12 +93,12 @@ var (
 	gentooAtomRE = regexp.MustCompile(`^gentoo:[A-Za-z0-9][A-Za-z0-9+_.-]*/[A-Za-z0-9][A-Za-z0-9+_.-]*$`)
 	// checksums = "fedora:PACKAGE" (Fedora's dist-git sources) or "blfs:ID" (the BLFS book's MD5)
 	fedoraPkgRE       = regexp.MustCompile(`^fedora:[A-Za-z0-9][A-Za-z0-9+_.-]*$`)
-	blfsIDRE          = regexp.MustCompile(`^blfs:[A-Za-z0-9._+-]+$`)
-	distroChecksumsRE = regexp.MustCompile(`^(gentoo|fedora|blfs):`)
+	blfsIDRE          = regexp.MustCompile(`^blfs:[A-Za-z0-9._+-]+$|^lfs:[a-z0-9._+-]+$`)
+	distroChecksumsRE = regexp.MustCompile(`^(gentoo|fedora|blfs|lfs):`)
 	// an OpenPGP v4 fingerprint (spaces allowed, as gpg prints it; removed by Fingerprint)
 	fingerprintRE = regexp.MustCompile(`^([0-9A-Fa-f][ \t]*){40}$`)
 	// where an archive recipe's releases are published
-	releaseRE = regexp.MustCompile(`^((github|codeberg):[A-Za-z0-9._-]+/[A-Za-z0-9._-]+|gitlab:[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)+|blfs:[A-Za-z0-9._+-]+|mozilla:(firefox|firefox-esr|firefox-beta|firefox-devedition|firefox-nightly)|gentoo:[A-Za-z0-9][A-Za-z0-9+_.-]*/[A-Za-z0-9][A-Za-z0-9+_.-]*)$`)
+	releaseRE = regexp.MustCompile(`^((github|codeberg):[A-Za-z0-9._-]+/[A-Za-z0-9._-]+|gitlab:[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)+|blfs:[A-Za-z0-9._+-]+|lfs:[a-z0-9._+-]+|mozilla:(firefox|firefox-esr|firefox-beta|firefox-devedition|firefox-nightly)|gentoo:[A-Za-z0-9][A-Za-z0-9+_.-]*/[A-Za-z0-9][A-Za-z0-9+_.-]*)$`)
 	// archive and release download URLs on the forges lpm can ask for releases
 	forgeURLRE = regexp.MustCompile(`^https://(github\.com|gitlab\.com|codeberg\.org)/([A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)+?)/(?:-/)?(?:archive|releases)/`)
 )
@@ -186,7 +186,7 @@ func Parse(name, src string) (*Recipe, error) {
 	case r.Track != "" && r.Git == "":
 		return nil, errors.New("track is for git recipes")
 	case r.Upstream != "" && r.Git == "" && !releaseRE.MatchString(r.Upstream):
-		return nil, fmt.Errorf("upstream: %q; for an archive recipe give where releases are published: github:OWNER/REPO, gitlab:GROUP/PROJECT, codeberg:OWNER/REPO, blfs:ID, gentoo:CATEGORY/PACKAGE or mozilla:firefox (-esr, -beta, -devedition, -nightly)", r.Upstream)
+		return nil, fmt.Errorf("upstream: %q; for an archive recipe give where releases are published: github:OWNER/REPO, gitlab:GROUP/PROJECT, codeberg:OWNER/REPO, blfs:ID, lfs:ID, gentoo:CATEGORY/PACKAGE or mozilla:firefox (-esr, -beta, -devedition, -nightly)", r.Upstream)
 	case r.Track != "" && r.Upstream == "":
 		return nil, errors.New("track needs upstream = the repository to follow")
 	case r.Track != "" && !branchRE.MatchString(r.Track):
@@ -205,8 +205,8 @@ func Parse(name, src string) (*Recipe, error) {
 		return nil, fmt.Errorf("checksums: %q (want gentoo:CATEGORY/PACKAGE, e.g. gentoo:media-video/mpv)", r.Checksums)
 	case strings.HasPrefix(r.Checksums, "fedora:") && !fedoraPkgRE.MatchString(r.Checksums):
 		return nil, fmt.Errorf("checksums: %q (want fedora:PACKAGE, Fedora's package name, e.g. fedora:bluez)", r.Checksums)
-	case strings.HasPrefix(r.Checksums, "blfs:") && !blfsIDRE.MatchString(r.Checksums):
-		return nil, fmt.Errorf("checksums: %q (want blfs:ID, the BLFS book's package id, e.g. blfs:bluez)", r.Checksums)
+	case (strings.HasPrefix(r.Checksums, "blfs:") || strings.HasPrefix(r.Checksums, "lfs:")) && !blfsIDRE.MatchString(r.Checksums):
+		return nil, fmt.Errorf("checksums: %q (want blfs:ID or lfs:ID, the book's package id, e.g. blfs:bluez, lfs:gzip)", r.Checksums)
 	case r.Signature != "" && distroChecksumsRE.MatchString(r.Checksums):
 		return nil, errors.New("checksums = gentoo:/fedora:/blfs:… are checked against the distribution's list: no signature/signing_key with them")
 	case r.Signature != "" && !fingerprintRE.MatchString(r.SigningKey):

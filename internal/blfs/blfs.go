@@ -60,13 +60,28 @@ type Package struct {
 // same book; an index saved by an older parser is Stale and gets parsed again.
 // 2: headings whose anchor the book wraps (177 packages were missing).
 // 3: the "Installed Libraries" list (Package.Libraries).
-const ParserVersion = 3
+// 4: a step is a test by the paragraph right before it (bash's make install
+// was taken for one), and test preparation (chown -R tester) is one.
+const ParserVersion = 4
+
+// testParaRE: a paragraph that introduces a test block ("To test the
+// results", "the test suite", "shut down the server during the tests",
+// "the number of tests which passed"); not one that only mentions tests
+// ("a dependency only used if you are running the unit tests" is a build fix).
+var testParaRE = regexp.MustCompile(`test.*results|results.*test|test ?suite|\bthe tests\b|\btests which\b|\brun the test`)
+
+// admonRE: a note, tip, warning or caution box (no nested divs inside).
+var admonRE = regexp.MustCompile(`(?s)<div class="admon [a-z]+">.*?</div>`)
+
+// testCmdRE: commands that only run or prepare a test suite.
+var testCmdRE = regexp.MustCompile(`^(chown -R tester\b|make (-k )?(check|test)\b|ninja test\b|su tester\b|python3 -m venv [^\n]*\btestenv\b)`)
 
 // Book is a parsed edition.
 type Book struct {
 	Release string
 	Pkgs    map[string]*Package
-	Parser  int // the ParserVersion that made it (0: before versions)
+	Parser  int    // the ParserVersion that made it (0: before versions)
+	Kind    string // "lfs" for the LFS book (ParseLFS), "" for BLFS
 }
 
 // Stale reports an index made by an older parser than this one.
@@ -211,13 +226,19 @@ func Parse(page string) (*Book, error) {
 		for _, inst := range divs(sec, "installation") {
 			prev := 0
 			for _, m := range preRE.FindAllStringSubmatchIndex(inst, -1) {
-				before := strings.ToLower(oneLine(inst[prev:m[0]]))
+				// the paragraph right before the block says what it is ("To test the
+				// results, issue:", "Install the package:"); text further up may
+				// talk about tests without this block being one
+				gap := admonRE.ReplaceAllString(inst[prev:m[0]], "") // a note or warning is an aside
+				if i := strings.LastIndex(gap, "<p"); i >= 0 {
+					gap = gap[i:]
+				}
+				before := strings.ToLower(oneLine(gap))
 				prev = m[1]
 				body := inst[m[4]:m[5]]
 				st := Step{Root: inst[m[2]:m[3]] == "root", Cmd: strings.TrimSpace(Text(body)),
 					Placeholder: replRE.MatchString(body)}
-				st.Test = !st.Root && strings.Contains(before, "test") &&
-					(strings.Contains(before, "results") || strings.Contains(before, "test suite"))
+				st.Test = !st.Root && testParaRE.MatchString(before) || testCmdRE.MatchString(st.Cmd)
 				if st.Cmd != "" {
 					p.Steps = append(p.Steps, st)
 				}

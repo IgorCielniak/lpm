@@ -12,7 +12,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/IgorCielniak/lpm/internal/archive"
@@ -477,18 +476,7 @@ func (a app) blfsInstall(b *blfs.Book, p *blfs.Package) error {
 			return err
 		}
 	}
-	// 2. the steps and the script that runs them in the namespace
-	stepsDir := filepath.Join(work, "steps")
-	os.MkdirAll(stepsDir, 0o755)
-	cwdFile := filepath.Join(work, "cwd")
-	if err := os.WriteFile(cwdFile, []byte(srcDir+"\n"), 0o644); err != nil {
-		return err
-	}
-	if bu.Drop {
-		if out, err := exec.Command("chown", "-R", fmt.Sprintf("%d:%d", bu.UID, bu.GID), "--", work).CombinedOutput(); err != nil {
-			return fmt.Errorf("chown %s: %v: %s", work, err, out)
-		}
-	}
+	// 2. the steps, in a namespace over an overlay of / (what they write is captured)
 	n := a.BuildJobs()
 	common := []string{"TERM=" + cmp.Or(os.Getenv("TERM"), "dumb"), "LANG=" + cmp.Or(os.Getenv("LANG"), "C.UTF-8"),
 		fmt.Sprintf("MAKEFLAGS=-j%d", n), fmt.Sprintf("NINJAJOBS=%d", n), fmt.Sprintf("CMAKE_BUILD_PARALLEL_LEVEL=%d", n),
@@ -499,57 +487,15 @@ func (a app) blfsInstall(b *blfs.Book, p *blfs.Package) error {
 	if libPath != "" {
 		common = append(common, "LIBRARY_PATH="+libPath)
 	}
-	q := func(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
-	envArgs := func(env []string) string {
-		var out []string
-		for _, e := range env {
-			out = append(out, q(e))
-		}
-		return strings.Join(out, " ")
-	}
 	userEnv := append([]string{"PATH=/usr/local/bin:/usr/bin", "HOME=" + bu.Home, "USER=" + bu.Name, "LOGNAME=" + bu.Name}, common...)
 	rootEnv := append([]string{"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin", "HOME=/root", "USER=root", "LOGNAME=root"}, common...)
-	tmp, err := os.MkdirTemp("/run", "lpm-blfs-")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp)
-	upperCopy := filepath.Join(work, "upper")
-	var sh strings.Builder
-	fmt.Fprintf(&sh, `set -e
-T=%s W=%s
-mount -t tmpfs -o mode=0755 lpm-blfs "$T"
-mkdir "$T/upper" "$T/work" "$T/m"
-mount -t overlay lpm-blfs -o lowerdir=/,upperdir="$T/upper",workdir="$T/work" "$T/m"
-for d in dev proc sys tmp home; do
-	if mountpoint -q "/$d"; then mount --rbind "/$d" "$T/m/$d"; fi
-done
-mount -t tmpfs -o mode=0755 lpm-run "$T/m/run"
-mount --bind "$W" "$T/m$W"
-`, q(tmp), q(work))
+	var steps []overlayStep
 	for _, i := range run {
 		s := p.Steps[i]
-		file := filepath.Join(stepsDir, strconv.Itoa(i+1)+".sh")
-		body := fmt.Sprintf("cd \"$(cat %s)\"\ntrap 'pwd > %s' EXIT\nset -e\n%s\n", q(cwdFile), q(cwdFile), blfs.Relocate(s.Cmd, prefix))
-		if err := os.WriteFile(file, []byte(body), 0o644); err != nil {
-			return err
-		}
-		who, chroot, env := "you", `chroot "$T/m"`, rootEnv
-		if s.Root {
-			who = "root"
-		} else if bu.Drop {
-			chroot = fmt.Sprintf(`chroot --userspec=%d:%d "$T/m"`, bu.UID, bu.GID)
-			env = userEnv
-		}
-		fmt.Fprintf(&sh, "echo %s\n%s /usr/bin/env -i %s /bin/bash %s\n",
-			q(ui.Bold(fmt.Sprintf(":: step %d (as %s)", i+1, who))), chroot, envArgs(env), q(file))
+		steps = append(steps, overlayStep{Label: fmt.Sprintf("step %d", i+1), Root: s.Root, Cmd: blfs.Relocate(s.Cmd, prefix)})
 	}
-	fmt.Fprintf(&sh, "mkdir %s\ncp -a \"$T/upper/.\" %s/\n", q(upperCopy), q(upperCopy))
-	cmd := exec.Command("/bin/bash", "-c", sh.String())
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = nil, os.Stdout, os.Stderr
-	cmd.Env = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin"}
-	cmd.SysProcAttr = &syscall.SysProcAttr{Unshareflags: syscall.CLONE_NEWNS}
-	if err := cmd.Run(); err != nil {
+	upperCopy, err := runInOverlay(work, srcDir, steps, bu, userEnv, rootEnv)
+	if err != nil {
 		keep = true
 		return fmt.Errorf("a step failed (%v); nothing was installed. The tree is kept at %s\n(lpm blfs info %s numbers the steps; --skip leaves some out)", err, work, p.ID)
 	}

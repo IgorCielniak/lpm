@@ -577,7 +577,13 @@ func (a app) buildOnLFS(r *forge.Ref, info *forge.Repo, rel *forge.Release) erro
 	env = append(env, ov.Environ()...)
 	ui.Info("building %s with %s", r.Key(), plan.System)
 	start := time.Now()
-	cmd := exec.Command("/bin/sh", "-c", "set -e\n"+plan.Steps) // plan includes the override's pre and post
+	script := "set -e\n" + plan.Steps // plan includes the override's pre and post
+	cwdFile := filepath.Join(work, "cwd-build")
+	if system && ov.Install != "" {
+		// the install steps start where the build ended (cd build …)
+		script = "trap 'pwd > " + cwdFile + "' EXIT\n" + script
+	}
+	cmd := exec.Command("/bin/sh", "-c", script)
 	cmd.Dir = filepath.Join(srcDir, ov.Subdir)
 	cmd.Env = env
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = nil, os.Stdout, os.Stderr
@@ -586,6 +592,51 @@ func (a app) buildOnLFS(r *forge.Ref, info *forge.Repo, rel *forge.Release) erro
 	}
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("build failed (%v); the tree is kept at %s for inspection\n(extra steps or environment go in %s, see `lpm help build`)", err, srcDir, userOverride)
+	}
+	if system && ov.Install != "" {
+		// 3b. the install steps, as root over an overlay of / (they install
+		// with absolute paths, as the books' instructions do)
+		if os.Geteuid() != 0 {
+			return errors.New("install steps run as root in a private namespace: run lpm as root")
+		}
+		from := filepath.Join(srcDir, ov.Subdir)
+		if b, err := os.ReadFile(cwdFile); err == nil && strings.TrimSpace(string(b)) != "" {
+			from = strings.TrimSpace(string(b))
+		}
+		rootEnv := []string{"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin", "HOME=/root", "USER=root", "LOGNAME=root",
+			"TERM=" + cmp.Or(os.Getenv("TERM"), "dumb"), "LANG=" + cmp.Or(os.Getenv("LANG"), "C.UTF-8"), "PREFIX=/usr",
+			fmt.Sprintf("MAKEFLAGS=-j%d", jobs), fmt.Sprintf("JOBS=%d", jobs)}
+		rootEnv = append(rootEnv, ov.Environ()...)
+		upper, err := runInOverlay(work, from, []overlayStep{{Label: "install", Root: true, Cmd: ov.Install}}, bu, nil, rootEnv)
+		if err != nil {
+			return fmt.Errorf("the install steps failed (%v); nothing was installed (tree kept at %s)", err, work)
+		}
+		deleted, err := systemUpper(upper, work)
+		for _, d := range deleted {
+			ui.Warn("the install steps deleted %s; lpm leaves it", d)
+		}
+		if err != nil {
+			return fmt.Errorf("%w\n(nothing was installed; tree kept at %s)", err, work)
+		}
+		if fsx.NoFiles(upper) {
+			return fmt.Errorf("the install steps installed nothing (tree kept at %s)", work)
+		}
+		if !hostRunsSystemd() {
+			if dropped, err := dropSystemdFiles(upper); err != nil {
+				return err
+			} else if len(dropped) > 0 {
+				ui.Info("left out %d systemd-only file(s) (this system does not run systemd): %s", len(dropped), strings.Join(dropped, ", "))
+			}
+		}
+		if err := a.installSystemBuild(name, ver, r.Key(), upper, adopt); err != nil {
+			return fmt.Errorf("%w\n(the build is kept at %s)", err, work)
+		}
+		if r.Host == "recipe" {
+			a.autoDepends(r.Repo, true)
+		}
+		cleanup()
+		ui.Info("built %s %s in %s", r.Key(), version, time.Since(start).Round(time.Second))
+		return nil
 	}
 	// 4. check what was installed
 	staged := stage + prefix

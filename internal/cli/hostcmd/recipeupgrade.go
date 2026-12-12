@@ -179,6 +179,17 @@ func (a app) latestRecipeRelease(name string, rec *recipe.Recipe) (string, strin
 	if atom, ok := strings.CutPrefix(src, "gentoo:"); ok {
 		return a.gentooRelease(atom, rec)
 	}
+	if id, ok := strings.CutPrefix(src, "lfs:"); ok {
+		book, err := a.lfsIndex()
+		if err != nil {
+			return "", src, fmt.Errorf("no LFS book (lpm lfs sync fetches it)")
+		}
+		p := book.Pkgs[id]
+		if p == nil || p.Version == "" {
+			return "", src, fmt.Errorf("LFS %s has no package %s", book.Release, id)
+		}
+		return p.Version, "LFS " + book.Release, nil
+	}
 	if id, ok := strings.CutPrefix(src, "blfs:"); ok {
 		book, err := a.blfsIndex()
 		if err != nil {
