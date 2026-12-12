@@ -110,7 +110,9 @@ func contains(l []string, s string) bool {
 // installRE finds a step that installs: the build ends before it.
 var installRE = regexp.MustCompile(`(?m)(\bmake\b[^\n]*\binstall\b|\bninja\b[^\n]*\binstall\b|\bmeson install\b|\bcmake --install\b|^install\s|\binstall -[a-zA-Z]|\bpip3 install\b|\binstaller\b)`)
 
-// SplitInstall divides a package's steps (tests left out) into the build
+// SplitInstall divides a package's steps (tests left out; a step with text
+// to fill in kept, so the recipe fails until it is filled rather than lacking
+// it: groff's PAGE=<paper_size> ./configure) into the build
 // and the install: for a BLFS package root's steps are the install; for an
 // LFS package (all root) the install starts at the first step that installs
 // (make install, ninja install, install -v …); with no such step (Iana-Etc
@@ -118,7 +120,7 @@ var installRE = regexp.MustCompile(`(?m)(\bmake\b[^\n]*\binstall\b|\bninja\b[^\n
 func (p *Package) SplitInstall(lfs bool) (build, install []string) {
 	inInstall := false
 	for _, s := range p.Steps {
-		if s.Test || s.Placeholder {
+		if s.Test {
 			continue
 		}
 		if lfs {

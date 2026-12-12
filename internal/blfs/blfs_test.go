@@ -281,6 +281,11 @@ func TestParseLFS(t *testing.T) {
 		t.Errorf("split: build %q install %q", build, install)
 	}
 	copyOnly := &Package{Steps: []Step{{Cmd: "cp -v services protocols /etc"}, {Cmd: "make check", Test: true}}}
+	// a step with text to fill in stays (groff's configure: the recipe must not lack it)
+	groff := &Package{Steps: []Step{{Cmd: "PAGE=<paper_size> ./configure --prefix=/usr", Placeholder: true}, {Cmd: "make -j1"}, {Cmd: "make install"}}}
+	if build, _ := groff.SplitInstall(true); strings.Join(build, "|") != "PAGE=<paper_size> ./configure --prefix=/usr|make -j1" {
+		t.Errorf("a step with text to fill in: %q", build)
+	}
 	if build, install := copyOnly.SplitInstall(true); len(build) != 0 || strings.Join(install, "|") != "cp -v services protocols /etc" {
 		t.Errorf("an LFS page with no install step (Iana-Etc): build %q install %q", build, install)
 	}
