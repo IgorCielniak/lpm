@@ -111,7 +111,9 @@ func (l *Layout) systemDirs() [][2]string {
 		{"lib/udev/rules.d/*.rules", l.System + "/usr/lib/udev/rules.d"},
 		{"lib/udev/hwdb.d/*.hwdb", l.System + "/usr/lib/udev/hwdb.d"},
 		{"lib/gdk-pixbuf-2.0/2.10.0/loaders/*.so", l.PixbufLoaders},
+		{"lib64/gdk-pixbuf-2.0/2.10.0/loaders/*.so", l.PixbufLoaders},
 		{"lib/gio/modules/*.so", l.GIOModules},
+		{"lib64/gio/modules/*.so", l.GIOModules},
 	}
 }
 
@@ -306,12 +308,13 @@ func (l *Layout) plan(real string) ([]Link, error) {
 			add(rel(f), filepath.Join(l.Local, d, filepath.Base(f)))
 		}
 	}
-	for _, pat := range []string{"lib/*.so", "lib/*.so.*"} {
+	// lib64: meson's default libdir on a multilib-style LFS (/usr/lib64)
+	for _, pat := range []string{"lib/*.so", "lib/*.so.*", "lib64/*.so", "lib64/*.so.*"} {
 		for _, f := range glob(real, pat) {
 			add(rel(f), filepath.Join(l.Local, "lib", filepath.Base(f)))
 		}
 	}
-	for _, pat := range []string{"lib/pkgconfig/*.pc", "share/pkgconfig/*.pc"} {
+	for _, pat := range []string{"lib/pkgconfig/*.pc", "lib64/pkgconfig/*.pc", "share/pkgconfig/*.pc"} {
 		for _, f := range glob(real, pat) {
 			add(rel(f), filepath.Join(l.Local, "lib/pkgconfig", filepath.Base(f)))
 		}

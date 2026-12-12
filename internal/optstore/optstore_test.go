@@ -114,6 +114,25 @@ func TestPlanCoversTheLayout(t *testing.T) {
 	}
 }
 
+// TestPlanLib64: a build that installs into lib64 (meson's default libdir on
+// this LFS) gets its libraries and pkg-config files linked like lib's;
+// static archives and other lib64 files stay unlinked.
+func TestPlanLib64(t *testing.T) {
+	l, _ := newLayout(t)
+	version(t, l, "glu", "9.0.3", "lib64/libGLU.so", "lib64/libGLU.so.1", "lib64/libGLU.so.1.3.1",
+		"lib64/libGLU.a", "lib64/pkgconfig/glu.pc", "lib64/cmake/glu.cmake", "include/GL/glu.h")
+	_, links, _, err := l.Plan("glu")
+	if err != nil {
+		t.Fatal(err)
+	}
+	L := l.Local
+	want := []string{L + "/include/GL/glu.h", L + "/lib/libGLU.so", L + "/lib/libGLU.so.1", L + "/lib/libGLU.so.1.3.1",
+		L + "/lib/pkgconfig/glu.pc"}
+	if got := targets(links); strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("plan:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
 func TestExtraIsValidated(t *testing.T) {
 	for _, line := range []string{
 		"lib/x /relative/ok/but/missing-source",
