@@ -6,6 +6,7 @@ import (
 	"cmp"
 	"compress/gzip"
 	"fmt"
+	"github.com/IgorCielniak/lpm/internal/config"
 	"io"
 	"os"
 	"os/exec"
@@ -40,16 +41,20 @@ type kernelCtx struct {
 	a       app
 	s       kernel.Settings
 	p       kernel.Paths
-	root    string // LPM_KERNEL_ROOT
-	state   string // the state file
-	keys    string // lpm's keyring directory
+	root    string       // LPM_KERNEL_ROOT
+	sys     config.Paths // the system's locations (config.SystemPaths)
+	state   string       // the state file
+	keys    string       // lpm's keyring directory
 	running string
 	dry     bool
 }
 
 func (a app) kernelCtx() (*kernelCtx, error) {
-	s := kernel.DefaultSettings(a.Cfg.Paths.Cache, a.Cfg.Paths.Data)
-	if err := kernel.LoadSettings(filepath.Join(a.Cfg.Paths.Config, "kernel.toml"), &s); err != nil {
+	// the machine's kernels: their settings, records and keys are the
+	// system's whoever runs lpm (lpm inventory as a user sees them too)
+	sys := config.SystemPaths()
+	s := kernel.DefaultSettings(sys.Cache, sys.Data)
+	if err := kernel.LoadSettings(filepath.Join(sys.Config, "kernel.toml"), &s); err != nil {
 		return nil, err
 	}
 	root := strings.TrimRight(os.Getenv("LPM_KERNEL_ROOT"), "/")
@@ -59,8 +64,9 @@ func (a app) kernelCtx() (*kernelCtx, error) {
 	}
 	k := &kernelCtx{a: a, s: s, root: root,
 		p:       kernel.Paths{Boot: root + "/boot", Modules: mods, GrubCfg: root + s.GrubCfg, GrubFile: root + s.GrubFile},
-		state:   filepath.Join(a.Cfg.Paths.Data, "kernel", "kernels.json"),
-		keys:    filepath.Join(a.Cfg.Paths.Data, "kernel", "keys"),
+		sys:     sys,
+		state:   filepath.Join(sys.Data, "kernel", "kernels.json"),
+		keys:    filepath.Join(sys.Data, "kernel", "keys"),
 		running: cmp.Or(os.Getenv("LPM_KERNEL_RUNNING"), kconfig.Release()),
 		dry:     a.Dry()}
 	return k, nil
@@ -333,7 +339,7 @@ func (k *kernelCtx) snapGrub() {
 // ---------------------------------------------------------------- remove, clean, default
 
 func (k *kernelCtx) cmdSettings() error {
-	fmt.Printf("settings file  %s\n", cmp.Or(k.s.File, filepath.Join(k.a.Cfg.Paths.Config, "kernel.toml")+" (not there: defaults)"))
+	fmt.Printf("settings file  %s\n", cmp.Or(k.s.File, filepath.Join(k.sys.Config, "kernel.toml")+" (not there: defaults)"))
 	s := k.s
 	rows := [][2]string{{"source_dir", s.SourceDir}, {"build_root", s.BuildRoot}, {"track", s.Track},
 		{"localversion", map[bool]string{true: fmt.Sprintf("%q", s.LocalVersion), false: "(the base configuration's)"}[s.LocalSet]},
@@ -348,7 +354,7 @@ func (k *kernelCtx) cmdSettings() error {
 	w.Flush()
 	fmt.Printf("state          %s\nkeys           %s\n", k.state, k.keys)
 	if k.s.File == "" {
-		fmt.Printf("\nA template (save it as %s):\n\n%s", filepath.Join(k.a.Cfg.Paths.Config, "kernel.toml"), k.s.Template())
+		fmt.Printf("\nA template (save it as %s):\n\n%s", filepath.Join(k.sys.Config, "kernel.toml"), k.s.Template())
 	}
 	return nil
 }

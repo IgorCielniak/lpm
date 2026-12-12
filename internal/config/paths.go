@@ -57,11 +57,7 @@ func pathsFor(name string) Paths {
 		}
 	}
 	if os.Geteuid() == 0 && os.Getenv("LPM_USER_MODE") == "" {
-		return Paths{
-			Config: "/etc/" + name, Data: "/var/lib/" + name, Cache: "/var/cache/" + name,
-			Bin: "/usr/local/bin", Apps: "/usr/local/share/applications", Icons: "/usr/local/share/icons",
-			Root: true,
-		}
+		return rootPaths(name)
 	}
 	return Paths{
 		Config: xdg("XDG_CONFIG_HOME", filepath.Join(home, ".config"), name),
@@ -71,6 +67,25 @@ func pathsFor(name string) Paths {
 		Apps:   xdg("XDG_DATA_HOME", filepath.Join(home, ".local/share"), "applications"),
 		Icons:  xdg("XDG_DATA_HOME", filepath.Join(home, ".local/share"), "icons"),
 	}
+}
+
+// rootPaths are the system-wide locations (root's).
+func rootPaths(name string) Paths {
+	return Paths{
+		Config: "/etc/" + name, Data: "/var/lib/" + name, Cache: "/var/cache/" + name,
+		Bin: "/usr/local/bin", Apps: "/usr/local/share/applications", Icons: "/usr/local/share/icons",
+		Root: true,
+	}
+}
+
+// SystemPaths are the system-wide locations whoever runs lpm: what belongs
+// to the machine (its kernels) is there, not in a user's directories.
+// With LPM_ROOT, or in Termux, they are the default ones.
+func SystemPaths() Paths {
+	if os.Getenv("LPM_ROOT") != "" || IsTermux() {
+		return pathsFor("lpm")
+	}
+	return rootPaths("lpm")
 }
 
 func termuxPrefix() string {

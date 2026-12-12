@@ -196,7 +196,7 @@ func (k *kernelCtx) showPlan(p *kernel.Plan, bu build.User) {
 		fmt.Printf("  builds as     %s\n", bu.Name)
 	}
 	fmt.Printf("  installs to   %s, %s\n", k.p.Boot, filepath.Join(k.p.Modules, p.Rel))
-	fmt.Printf("  settings      %s\n", cmp.Or(k.s.File, filepath.Join(k.a.Cfg.Paths.Config, "kernel.toml")+" (not there: defaults)"))
+	fmt.Printf("  settings      %s\n", cmp.Or(k.s.File, filepath.Join(k.sys.Config, "kernel.toml")+" (not there: defaults)"))
 	if p.Spec.Snapshot {
 		sm := k.a.Snapshots()
 		fmt.Printf("  snapshots     %s (%s)\n", cmp.Or(sm.Kind, "none"), sm.Reason)
