@@ -22,6 +22,7 @@ import (
 // older than the package's is its own when its source archive has it (an
 // install that kept the archive's times), else left out (other software's
 // that kept its own time). A program's man pages are sections 1, 6 and 8.
+// Nothing in /boot.
 func TestSysAdoptBookLater(t *testing.T) {
 	e := newEnv(t, "LPM_NATIVE=lfs")
 	root := t.TempDir()
@@ -42,6 +43,7 @@ func TestSysAdoptBookLater(t *testing.T) {
 		"/usr/share/dbus-1/its/gtkbuilder.its":            install.Add(-200 * 24 * time.Hour), // gtk3's, its own time
 		"/usr/share/man/man8/dbus-daemon.8":               install,
 		"/usr/share/man/man2/dbus-daemon.2":               install, // a man-pages page of the same name
+		"/boot/dbus/grubenv":                              install, // /boot: grub-install's, the kernels'
 	}
 	for p, mt := range files {
 		full := filepath.Join(root, p)
@@ -51,7 +53,7 @@ func TestSysAdoptBookLater(t *testing.T) {
 	}
 	lfs := &blfs.Book{Release: "13.1", Kind: "lfs", Parser: blfs.ParserVersion, Pkgs: map[string]*blfs.Package{
 		"dbus": {ID: "dbus", Name: "D-Bus", Version: "1.16.2", URL: "https://x/dbus-1.16.2.tar.xz",
-			Programs: []string{"dbus-daemon", "dbus-late-named"}, Directories: []string{"/usr/share/dbus-1", "/usr/include/dbus-1.0"}},
+			Programs: []string{"dbus-daemon", "dbus-late-named"}, Directories: []string{"/usr/share/dbus-1", "/usr/include/dbus-1.0", "/boot/dbus"}},
 	}}
 	blfsBook := &blfs.Book{Release: "13.1", Parser: blfs.ParserVersion, Pkgs: map[string]*blfs.Package{
 		"at-spi2-core": {ID: "at-spi2-core", Name: "At-Spi2 Core", Version: "2.62.0", URL: "https://y/at-spi2-core-2.62.0.tar.xz",
@@ -103,6 +105,7 @@ verified = "test"
 	}
 	mustLack(t, dbus, "gtkbuilder.its")
 	mustLack(t, dbus, "dbus-daemon.2")
+	mustLack(t, dbus, "/boot")
 	mustLack(t, dbus, "blueman.service")
 	mustLack(t, dbus, "org.a11y.Bus.service")
 	mustContain(t, e.run("sys", "files", "at-spi2-core"), "/usr/share/dbus-1/services/org.a11y.Bus.service")

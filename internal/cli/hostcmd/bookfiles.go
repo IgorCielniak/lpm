@@ -144,7 +144,8 @@ func (x *sysIndex) exists(p string) bool {
 // (with their versioned names, .la files and the pkg-config files that link
 // them), its directories (the book's version in their names replaced by
 // ver), the paths the lists name, its info manual, translations and
-// documentation directory. Only what exists is listed.
+// documentation directory. Only what exists is listed, and nothing in /boot
+// (GRUB's /boot/grub is what grub-install wrote for this machine).
 func (x *sysIndex) bookFiles(p *blfs.Package, ver string) []string {
 	set := map[string]bool{}
 	add := func(path string) {
@@ -220,7 +221,9 @@ func (x *sysIndex) bookFiles(p *blfs.Package, ver string) []string {
 	}
 	out := make([]string, 0, len(set))
 	for p := range set {
-		out = append(out, p)
+		if !strings.HasPrefix(p, "/boot/") { // what grub-install writes for this machine; the kernels' (lpm kernel)
+			out = append(out, p)
+		}
 	}
 	sort.Strings(out)
 	return out
