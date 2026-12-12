@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"os/user"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -385,6 +386,13 @@ func (a app) gentooRelease(atom string, rec *recipe.Recipe) (string, string, err
 		}
 	}
 	rel, _ := rec.SourceVersion() // 1.6.12 for a local build 1.6.12-bt
+	if mine == "" {
+		// Gentoo dropped this release: its other releases named like ours
+		// (pygobject-3.56.3.tar.gz) still give the newest one
+		if own := path.Base(rec.Archive.URL); strings.Contains(own, rel) {
+			mine = own
+		}
+	}
 	if mine == "" || !strings.Contains(mine, rel) {
 		return "", where, fmt.Errorf("Gentoo's Manifest does not list %s (version %s)", filepath.Base(local), rel)
 	}
