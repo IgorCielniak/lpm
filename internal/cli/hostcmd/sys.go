@@ -117,6 +117,14 @@ func (a app) sysStore() *sysstore.Store {
 			name, _, _ := strings.Cut(strings.TrimPrefix(t, opt+"/"), "/")
 			return "/opt build " + name
 		}
+		// the modules of a kernel in /boot are the kernel's (lpm kernel)
+		if rest, ok := strings.CutPrefix(p, "/usr/lib/modules/"); ok {
+			if rel, _, ok := strings.Cut(rest, "/"); ok {
+				if _, err := os.Stat(filepath.Join(s.Root, "boot", "vmlinuz-"+rel)); err == nil {
+					return "kernel " + rel + " (lpm kernel)"
+				}
+			}
+		}
 		return ""
 	}
 	if root == "/" {
@@ -502,12 +510,7 @@ func cmdSys(a app) error {
 			return err
 		}
 		if a.Opts.Bool("count") {
-			counts := map[string]int{}
-			for _, f := range files {
-				parts := strings.SplitN(strings.TrimPrefix(f, "/"), "/", 4)
-				k := "/" + strings.Join(parts[:min(len(parts)-1, 3)], "/")
-				counts[k]++
-			}
+			counts := unownedByDir(files)
 			keys := make([]string, 0, len(counts))
 			for k := range counts {
 				keys = append(keys, k)

@@ -273,7 +273,7 @@ var allowed = []string{"/usr/", "/etc/", "/var/", "/lib64/", "/lib/", "/bin/", "
 
 // managed are system directories nothing installs below: lpm's own data,
 // /usr/local (where /opt builds are linked), runtime and temporary files.
-var managed = []string{"/usr/local/", "/var/lib/lpm/", "/var/tmp/", "/var/run/", "/var/lock/", "/var/cache/lpm/"}
+var managed = []string{"/usr/local/", "/var/lib/lpm/", "/var/tmp/", "/var/run/", "/var/lock/", "/var/cache/lpm/", "/etc/lpm/"}
 
 func checkPath(p string) error {
 	for _, m := range managed {

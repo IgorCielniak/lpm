@@ -51,7 +51,8 @@ func TestInventory(t *testing.T) {
 	mustLack(t, out, " sed")
 	mustContain(t, out, "1 LFS packages list no programs or libraries to find them by: man-pages")
 	mustContain(t, out, "1 others in /boot [6.1-distro]")
-	mustContain(t, out, "total managed by lpm: 1; not yet: 3")
+	mustContain(t, out, "1 file in /usr and /etc no package owns yet, in 1 directory")
+	mustContain(t, out, "total managed by lpm: 1; not yet: 4")
 	// -v: the packages under their heading
 	out, _ = e.try("inventory", "--offline", "-v")
 	if i, j := strings.Index(out, "LFS packages in /usr"), strings.Index(out, "/usr/bin/gzip"); i < 0 || j < i {

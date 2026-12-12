@@ -189,9 +189,7 @@ func (a app) inventorySys() (managed, unmanaged int, err error) {
 	} else {
 		fmt.Printf("  %s %d files made by triggers from every package's files, all current (lpm sys triggers)\n", ui.Mark(true), made)
 	}
-	if files, err := s.Unowned([]string{"/usr", "/etc"}); err == nil {
-		fmt.Printf("  %d files in /usr and /etc no system package owns yet (lpm sys unowned --count)\n", len(files))
-	}
+	unmanaged += a.inventoryLeftovers(s, verbose)
 
 	return managed, unmanaged, nil
 }
