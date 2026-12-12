@@ -264,6 +264,8 @@ chmod 755 $DESTDIR$PREFIX/bin/tool
 	mustContain(t, string(b), `/dl/tool-1.1.tar.gz"`)
 	// now current: nothing more to do
 	mustLack(t, e.run("upgrade", "--no-native"), "released")
+	// lpm recipes bump with the release itself: already there (not a bump to 1.1 again)
+	mustContain(t, e.run("recipes", "bump", "tool", "1.1"), "tool is already at 1.1-bt")
 }
 
 // TestGentooDroppedRelease: Gentoo's Manifest no longer lists the recipe's

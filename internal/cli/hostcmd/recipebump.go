@@ -73,11 +73,12 @@ func (a app) recipeBump(args []string) error {
 	if !bumpVersionRE.MatchString(next) {
 		return fmt.Errorf("%q is not a version", next)
 	}
-	if next == rec.Version {
-		ui.Info("%s is already at %s", rec.Name, next)
+	rel, _ := rec.SourceVersion() // 2.1.346 of a local build 2.1.346-2
+	if next == rec.Version || next == rel {
+		ui.Info("%s is already at %s", rec.Name, rec.Version)
 		return nil
 	}
-	if !strings.Contains(rec.Archive.URL, rec.Version) {
+	if !strings.Contains(rec.Archive.URL, rel) {
 		return fmt.Errorf("%s: the source URL does not contain the version %s, so lpm cannot derive the new one: edit %s by hand",
 			rec.Name, rec.Version, filepath.Join(rec.Dir, "recipe.toml"))
 	}
