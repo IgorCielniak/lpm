@@ -126,6 +126,20 @@ signing_key = "14F2 6682 D091 6CDD 81E3  7B6D 61B7 B526 D98F 0353"
 		}
 	}
 
+	// a file that was already in the cache directory (the user's) stays
+	// when the bump to it is refused
+	mine := filepath.Join(sources, "tool-1.2.tar.gz")
+	os.WriteFile(mine, files["/pub/tool/1.2/linux/en/tool-1.2.tar.gz"], 0o644)
+	out, err := e.try("recipes", "bump", "tool", "1.2")
+	if err == nil {
+		t.Fatalf("bump to 1.2 (bad signature) succeeded:\n%s", out)
+	}
+	mustContain(t, out, "the file was already there and stays")
+	if _, err := os.Stat(mine); err != nil {
+		t.Fatal("a refused bump deleted a file it had not downloaded")
+	}
+	os.Remove(mine)
+
 	// no VERSION: the release lpm upgrade would report (upstream)
 	release("1.4", true, false)
 	out = e.run("recipes", "bump", "tool")
@@ -137,7 +151,7 @@ signing_key = "14F2 6682 D091 6CDD 81E3  7B6D 61B7 B526 D98F 0353"
 	// a recipe without any check: refused unless --unverified
 	os.WriteFile(recipeFile, []byte(strings.Join(strings.Split(read(), "\n")[:6], "\n")+"\n"), 0o644)
 	release("1.5", true, false)
-	out, err := e.try("recipes", "bump", "tool", "1.5")
+	out, err = e.try("recipes", "bump", "tool", "1.5")
 	if err == nil || !strings.Contains(out, "--unverified") {
 		t.Fatalf("an unverifiable bump was not refused:\n%s", out)
 	}

@@ -125,7 +125,8 @@ func (a app) bumpTargets(rec *recipe.Recipe, next string) (newURL, dest string) 
 // applyBump downloads release next of an archive recipe, verifies it as the
 // recipe says and rewrites the recipe (version, source, sha256, cache; the old
 // file stays as recipe.toml.prev). It returns what was verified. On failure
-// nothing changes and the download is deleted. next is the upstream release;
+// nothing changes and what it downloaded is deleted (a file that was already
+// there, as in /sources, stays). next is the upstream release;
 // a local suffix of the version (1.6.12-bt) is kept (1.6.13-bt).
 func (a app) applyBump(rec *recipe.Recipe, next string) (string, error) {
 	rel, local := rec.SourceVersion()
@@ -151,13 +152,31 @@ func (a app) applyBump(rec *recipe.Recipe, next string) (string, error) {
 	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
 		return "", err
 	}
-	if _, err := a.Env.Fetch.Fetch(a.Ctx, []string{newURL}, dest, fetch.Opts{Label: path.Base(newURL)}); err != nil {
+	// downloads to delete on failure: not files that were there before
+	var fetched []string
+	drop := func() {
+		for _, f := range fetched {
+			os.Remove(f)
+		}
+	}
+	get := func(u, to string) error {
+		_, err := os.Lstat(to)
+		had := err == nil
+		if _, err := a.Env.Fetch.Fetch(a.Ctx, []string{u}, to, fetch.Opts{Label: path.Base(u)}); err != nil {
+			return err
+		}
+		if !had {
+			fetched = append(fetched, to)
+		}
+		return nil
+	}
+	if err := get(newURL, dest); err != nil {
 		return "", err
 	}
 	how, err := a.verifyRelease(rec, next, newURL, dest)
 	if err != nil {
-		os.Remove(dest)
-		return "", fmt.Errorf("%s %s: %w (nothing changed; the download was deleted)", rec.Name, next, err)
+		drop()
+		return "", fmt.Errorf("%s %s: %w (nothing changed; %s)", rec.Name, next, err, dropped(fetched))
 	}
 	sum, err := fileHash(dest, sha256.New())
 	if err != nil {
@@ -167,15 +186,14 @@ func (a app) applyBump(rec *recipe.Recipe, next string) (string, error) {
 	for _, x := range moving {
 		xu := recipe.SwapVersion(x.URL, rel, next)
 		xd := filepath.Join(filepath.Dir(cmp.Or(x.Cache, dest)), recipe.SwapVersion(filepath.Base(cmp.Or(x.Cache, path.Base(x.URL))), rel, next))
-		if _, err := a.Env.Fetch.Fetch(a.Ctx, []string{xu}, xd, fetch.Opts{Label: path.Base(xu)}); err != nil {
-			os.Remove(dest)
+		if err := get(xu, xd); err != nil {
+			drop()
 			return "", fmt.Errorf("%s: %w", x.Name, err)
 		}
 		xhow, err := a.verifyRelease(&recipe.Recipe{Name: rec.Name + "/" + x.Name, Checksums: x.Checksums}, next, xu, xd)
 		if err != nil {
-			os.Remove(dest)
-			os.Remove(xd)
-			return "", fmt.Errorf("%s %s, extra archive %s: %w (nothing changed; the downloads were deleted)", rec.Name, next, x.Name, err)
+			drop()
+			return "", fmt.Errorf("%s %s, extra archive %s: %w (nothing changed; %s)", rec.Name, next, x.Name, err, dropped(fetched))
 		}
 		xs, err := fileHash(xd, sha256.New())
 		if err != nil {
@@ -189,6 +207,17 @@ func (a app) applyBump(rec *recipe.Recipe, next string) (string, error) {
 	}
 	ui.Info("%s: recipe now builds %s (%s; the old recipe is recipe.toml.prev)", rec.Name, next+local, how)
 	return how, nil
+}
+
+// dropped says what a failed bump did with the downloads.
+func dropped(fetched []string) string {
+	switch len(fetched) {
+	case 0:
+		return "the file was already there and stays"
+	case 1:
+		return "the download was deleted"
+	}
+	return "the downloads were deleted"
 }
 
 // checkWritable fails early (before downloading) when the recipe cannot be changed.
