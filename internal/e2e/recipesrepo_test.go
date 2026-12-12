@@ -57,6 +57,7 @@ checksums = "fedora:tool"
 	}
 	mustContain(t, e.run("recipes", "repo", "init"), "is a git repository now (1 recipe)")
 	mustContain(t, git("log", "--oneline"), "the recipes of this machine (1 recipe)")
+	mustLack(t, e.run("recipes", "check"), ".git") // the repository is not a recipe
 	if out, err := e.try("recipes", "repo", "init", "-n"); err == nil || !strings.Contains(out, "has no dry run") {
 		t.Fatalf("repo init -n:\n%s", out)
 	}

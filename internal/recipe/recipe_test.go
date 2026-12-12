@@ -304,3 +304,56 @@ func TestSetDepends(t *testing.T) {
 		t.Error("rewrote a depends over several lines")
 	}
 }
+
+func TestListSkipsHidden(t *testing.T) {
+	d := t.TempDir()
+	os.MkdirAll(filepath.Join(d, ".git", "objects"), 0o755)
+	os.MkdirAll(filepath.Join(d, "tool"), 0o755)
+	os.WriteFile(filepath.Join(d, "tool", "recipe.toml"), []byte("version = \"1\"\nsource = \"https://x/tool-1.tar.gz\"\nsha256 = \""+strings.Repeat("a", 64)+"\"\n"), 0o644)
+	os.WriteFile(filepath.Join(d, "tool", "build.toml"), []byte(""), 0o644)
+	recs, errs := List(d)
+	if len(errs) != 0 || len(recs) != 1 || recs[0].Name != "tool" {
+		t.Errorf("list: %v %v", recs, errs)
+	}
+}
+
+func TestSwapVersion(t *testing.T) {
+	for _, c := range [][4]string{
+		{"https://download.qt.io/official_releases/qt/6.12/6.12.1/submodules/qtbase-everywhere-src-6.12.1.tar.xz", "6.12.1", "6.12.2",
+			"https://download.qt.io/official_releases/qt/6.12/6.12.2/submodules/qtbase-everywhere-src-6.12.2.tar.xz"},
+		{"https://download.qt.io/official_releases/qt/6.12/6.12.1/submodules/qtbase-everywhere-src-6.12.1.tar.xz", "6.12.1", "6.13.0",
+			"https://download.qt.io/official_releases/qt/6.13/6.13.0/submodules/qtbase-everywhere-src-6.13.0.tar.xz"},
+		{"https://download.gnome.org/sources/glib/2.90/glib-2.90.1.tar.xz", "2.90.1", "2.92.0",
+			"https://download.gnome.org/sources/glib/2.92/glib-2.92.0.tar.xz"},
+		{"https://x/v1.0/tool-1.0.tar.gz", "1.0", "1.1", "https://x/v1.1/tool-1.1.tar.gz"},
+		{"https://x/2.4/tool-2.4.1.tar.gz", "2.4.1", "2.4.2", "https://x/2.4/tool-2.4.2.tar.gz"},
+	} {
+		if got := SwapVersion(c[0], c[1], c[2]); got != c[3] {
+			t.Errorf("%s %s→%s:\n got %s\nwant %s", c[0], c[1], c[2], got, c[3])
+		}
+	}
+}
+
+func TestExtraChecksums(t *testing.T) {
+	base := "version = \"1.0\"\nsource = \"https://x/a-1.0.tar.gz\"\nsha256 = \"" + strings.Repeat("a", 64) + "\"\n\n[extra]\n"
+	r, err := Parse("a", base+"b = [\"https://x/b-1.0.tar.gz\", \""+strings.Repeat("b", 64)+"\", \"/sources/b-1.0.tar.gz\", \"gentoo:dev-qt/qtsvg\"]\n")
+	if err != nil || len(r.Extra) != 1 || r.Extra[0].Checksums != "gentoo:dev-qt/qtsvg" {
+		t.Fatalf("parse: %v %+v", err, r)
+	}
+	if _, err := Parse("a", base+"b = [\"https://x/b-1.0.tar.gz\", \""+strings.Repeat("b", 64)+"\", \"/c\", \"nonsense:x\"]\n"); err == nil {
+		t.Error("an unknown checksums kind in an extra archive")
+	}
+	d := t.TempDir()
+	os.WriteFile(filepath.Join(d, "recipe.toml"), []byte(base+"b = [\"https://x/b-1.0.tar.gz\", \""+strings.Repeat("b", 64)+"\", \"/sources/b-1.0.tar.gz\", \"gentoo:dev-qt/qtsvg\"]\n"), 0o644)
+	r, _ = Parse("a", base+"b = [\"https://x/b-1.0.tar.gz\", \""+strings.Repeat("b", 64)+"\", \"/sources/b-1.0.tar.gz\", \"gentoo:dev-qt/qtsvg\"]\n")
+	r.Dir = d
+	err = r.SetReleaseExtras("1.1", "https://x/a-1.1.tar.gz", strings.Repeat("c", 64), "", "v",
+		[]Archive{{Name: "b", URL: "https://x/b-1.1.tar.gz", SHA256: strings.Repeat("d", 64), Cache: "/sources/b-1.1.tar.gz", Checksums: "gentoo:dev-qt/qtsvg"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _ := os.ReadFile(filepath.Join(d, "recipe.toml"))
+	if !strings.Contains(string(got), `b = ["https://x/b-1.1.tar.gz", "`+strings.Repeat("d", 64)+`", "/sources/b-1.1.tar.gz", "gentoo:dev-qt/qtsvg"]`) {
+		t.Errorf("extra line:\n%s", got)
+	}
+}

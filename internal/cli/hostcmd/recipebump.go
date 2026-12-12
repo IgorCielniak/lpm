@@ -108,7 +108,7 @@ func (a app) recipeBump(args []string) error {
 // and in the cache file name.
 func (a app) bumpTargets(rec *recipe.Recipe, next string) (newURL, dest string) {
 	rel, _ := rec.SourceVersion()
-	newURL = strings.ReplaceAll(rec.Archive.URL, rel, next)
+	newURL = recipe.SwapVersion(rec.Archive.URL, rel, next)
 	dest = rec.Archive.Cache
 	if dest != "" {
 		base := filepath.Base(dest)
@@ -131,10 +131,17 @@ func (a app) applyBump(rec *recipe.Recipe, next string) (string, error) {
 	if !strings.Contains(rec.Archive.URL, rel) {
 		return "", fmt.Errorf("%s: the source URL does not contain the version %s", rec.Name, rec.Version)
 	}
+	// extra archives of the same release (qtsvg and qttools with qtbase) move
+	// with it when each has its own checksums
+	var moving []recipe.Archive
 	for _, x := range rec.Extra {
-		if strings.Contains(x.URL, rel) {
-			return "", fmt.Errorf("%s: the extra archive %s has the version in its URL too (a release of several archives): move them together by hand", rec.Name, x.Name)
+		if !strings.Contains(x.URL, rel) {
+			continue
 		}
+		if x.Checksums == "" {
+			return "", fmt.Errorf("%s: the extra archive %s has the version in its URL too (a release of several archives): give it its checksums as a 4th element ([url, sha256, cache, \"gentoo:…\"]) to move them together, or move them by hand", rec.Name, x.Name)
+		}
+		moving = append(moving, x)
 	}
 	newURL, dest := a.bumpTargets(rec, next)
 	if err := checkWritable(filepath.Join(rec.Dir, "recipe.toml")); err != nil {
@@ -155,7 +162,28 @@ func (a app) applyBump(rec *recipe.Recipe, next string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if err := rec.SetRelease(next+local, newURL, sum, dest, how+" ("+time.Now().Format("2006-01-02")+")"); err != nil {
+	var extras []recipe.Archive
+	for _, x := range moving {
+		xu := recipe.SwapVersion(x.URL, rel, next)
+		xd := filepath.Join(filepath.Dir(cmp.Or(x.Cache, dest)), recipe.SwapVersion(filepath.Base(cmp.Or(x.Cache, path.Base(x.URL))), rel, next))
+		if _, err := a.Env.Fetch.Fetch(a.Ctx, []string{xu}, xd, fetch.Opts{Label: path.Base(xu)}); err != nil {
+			os.Remove(dest)
+			return "", fmt.Errorf("%s: %w", x.Name, err)
+		}
+		xhow, err := a.verifyRelease(&recipe.Recipe{Name: rec.Name + "/" + x.Name, Checksums: x.Checksums}, next, xu, xd)
+		if err != nil {
+			os.Remove(dest)
+			os.Remove(xd)
+			return "", fmt.Errorf("%s %s, extra archive %s: %w (nothing changed; the downloads were deleted)", rec.Name, next, x.Name, err)
+		}
+		xs, err := fileHash(xd, sha256.New())
+		if err != nil {
+			return "", err
+		}
+		extras = append(extras, recipe.Archive{Name: x.Name, URL: xu, SHA256: xs, Cache: xd, Checksums: x.Checksums})
+		how += "; " + x.Name + ": " + xhow
+	}
+	if err := rec.SetReleaseExtras(next+local, newURL, sum, dest, how+" ("+time.Now().Format("2006-01-02")+")", extras); err != nil {
 		return "", err
 	}
 	ui.Info("%s: recipe now builds %s (%s; the old recipe is recipe.toml.prev)", rec.Name, next+local, how)

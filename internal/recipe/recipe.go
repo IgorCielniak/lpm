@@ -53,6 +53,10 @@ type Archive struct {
 	URL    string
 	SHA256 string
 	Cache  string
+	// Checksums: how a new release of an extra archive is verified (its own
+	// gentoo:/fedora:/… or URL, as the recipe's checksums); an extra archive
+	// whose URL has the recipe's version moves with it only when it has one
+	Checksums string
 }
 
 type Recipe struct {
@@ -163,12 +167,20 @@ func Parse(name, src string) (*Recipe, error) {
 	}
 	for k, v := range tabs["extra"] {
 		l, err := strList(v)
-		if err != nil || len(l) < 2 || len(l) > 3 || !ValidName(k) {
-			return nil, fmt.Errorf("extra.%s: want [url, sha256] or [url, sha256, cache]", k)
+		if err != nil || len(l) < 2 || len(l) > 4 || !ValidName(k) {
+			return nil, fmt.Errorf("extra.%s: want [url, sha256], [url, sha256, cache] or [url, sha256, cache, checksums]", k)
 		}
 		a := Archive{Name: k, URL: l[0], SHA256: l[1]}
-		if len(l) == 3 {
+		if len(l) >= 3 {
 			a.Cache = l[2]
+		}
+		if len(l) == 4 {
+			a.Checksums = l[3]
+			if c := (&Recipe{Checksums: a.Checksums}); strings.Contains(a.Checksums, ":") && !strings.Contains(a.Checksums, "://") {
+				if kind, _ := c.DistroChecksums(); kind == "" {
+					return nil, fmt.Errorf("extra.%s: checksums %q (want gentoo:, fedora:, blfs:, lfs: or a URL)", k, a.Checksums)
+				}
+			}
 		}
 		r.Extra = append(r.Extra, a)
 	}
@@ -259,7 +271,7 @@ func List(root string) ([]*Recipe, []error) {
 	var out []*Recipe
 	var errs []error
 	for _, e := range ents {
-		if !e.IsDir() {
+		if !e.IsDir() || strings.HasPrefix(e.Name(), ".") { // .git when the recipes are a repository
 			continue
 		}
 		r, err := Load(root, e.Name())
@@ -515,6 +527,12 @@ var (
 // recipe.toml (comments and notes stay). The previous file is kept as
 // recipe.toml.prev.
 func (r *Recipe) SetRelease(version, source, sha256, cache, verified string) error {
+	return r.SetReleaseExtras(version, source, sha256, cache, verified, nil)
+}
+
+// SetReleaseExtras is SetRelease that also moves extra archives (by name: the
+// new URL, sha256 and cache; their checksums stay), in the same change.
+func (r *Recipe) SetReleaseExtras(version, source, sha256, cache, verified string, extras []Archive) error {
 	if r.Git != "" {
 		return fmt.Errorf("%s: a git recipe (lpm upgrade --builds follows its branch)", r.Name)
 	}
@@ -542,6 +560,16 @@ func (r *Recipe) SetRelease(version, source, sha256, cache, verified string) err
 	}
 	if r.Archive.Cache != "" {
 		if err := one(cacheLine, "cache", `cache = "`+cache+`"`); err != nil {
+			return err
+		}
+	}
+	for _, x := range extras {
+		re := regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(x.Name) + `[ \t]*=[ \t]*\[[^\]\n]*\][ \t]*$`)
+		vals := []string{tomlString(x.URL), tomlString(x.SHA256), tomlString(x.Cache)}
+		if x.Checksums != "" {
+			vals = append(vals, tomlString(x.Checksums))
+		}
+		if err := one(re, "extra."+x.Name, x.Name+" = ["+strings.Join(vals, ", ")+"]"); err != nil {
 			return err
 		}
 	}
@@ -741,4 +769,26 @@ func (r *Recipe) changed(what string) {
 	if Changed != nil && r.Dir != "" {
 		Changed(r.Dir, r.Name, what)
 	}
+}
+
+// SwapVersion puts release next in place of release old in a URL or file
+// name: the version itself, and a directory of its major.minor
+// (download.qt.io …/qt/6.12/6.12.1/…, download.gnome.org …/glib/2.90/
+// glib-2.90.1…) when the two differ there.
+func SwapVersion(s, old, next string) string {
+	s = strings.ReplaceAll(s, old, next)
+	om, nm := majorMinor(old), majorMinor(next)
+	if om != "" && nm != "" && om != nm {
+		s = strings.ReplaceAll(s, "/"+om+"/", "/"+nm+"/")
+	}
+	return s
+}
+
+// majorMinor is "6.12" of "6.12.1" ("" for a version with fewer parts).
+func majorMinor(v string) string {
+	parts := strings.Split(v, ".")
+	if len(parts) < 3 {
+		return ""
+	}
+	return parts[0] + "." + parts[1]
 }
