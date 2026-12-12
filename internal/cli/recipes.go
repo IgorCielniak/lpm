@@ -70,6 +70,10 @@ func init() {
 			"  checksums   = \"gentoo:CATEGORY/PACKAGE\"   Gentoo's Manifest of that package must list\n" +
 			"                        the file's SHA512 and size (any file name); until Gentoo\n" +
 			"                        lists a release, lpm upgrade waits and downloads nothing\n" +
+			"  checksums   = \"fedora:PACKAGE\"   the same against Fedora's sources file of the\n" +
+			"                        package (rawhide, SHA512)\n" +
+			"  checksums   = \"blfs:ID\"   the same against the BLFS book's MD5 (a weak hash; the\n" +
+			"                        book from lpm blfs update)\n" +
 			"  signature   = \"URL\"   a detached OpenPGP signature over that list (or over the file)\n" +
 			"  signing_key = \"FPR\"   the signer's fingerprint; the key comes from keys.openpgp.org\n" +
 			"                        and is checked with sqv: a key with another fingerprint fails\n" +

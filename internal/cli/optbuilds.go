@@ -37,7 +37,9 @@ func verifiedShort(v string) string {
 		return "signed sums"
 	case strings.Contains(v, "Gentoo's Manifest"):
 		return "Gentoo"
-	case strings.Contains(v, "from the BLFS"):
+	case strings.Contains(v, "Fedora's sources"):
+		return "Fedora"
+	case strings.Contains(v, "from the BLFS"), strings.Contains(v, "in the BLFS"):
 		return "BLFS md5"
 	case strings.Contains(v, "unsigned checksum list"):
 		return "upstream sums"

@@ -118,7 +118,7 @@ chmod 755 $DESTDIR$PREFIX/bin/tool
 	if current() != "1.1" || !strings.Contains(read(), `version = "1.1"`) {
 		t.Fatalf("a file Gentoo does not know was built (current %q):\n%s", current(), out)
 	}
-	mustContain(t, out, "no file with this SHA512")
+	mustContain(t, out, "no file with this hash")
 	if _, err := os.Stat(filepath.Join(sources, "tool-1.2.tar.gz")); err == nil {
 		t.Fatal("the refused download was kept")
 	}
