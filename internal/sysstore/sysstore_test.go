@@ -558,3 +558,39 @@ func TestShadowed(t *testing.T) {
 		t.Errorf("shadowed: %v", sh)
 	}
 }
+
+// Undoing an adoption forgets the record and nothing else: the files were
+// there before lpm (glibc, bash…) and must stay, also with --force after
+// they changed, and also for an adoption from a build (Adopt with a stage).
+func TestUndoAdoptKeepsFiles(t *testing.T) {
+	s := newRoot(t)
+	for p, c := range map[string]string{"/usr/bin/tool": "t1", "/usr/lib/libtool.so.1": "l1", "/etc/tool.conf": "c", "/usr/bin/built": "b1"} {
+		os.MkdirAll(filepath.Dir(s.real(p)), 0o755)
+		os.WriteFile(s.real(p), []byte(c), 0o644)
+	}
+	before := snapshotTree(t, s)
+	_, tx1, err := s.AdoptPaths(&Package{Name: "tool", Version: "1.0", Source: SourceBook}, []string{"/usr/bin/tool", "/usr/lib/libtool.so.1", "/etc/tool.conf"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, tx2, err := s.Adopt(&Package{Name: "built", Version: "2"}, stage(t, map[string]string{"usr/bin/built": "b1"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Undo(tx2.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(s.real("/etc/tool.conf"), []byte("edited"), 0o644)
+	before["etc/tool.conf"] = snapshotTree(t, s)["etc/tool.conf"]
+	if _, err := s.Undo(tx1.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if d := diffTrees(before, snapshotTree(t, s)); len(d) > 0 {
+		t.Fatalf("undoing an adoption changed the system: %v", d)
+	}
+	for _, n := range []string{"tool", "built"} {
+		if p, _ := s.Load(n); p != nil {
+			t.Errorf("%s is still recorded after the undo", n)
+		}
+	}
+}
