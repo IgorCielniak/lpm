@@ -303,7 +303,7 @@ func (a app) recipeAudit(names []string) error {
 			continue // git recipes follow a branch; nothing to verify
 		}
 		noCheck := rec.Checksums == "" && rec.Signature == ""
-		noSource := rec.ReleaseSource() == ""
+		noSource := rec.ReleaseSource() == "" && rec.Follows == "" // a follower moves with what it follows
 		if !noCheck && !noSource {
 			fine++
 			continue

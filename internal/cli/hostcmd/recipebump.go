@@ -5,10 +5,12 @@ package hostcmd
 
 import (
 	"bufio"
+	"bytes"
 	"cmp"
 	"crypto/sha256"
 	"crypto/sha512"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"hash"
@@ -283,6 +285,11 @@ func (a app) checkSignature(fpr, sig, file string) error {
 // files of the same name in different directories (Mozilla's: one per
 // language) are matched on the longest path suffix of the download URL.
 func checkListed(list, srcURL, file string) (string, error) {
+	if b, err := os.ReadFile(list); err == nil {
+		if t := bytes.TrimSpace(b); len(t) > 0 && (t[0] == '{' || t[0] == '[') {
+			return checkJSONListed(t, file)
+		}
+	}
 	u, err := url.Parse(srcURL)
 	if err != nil {
 		return "", err
@@ -433,4 +440,57 @@ func fileSizeSHA512(p string) (int64, string, error) {
 	}
 	sum, err := fileHash(p, sha512.New())
 	return fi.Size(), sum, err
+}
+
+// checkJSONListed checks file against a JSON release manifest (go.dev's
+// download list, Claude Code's manifest.json, crates.io's version record):
+// one of its "sha256"/"checksum"/"sha512" values must be the file's hash.
+// Manifests name files by platform or kind rather than by name, so the
+// hash is what identifies it among the files the (signed) list vouches for.
+func checkJSONListed(data []byte, file string) (string, error) {
+	var doc any
+	if err := json.Unmarshal(data, &doc); err != nil {
+		return "", fmt.Errorf("the checksum list is not valid JSON: %w", err)
+	}
+	var hashes []string
+	var walk func(v any)
+	walk = func(v any) {
+		switch x := v.(type) {
+		case map[string]any:
+			for k, val := range x {
+				if s, ok := val.(string); ok && (k == "sha256" || k == "sha512" || k == "checksum") {
+					if _, err := hex.DecodeString(s); err == nil && (len(s) == 64 || len(s) == 128) {
+						hashes = append(hashes, strings.ToLower(s))
+					}
+					continue
+				}
+				walk(val)
+			}
+		case []any:
+			for _, val := range x {
+				walk(val)
+			}
+		}
+	}
+	walk(doc)
+	if len(hashes) == 0 {
+		return "", errors.New("the JSON checksum list has no sha256/sha512/checksum values")
+	}
+	s256, err := fileHash(file, sha256.New())
+	if err != nil {
+		return "", err
+	}
+	s512, err := fileHash(file, sha512.New())
+	if err != nil {
+		return "", err
+	}
+	for _, h := range hashes {
+		switch h {
+		case s256:
+			return "sha256", nil
+		case s512:
+			return "sha512", nil
+		}
+	}
+	return "", fmt.Errorf("the JSON checksum list has no entry with the download's hash (sha256 %s; %d listed)", s256, len(hashes))
 }
