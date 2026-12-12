@@ -15,7 +15,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/IgorCielniak/lpm/internal/blfs"
 	"github.com/IgorCielniak/lpm/internal/forge"
 	"github.com/IgorCielniak/lpm/internal/recipe"
 	"github.com/IgorCielniak/lpm/internal/ui"
@@ -177,7 +176,7 @@ func (a *App) latestRecipeRelease(name string, rec *recipe.Recipe) (string, stri
 		return a.gentooRelease(atom, rec)
 	}
 	if id, ok := strings.CutPrefix(src, "blfs:"); ok {
-		book, err := blfs.Load(filepath.Join(a.blfsDir(), "index.gob.gz"))
+		book, err := a.blfsIndex()
 		if err != nil {
 			return "", src, fmt.Errorf("no BLFS index (lpm blfs update fetches it)")
 		}

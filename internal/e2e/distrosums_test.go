@@ -121,7 +121,7 @@ chmod 755 $DESTDIR$PREFIX/bin/tool
 
 	// blfs:ID: the book's MD5 (the book as lpm blfs update leaves it)
 	m := md5.Sum(t12)
-	book := &blfs.Book{Release: "12.9", Pkgs: map[string]*blfs.Package{
+	book := &blfs.Book{Release: "12.9", Parser: blfs.ParserVersion, Pkgs: map[string]*blfs.Package{
 		"tool": {ID: "tool", Name: "tool", Version: "1.2", URL: srv.URL + "/dl/tool-1.2.tar.gz", MD5: hex.EncodeToString(m[:])},
 	}}
 	if err := book.Save(filepath.Join(e.Root, "cache", "blfs", "index.gob.gz")); err != nil {

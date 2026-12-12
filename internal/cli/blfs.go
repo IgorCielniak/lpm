@@ -74,26 +74,10 @@ func (a *App) blfsSync() (*blfs.Book, error) {
 			lastErr = err
 			continue
 		}
-		f, err := os.Open(xz)
+		b, err := parseBookFile(xz, rel)
 		if err != nil {
 			return nil, err
 		}
-		r, err := archive.Decompress(f)
-		if err != nil {
-			f.Close()
-			return nil, err
-		}
-		data, err := io.ReadAll(r)
-		r.Close()
-		f.Close()
-		if err != nil {
-			return nil, err
-		}
-		b, err := blfs.Parse(string(data))
-		if err != nil {
-			return nil, err
-		}
-		b.Release = rel
 		if err := b.Save(filepath.Join(dir, "index.gob.gz")); err != nil {
 			return nil, err
 		}
@@ -103,8 +87,56 @@ func (a *App) blfsSync() (*blfs.Book, error) {
 	return nil, fmt.Errorf("no BLFS book for %s: %v (--release names another)", strings.Join(rels, " or "), lastErr)
 }
 
+// parseBookFile parses a downloaded single-page book (.html.xz) of release rel.
+func parseBookFile(xz, rel string) (*blfs.Book, error) {
+	f, err := os.Open(xz)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	r, err := archive.Decompress(f)
+	if err != nil {
+		return nil, err
+	}
+	data, err := io.ReadAll(r)
+	r.Close()
+	if err != nil {
+		return nil, err
+	}
+	b, err := blfs.Parse(string(data))
+	if err != nil {
+		return nil, err
+	}
+	b.Release = rel
+	return b, nil
+}
+
+// blfsIndex loads the BLFS index. One saved by an older parser is parsed
+// again from the book downloaded with it (no download) and saved, so
+// packages the old parser missed are found; when that fails the old index is
+// used, with a warning.
+func (a *App) blfsIndex() (*blfs.Book, error) {
+	idx := filepath.Join(a.blfsDir(), "index.gob.gz")
+	b, err := blfs.Load(idx)
+	if err != nil || !b.Stale() {
+		return b, err
+	}
+	xz := filepath.Join(a.blfsDir(), "BLFS-BOOK-"+b.Release+"-nochunks.html.xz")
+	nb, perr := parseBookFile(xz, b.Release)
+	if perr != nil {
+		ui.Warn("the BLFS index was made by an older lpm and could not be parsed again (%v): lpm blfs sync", perr)
+		return b, nil
+	}
+	if serr := nb.Save(idx); serr != nil {
+		a.Env.Logf("BLFS index: %v (the new parse is used for this run)", serr)
+	} else {
+		ui.Info("BLFS %s: index parsed again by this lpm (%d packages, was %d)", nb.Release, len(nb.Pkgs), len(b.Pkgs))
+	}
+	return nb, nil
+}
+
 func (a *App) blfsBook() (*blfs.Book, error) {
-	b, err := blfs.Load(filepath.Join(a.blfsDir(), "index.gob.gz"))
+	b, err := a.blfsIndex()
 	if err == nil {
 		return b, nil
 	}

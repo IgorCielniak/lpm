@@ -54,11 +54,20 @@ type Package struct {
 	Programs                 []string // the "Installed Programs" list
 }
 
+// ParserVersion goes up whenever Parse finds more or different things in the
+// same book; an index saved by an older parser is Stale and gets parsed again.
+// 2: headings whose anchor the book wraps (177 packages were missing).
+const ParserVersion = 2
+
 // Book is a parsed edition.
 type Book struct {
 	Release string
 	Pkgs    map[string]*Package
+	Parser  int // the ParserVersion that made it (0: before versions)
 }
+
+// Stale reports an index made by an older parser than this one.
+func (b *Book) Stale() bool { return b.Parser < ParserVersion }
 
 var (
 	// the book wraps long lines, also inside the anchor: name=\n "id"
@@ -110,7 +119,7 @@ func divs(sec, kind string) []string {
 
 // Parse reads the single-page book.
 func Parse(page string) (*Book, error) {
-	b := &Book{Pkgs: map[string]*Package{}}
+	b := &Book{Pkgs: map[string]*Package{}, Parser: ParserVersion}
 	if m := regexp.MustCompile(`Version (\d+\.\d+[\w.-]*)`).FindStringSubmatch(page); m != nil {
 		b.Release = m[1]
 	}
