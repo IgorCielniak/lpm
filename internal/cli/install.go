@@ -21,7 +21,7 @@ import (
 )
 
 func init() {
-	register(&command{name: "install", aliases: []string{"i", "add"}, lock: true,
+	register(&command{name: "install", dry: dryRun, aliases: []string{"i", "add"}, lock: true,
 		args: "<package...> [--native|--foreign] [-s source] [--no-scripts] [--no-export] [--download-only] [-n] [-y]",
 		help: `Install packages, release binaries or source builds
 
@@ -226,7 +226,7 @@ func cmdInstall(a *App) error {
 			// An explicit native request is passed through: the native
 			// manager may know better (stale metadata, groups, globs).
 			// For automatic routing a miss is an error, except in a dry run.
-			if !forceNative && sp.Source != "native" && !a.Opts.Bool("dry-run", "n") {
+			if !forceNative && sp.Source != "native" && !a.dry() {
 				return errors.New(msg)
 			}
 			ui.Warn("%s", msg)
@@ -353,7 +353,7 @@ func cmdInstall(a *App) error {
 		}
 		// already-installed explicit requests that need no change: just mark
 		// explicit (not in a dry run)
-		if !a.Opts.Bool("dry-run", "n") {
+		if !a.dry() {
 			for _, sp := range fr.specs {
 				if inst := st.State.Packages[sp.Name]; inst != nil && !inst.Explicit {
 					inst.Explicit = true
@@ -380,7 +380,7 @@ func cmdInstall(a *App) error {
 				ui.Info("%s:%s is already installed", t.st.Src.Name, sp.Name)
 			}
 		}
-		if a.Opts.Bool("dry-run", "n") {
+		if a.dry() {
 			return nil
 		}
 		return a.exportAll(txs2stores(txs), foreign)
@@ -427,7 +427,7 @@ func cmdInstall(a *App) error {
 	if !ui.Quiet {
 		printPlan()
 	}
-	if a.Opts.Bool("dry-run", "n") {
+	if a.dry() {
 		if len(natives) > 0 {
 			r, _ := a.nativeRunner()
 			var names []string

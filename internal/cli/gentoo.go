@@ -22,7 +22,7 @@ import (
 // distfiles its signed Manifests list, with Gentoo's patches.
 
 func init() {
-	register(&command{name: "gentoo", args: "sync | search TERM... | info [CAT/]PN",
+	register(&command{name: "gentoo", dry: readOnly, drySub: map[string]dryMode{"sync": dryRefused}, args: "sync | search TERM... | info [CAT/]PN",
 		help: "Gentoo's ebuild repository as a source of build recipes\n\n" +
 			"  sync           fetch Gentoo's daily repository snapshot (about 50 MB), check its\n" +
 			"                 signature (Gentoo's ebuild repository signing key) and index it\n" +

@@ -55,7 +55,7 @@ priority first), installs the package into a throwaway store, runs the
 command and deletes the store. --keep installs the package for good.
 Options must come before the command.`,
 		run: cmdX})
-	register(&command{name: "downgrade", lock: true, args: "<package> [--to version] [-y]",
+	register(&command{name: "downgrade", dry: dryRun, lock: true, args: "<package> [--to version] [-y]",
 		help: `Replace an installed package with an older version
 
 Older versions come from the source's index and from the package cache.
@@ -1140,7 +1140,7 @@ func cmdDowngrade(a *App) error {
 		dl += p.Size
 	}
 	fmt.Printf("  download: %s%s\n", fetch.HumanSize(dl), diskNote(sizeDelta(st, plan)))
-	if a.Opts.Bool("dry-run", "n") {
+	if a.dry() {
 		return nil
 	}
 	if !ui.Confirm("Proceed?") {

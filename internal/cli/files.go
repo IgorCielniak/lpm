@@ -16,7 +16,7 @@ import (
 )
 
 func init() {
-	register(&command{name: "provides", aliases: []string{"whatprovides", "file"}, args: "<command | /path | pattern> [-s source]",
+	register(&command{name: "provides", dry: readOnly, aliases: []string{"whatprovides", "file"}, args: "<command | /path | pattern> [-s source]",
 		help: `Find which packages provide a command or a file, installed or not
 
   lpm provides rg              packages shipping a command named rg

@@ -29,7 +29,7 @@ import (
 func init() {
 	valueFlags["skip"] = true
 	valueFlags["release"] = true
-	register(&command{name: "blfs", args: "sync | search TERM... | info PKG | install PKG [--skip N,…] [--test] [-n]",
+	register(&command{name: "blfs", dry: readOnly, drySub: map[string]dryMode{"sync": dryRefused, "install": dryRun}, args: "sync | search TERM... | info PKG | install PKG [--skip N,…] [--test] [-n]",
 		help: "Beyond Linux From Scratch packages, built from the book's instructions into /opt\n\n" +
 			"  sync [--release R]   fetch the single-page book (13.1, 13.1-systemd, …; default: the\n" +
 			"                       release in /etc/os-release, the plain then the systemd edition)\n" +
@@ -372,7 +372,7 @@ func cmdBLFS(a *App) error {
 }
 
 func (a *App) blfsInstall(b *blfs.Book, p *blfs.Package) error {
-	dry := a.Opts.Bool("dry-run", "n")
+	dry := a.dry()
 	if !a.Native().LFS {
 		return errors.New("BLFS instructions are for Linux From Scratch (this system is not)")
 	}

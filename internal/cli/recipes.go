@@ -20,7 +20,7 @@ import (
 // that lpm build recipe:NAME rebuilds it after the source tree is gone.
 
 func init() {
-	register(&command{name: "recipes", args: "[list] | show NAME | check [NAME...] | bump NAME [VERSION] [--unverified] [-n] | new NAME URL | audit [NAME...] [--apply]",
+	register(&command{name: "recipes", dry: readOnly, drySub: map[string]dryMode{"bump": dryRun, "new": dryRun, "audit": dryRun}, args: "[list] | show NAME | check [NAME...] | bump NAME [VERSION] [--unverified] [-n] | new NAME URL | audit [NAME...] [--apply]",
 		help: "Machine recipes: how this machine builds a package, kept for rebuilding it later\n\n" +
 			"A recipe lives in <config>/recipes/NAME (/etc/lpm/recipes/NAME for root): recipe.toml\n" +
 			"says where the source comes from (an archive with its sha256 and an optional local\n" +

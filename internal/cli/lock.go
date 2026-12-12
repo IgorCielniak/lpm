@@ -19,7 +19,7 @@ import (
 )
 
 func init() {
-	register(&command{name: "freeze", args: "[-o lpm.lock] [-s source]",
+	register(&command{name: "freeze", dry: readOnly, args: "[-o lpm.lock] [-s source]",
 		help: `Write a lockfile of explicitly installed packages and programs
 
 The lockfile (JSON) lists, per store, the source with its backend, flavor and
@@ -27,7 +27,7 @@ suite and the explicitly installed packages with exact versions, plus host
 programs with their release tags and holds. It goes to stdout without -o.
 Recreate the set elsewhere with 'lpm restore'.`,
 		run: cmdFreeze})
-	register(&command{name: "restore", lock: true, args: "<lockfile> [-n] [-y]",
+	register(&command{name: "restore", dry: dryRun, lock: true, args: "<lockfile> [-n] [-y]",
 		help: `Install everything listed in a lockfile
 
 Each package is requested at its locked version; when the repository no
@@ -284,7 +284,7 @@ func cmdRestore(a *App) error {
 		}
 		programs = append(programs, p.Key+"@"+p.Version)
 	}
-	dry := a.Opts.Bool("dry-run", "n")
+	dry := a.dry()
 	if len(specs) > 0 {
 		a.Opts.Pos = specs
 		a.Opts.Bools["allow-downgrade"] = true // the lockfile asks for these versions

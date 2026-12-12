@@ -50,7 +50,7 @@ none, with flatpak from one of its stores (set up by the first
 for anything lpm does not wrap: "lpm flatpak run org.gimp.GIMP",
 "lpm flatpak list", "lpm flatpak override --user …".`,
 		run: cmdFlatpak})
-	register(&command{name: "aur", args: "pkgbuild <pkg> | search <query> | info <pkg>",
+	register(&command{name: "aur", dry: readOnly, args: "pkgbuild <pkg> | search <query> | info <pkg>",
 		help: `Look at AUR packages before building them
 
   lpm aur pkgbuild <pkg>    print the PKGBUILD
@@ -344,7 +344,7 @@ func (a *App) installFlatpak(name string) error {
 			fmt.Printf("  runtime %s · download %s (runtimes not yet installed come on top)\n", rt, info["Download"])
 		}
 	}
-	if a.Opts.Bool("dry-run", "n") {
+	if a.dry() {
 		return nil
 	}
 	if !ui.Confirm("Install?") {
@@ -583,7 +583,7 @@ func (a *App) installAppImageRelease(key string, ref *forge.Ref, desc string) er
 		}
 		fmt.Printf("  asset  %s · %s\n", asset.Name, fetch.HumanSize(asset.Size))
 	}
-	if a.Opts.Bool("dry-run", "n") {
+	if a.dry() {
 		return nil
 	}
 	if !ui.Confirm("Install?") {
@@ -613,7 +613,7 @@ func (a *App) installAppImageFile(file string) error {
 	if !ui.Quiet {
 		fmt.Printf("%s %s %s\n", ui.Bold(key), ui.Green(ver), ui.Dim("("+abs+"; local file, updates are up to you)"))
 	}
-	if a.Opts.Bool("dry-run", "n") {
+	if a.dry() {
 		return nil
 	}
 	if !ui.Confirm("Install?") {
@@ -868,7 +868,7 @@ func (a *App) installAUR(names []string, keep map[string]bool) error {
 			fmt.Printf("\n%s\n%s\n", ui.Bold("==> PKGBUILD of "+base[0].PackageBase), string(b))
 		}
 	}
-	if a.Opts.Bool("dry-run", "n") {
+	if a.dry() {
 		return nil
 	}
 	if !ui.Confirm("Build and install?") {

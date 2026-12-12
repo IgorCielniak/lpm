@@ -10,7 +10,7 @@ import (
 )
 
 func init() {
-	register(&command{name: "kernel", args: "check [FEATURE|OPTION...] [--config FILE] | features | available | list | install [VERSION] | upgrade | remove REL... [--entries] | default [REL] | try [REL] [--cancel] | clean | grub | settings",
+	register(&command{name: "kernel", dry: readOnly, drySub: map[string]dryMode{"install": dryRun, "upgrade": dryRun, "remove": dryRun, "default": dryRun, "try": dryRun, "clean": dryRun, "grub": dryRun}, args: "check [FEATURE|OPTION...] [--config FILE] | features | available | list | install [VERSION] | upgrade | remove REL... [--entries] | default [REL] | try [REL] [--cancel] | clean | grub | settings",
 		help: "Kernels: check the configuration; build and install kernel.org releases (Linux From Scratch)\n\n" +
 			"  check                 every feature lpm knows (see `lpm kernel features`)\n" +
 			"  check FEATURE...      e.g. sandbox, flatpak, appimage, snapshots, staging\n" +

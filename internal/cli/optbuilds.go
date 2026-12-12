@@ -207,7 +207,7 @@ func (a *App) removeOpt(names []string) error {
 	for _, n := range names {
 		fmt.Printf("  %s %s\n", ui.Red("remove"), filepath.Join(l.Opt, n))
 	}
-	if a.Opts.Bool("dry-run", "n") || !ui.Confirm("Proceed?") {
+	if a.dry() || !ui.Confirm("Proceed?") {
 		return nil
 	}
 	for _, n := range names {

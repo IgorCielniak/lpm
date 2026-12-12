@@ -25,10 +25,10 @@ import (
 )
 
 func init() {
-	register(&command{name: "autoupdate", args: "enable|disable|status [--interval daily|hourly|weekly]",
+	register(&command{name: "autoupdate", dry: dryRefused, drySub: map[string]dryMode{"status": readOnly}, args: "enable|disable|status [--interval daily|hourly|weekly]",
 		help: "Refresh package indexes periodically (systemd user timer running `lpm update -q`)\n\nWithout systemd (e.g. Termux) a crontab line is printed instead. With LPM_ROOT set the units\nare written to $LPM_ROOT/systemd-user and systemctl is not called.",
 		run:  cmdAutoupdate})
-	register(&command{name: "__complete", stop: true, args: "-- <words...> | --line <command line>",
+	register(&command{name: "__complete", dry: readOnly, stop: true, args: "-- <words...> | --line <command line>",
 		help: "internal: shell completion candidates", run: cmdComplete})
 	valueFlags["interval"] = true
 	valueFlags["color"] = true
