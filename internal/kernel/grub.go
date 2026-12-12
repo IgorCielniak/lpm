@@ -646,3 +646,70 @@ func EnvSet(env, key, value string) (string, error) {
 	}
 	return out + strings.Repeat("#", EnvSize-len(out)), nil
 }
+
+// RemoveEntries removes grub.cfg's top-level menu entries whose linux line
+// boots rel and returns their titles. An entry for rel inside a submenu is
+// left to the user (error).
+func RemoveEntries(cfg, rel string) (string, []string, error) {
+	lines := strings.Split(cfg, "\n")
+	var out, titles []string
+	boots := func(block []string) bool {
+		for _, l := range block {
+			f := strings.Fields(l)
+			if len(f) >= 2 && f[0] == "linux" && path.Base(f[1]) == "vmlinuz-"+rel {
+				return true
+			}
+		}
+		return false
+	}
+	depth := 0
+	for i := 0; i < len(lines); i++ {
+		l := lines[i]
+		trim := strings.TrimSpace(l)
+		if depth == 0 && strings.HasPrefix(trim, "menuentry") {
+			// the entry: up to its closing brace
+			block := []string{l}
+			d := strings.Count(l, "{") - strings.Count(l, "}")
+			j := i
+			for d > 0 && j+1 < len(lines) {
+				j++
+				block = append(block, lines[j])
+				d += strings.Count(lines[j], "{") - strings.Count(lines[j], "}")
+			}
+			if d != 0 {
+				return cfg, nil, errors.New("grub.cfg: a menu entry is not closed")
+			}
+			if boots(block) {
+				titles = append(titles, entryTitle(trim))
+				i = j
+				// and one blank line after it
+				if i+1 < len(lines) && strings.TrimSpace(lines[i+1]) == "" {
+					i++
+				}
+				continue
+			}
+			out = append(out, block...)
+			i = j
+			continue
+		}
+		if depth > 0 && strings.HasPrefix(trim, "linux") {
+			if f := strings.Fields(trim); len(f) >= 2 && path.Base(f[1]) == "vmlinuz-"+rel {
+				return cfg, nil, fmt.Errorf("grub.cfg boots %s inside a submenu: remove that entry by hand", rel)
+			}
+		}
+		depth += strings.Count(l, "{") - strings.Count(l, "}")
+		out = append(out, l)
+	}
+	return strings.Join(out, "\n"), titles, nil
+}
+
+// entryTitle is the quoted title of a menuentry line.
+func entryTitle(line string) string {
+	rest := strings.TrimSpace(strings.TrimPrefix(line, "menuentry"))
+	if rest != "" && (rest[0] == '"' || rest[0] == '\'') {
+		if j := strings.IndexByte(rest[1:], rest[0]); j >= 0 {
+			return rest[1 : j+1]
+		}
+	}
+	return rest
+}

@@ -1288,15 +1288,48 @@ func (k *kernelCtx) cmdRemove(rels []string) error {
 				return fmt.Errorf("%s is not installed (lpm kernel list)", rel)
 			}
 		}
+		found.RemoveEntries = k.a.Opts.Bool("entries")
 		if err := kernel.CheckRemove(found, k.a.Opts.Bool("force", "f")); err != nil {
 			return err
 		}
 		targets = append(targets, found)
 	}
-	return k.removeKernels(targets, st, k.a.Opts.Bool("purge"))
+	// --entries: grub.cfg's own entries for them go too (after a backup)
+	var cfgText string
+	var titles []string
+	for _, t := range targets {
+		if !t.InGrubCfg {
+			continue
+		}
+		if cfgText == "" {
+			b, err := os.ReadFile(k.p.GrubCfg)
+			if err != nil {
+				return err
+			}
+			cfgText = string(b)
+		}
+		text, ts, err := kernel.RemoveEntries(cfgText, t.Release)
+		if err != nil {
+			return err
+		}
+		cfgText, titles = text, append(titles, ts...)
+	}
+	if cfgText != "" {
+		// the default must stay the same entry (a numeric default would shift)
+		m := k.menu()
+		before := k.defaultEntry(m)
+		lpmText, _ := os.ReadFile(k.p.GrubFile)
+		after := kernel.ParseMenu(cfgText, filepath.Base(k.p.GrubFile), string(lpmText))
+		env, _ := os.ReadFile(k.grubEnvPath())
+		ae, err := after.DefaultEntry(string(env))
+		if before == nil || err != nil || ae == nil || ae.Release() != before.Release() || ae.Title != before.Title {
+			return errors.New("removing those grub.cfg entries would change GRUB's default entry (set default= by position?): lpm kernel default REL first, or edit grub.cfg by hand")
+		}
+	}
+	return k.removeKernels(targets, st, k.a.Opts.Bool("purge"), cfgText, titles)
 }
 
-func (k *kernelCtx) removeKernels(targets []*kernel.Installed, st *kernel.State, purge bool) error {
+func (k *kernelCtx) removeKernels(targets []*kernel.Installed, st *kernel.State, purge bool, cfgText string, cfgTitles []string) error {
 	fmt.Println("Remove:")
 	var builds []string
 	for _, t := range targets {
@@ -1317,11 +1350,19 @@ func (k *kernelCtx) removeKernels(targets []*kernel.Installed, st *kernel.State,
 			}
 		}
 	}
+	for _, title := range cfgTitles {
+		fmt.Printf("      grub.cfg's entry %q\n", title)
+	}
 	if k.dry || !ui.Confirm("Proceed?") {
 		return nil
 	}
 	k.snapshot("kernel-remove-" + targets[0].Release)
 	// the menu entries go first, so GRUB never offers a kernel that is gone
+	if cfgText != "" {
+		if err := k.changeGrubCfg(cfgText, fmt.Sprintf("removed %d entr%s", len(cfgTitles), map[bool]string{true: "y", false: "ies"}[len(cfgTitles) == 1])); err != nil {
+			return err
+		}
+	}
 	for _, t := range targets {
 		st.Remove(t.Release)
 	}
@@ -1399,7 +1440,7 @@ func (k *kernelCtx) cmdClean() error {
 		ui.Info("nothing to clean: at most %d lpm kernel(s) per local version besides the running and the default one", keep)
 		return nil
 	}
-	return k.removeKernels(targets, st, k.a.Opts.Bool("purge"))
+	return k.removeKernels(targets, st, k.a.Opts.Bool("purge"), "", nil)
 }
 
 func (k *kernelCtx) cmdDefault(args []string) error {
