@@ -19,7 +19,8 @@ import (
 // package's list names goes to that package alone. A file the lists name is
 // recorded whatever its age (and does not move what counts as the package's
 // install time), and so is one of the package's own install. A file much
-// older than the package's is its own when its source archive has it (an
+// older than the package's is its own when its source archive or one of its
+// recipe's [extra] archives has it (an
 // install that kept the archive's times), else left out (other software's
 // that kept its own time). A program's man pages are sections 1, 6 and 8.
 // Nothing in /boot.
@@ -42,9 +43,10 @@ func TestSysAdoptBookLater(t *testing.T) {
 		"/usr/include/dbus-1.0/dbus/dbus-bus.h":           install.Add(-60 * 24 * time.Hour),  // its archive's time: in its archive
 		"/usr/share/dbus-1/its/gtkbuilder.its":            install.Add(-200 * 24 * time.Hour), // gtk3's, its own time
 		"/usr/share/man/man8/dbus-daemon.8":               install,
-		"/usr/share/man/man2/dbus-daemon.2":               install,                          // a man-pages page of the same name
-		"/boot/dbus/grubenv":                              install,                          // /boot: grub-install's, the kernels'
-		"/usr/share/dbus-1/early.conf":                    install.Add(-3 * 24 * time.Hour), // installed in two goes: its own
+		"/usr/share/man/man2/dbus-daemon.2":               install,                           // a man-pages page of the same name
+		"/boot/dbus/grubenv":                              install,                           // /boot: grub-install's, the kernels'
+		"/usr/share/dbus-1/early.conf":                    install.Add(-3 * 24 * time.Hour),  // installed in two goes: its own
+		"/usr/include/dbus-1.0/dbus/doc.html":             install.Add(-90 * 24 * time.Hour), // in its [extra] archive
 	}
 	for p, mt := range files {
 		full := filepath.Join(root, p)
@@ -70,6 +72,10 @@ func TestSysAdoptBookLater(t *testing.T) {
 	tarball := tgz(t, "dbus-1.16.2", map[string]string{"dbus/dbus-bus.h": "/usr/include/dbus-1.0/dbus/dbus-bus.h", "dbus/other.h": "x"})
 	os.WriteFile(arc, tarball, 0o644)
 	arcSum := sha256.Sum256(tarball)
+	docs := filepath.Join(t.TempDir(), "dbus-docs-1.16.2.tar.gz")
+	docBall := tgz(t, "html", map[string]string{"doc.html": "/usr/include/dbus-1.0/dbus/doc.html"})
+	os.WriteFile(docs, docBall, 0o644)
+	docSum := sha256.Sum256(docBall)
 	rdir := filepath.Join(e.Root, "etc", "recipes")
 	for name, up := range map[string]string{"dbus": "lfs:dbus", "at-spi2-core": "blfs:at-spi2-core"} {
 		ver := map[string]string{"dbus": "1.16.2", "at-spi2-core": "2.62.0"}[name]
@@ -78,13 +84,17 @@ func TestSysAdoptBookLater(t *testing.T) {
 		if name == "dbus" {
 			src, sum = "https://x/dbus-1.16.2.tar.gz\"\ncache = \""+arc, hex.EncodeToString(arcSum[:])
 		}
+		extra := ""
+		if name == "dbus" {
+			extra = "[extra]\ndocs = [\"https://x/dbus-docs-1.16.2.tar.gz\", \"" + hex.EncodeToString(docSum[:]) + "\", \"" + docs + "\"]\n"
+		}
 		os.WriteFile(filepath.Join(rdir, name, "recipe.toml"), []byte(`version = "`+ver+`"
 source = "`+src+`"
 sha256 = "`+sum+`"
 target = "system"
 upstream = "`+up+`"
 verified = "test"
-`), 0o644)
+`+extra), 0o644)
 	}
 	os.MkdirAll(filepath.Join(root, "var/lib"), 0o755)
 	before := treeOf(t, root)
@@ -101,7 +111,8 @@ verified = "test"
 	}
 	dbus := e.run("sys", "files", "dbus")
 	for _, want := range []string{"/usr/bin/dbus-daemon", "/usr/bin/dbus-late-named", "/usr/share/dbus-1/session.conf", "/usr/share/dbus-1/system.conf",
-		"/usr/include/dbus-1.0/dbus/dbus-bus.h", "/usr/share/man/man8/dbus-daemon.8", "/usr/share/dbus-1/early.conf"} {
+		"/usr/include/dbus-1.0/dbus/dbus-bus.h", "/usr/share/man/man8/dbus-daemon.8", "/usr/share/dbus-1/early.conf",
+		"/usr/include/dbus-1.0/dbus/doc.html"} {
 		mustContain(t, dbus, want)
 	}
 	mustLack(t, dbus, "gtkbuilder.its")

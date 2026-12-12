@@ -182,14 +182,21 @@ func (a app) sysAdopt(from string, names []string) error {
 			var notInArchive []string
 			if len(older) > 0 {
 				sums, why := map[string]bool{}, ""
-				switch file, err := a.adoptArchive(j); {
+				switch files, err := a.adoptArchives(j); {
 				case err != nil:
 					why = err.Error()
-				case file == "":
+				case len(files) == 0:
 					why = "its source archive is not known before its recipe is written"
 				default:
-					if sums, err = archiveSums(file); err != nil {
-						why = filepath.Base(file) + ": " + err.Error()
+					for _, file := range files {
+						more, err := archiveSums(file)
+						if err != nil {
+							why = filepath.Base(file) + ": " + err.Error()
+							break
+						}
+						for k := range more {
+							sums[k] = true
+						}
 					}
 				}
 				for _, o := range older {
@@ -411,6 +418,27 @@ func (a app) adoptArchive(j adoptJob) (string, error) {
 		return "", fmt.Errorf("its recipe has no source archive")
 	}
 	return a.recipeArchive(rec.Archive)
+}
+
+// adoptArchives returns adoptArchive's archive and, when the package has a
+// recipe, those of its [extra] table (Tcl's documentation is a tarball of
+// its own); none with -n before the recipe is written.
+func (a app) adoptArchives(j adoptJob) ([]string, error) {
+	file, err := a.adoptArchive(j)
+	if err != nil || file == "" {
+		return nil, err
+	}
+	files := []string{file}
+	if rec, err := a.findRecipe(j.name); err == nil {
+		for _, x := range rec.Extra {
+			f, err := a.recipeArchive(x)
+			if err != nil {
+				return nil, fmt.Errorf("%s: %w", x.Name, err)
+			}
+			files = append(files, f)
+		}
+	}
+	return files, nil
 }
 
 // adoptVersion settles the installed version of a book package to adopt:
