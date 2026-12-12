@@ -375,7 +375,7 @@ func (a app) sysAdopt(from string, names []string) error {
 				note += fmt.Sprintf("; %s other packages own or a trigger makes, left out", ui.NOf(skipped, "path"))
 			}
 			out = append(out, adoptOutcome{label, fmt.Sprintf("would record %s from %s%s", ui.NOf(len(mine), "path"), how, note), false})
-			if verbose && !useArchive {
+			if verbose {
 				for _, m := range mine {
 					fmt.Println("    " + m)
 				}

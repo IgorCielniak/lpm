@@ -263,12 +263,13 @@ func TestSysAdoptArchive(t *testing.T) {
 		return ".TH " + name + " 1 2026-02-08 \"Linux man-pages " + rel + "\"\n.SH NAME\n" + name + " \\- does things\n.SH DESCRIPTION\nLine one.\nLine two.\n"
 	}
 	members := map[string]string{
-		"mp-1.0/man/man1/same.1":    page("same", "1.0"),
-		"mp-1.0/man/man1/stamped.1": page("stamped", "(unreleased)"),
-		"mp-1.0/man/man1/other.1":   page("other", "(unreleased)"),
-		"mp-1.0/man/man7/twice.7":   "twice\n",
-		"mp-1.0/COPYING":            "GPL\n",
-		"mp-1.0/Makefile":           "all:\n",
+		"mp-1.0/man/man1/same.1":          page("same", "1.0"),
+		"mp-1.0/man/man1/stamped.1":       page("stamped", "(unreleased)"),
+		"mp-1.0/man/man1/other.1":         page("other", "(unreleased)"),
+		"mp-1.0/man/man7/twice.7":         "twice\n",
+		"mp-1.0/COPYING":                  "GPL\n",
+		"mp-1.0/Makefile":                 "all:\n",
+		"mp-1.0/include/uapi/linux/pkt.h": "the kernel's header, copied\n", // another project's copy
 	}
 	system := map[string]string{
 		"/usr/share/man/man1/same.1":      page("same", "1.0"),
@@ -277,6 +278,7 @@ func TestSysAdoptArchive(t *testing.T) {
 		"/usr/share/man/man7/twice.7":     "twice\n",
 		"/usr/share/doc/man/man7/twice.7": "twice\n", // as much path in common: which?
 		"/usr/share/licenses/COPYING":     "GPL\n",
+		"/usr/include/linux/pkt.h":        "the kernel's header, copied\n",
 	}
 	for p, c := range system {
 		full := filepath.Join(root, p)
@@ -314,14 +316,14 @@ verified = "test"
 	before := treeOf(t, root)
 
 	out := e.run("sys", "adopt", "--from", "archive", "mp")
-	mustContain(t, out, "recorded 2 paths from its archive (2 of its 6 files: 1 the same, 1 with a few lines changed at install)")
+	mustContain(t, out, "recorded 2 paths from its archive (2 of its 7 files: 1 the same, 1 with a few lines changed at install)")
 	if treeOf(t, root) != before {
 		t.Fatal("adopting changed the system")
 	}
 	files := e.run("sys", "files", "mp")
 	mustContain(t, files, "/usr/share/man/man1/same.1")
 	mustContain(t, files, "/usr/share/man/man1/stamped.1")
-	for _, no := range []string{"other.1", "twice.7", "COPYING"} {
+	for _, no := range []string{"other.1", "twice.7", "COPYING", "pkt.h"} {
 		mustLack(t, files, no)
 	}
 	mustContain(t, e.run("sys", "info", "mp"), "listed from")
