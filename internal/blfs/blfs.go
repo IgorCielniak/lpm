@@ -62,7 +62,8 @@ type Package struct {
 // 3: the "Installed Libraries" list (Package.Libraries).
 // 4: a step is a test by the paragraph right before it (bash's make install
 // was taken for one), and test preparation (chown -R tester) is one.
-const ParserVersion = 4
+// 5: "Installed programs:" in any case (the LFS book writes them in lower case).
+const ParserVersion = 5
 
 // testParaRE: a paragraph that introduces a test block ("To test the
 // results", "the test suite", "shut down the server during the tests",
@@ -103,8 +104,8 @@ var (
 	preRE     = regexp.MustCompile(`(?s)<pre class="(userinput|root)">(.*?)</pre>`)
 	screenRE  = regexp.MustCompile(`(?s)<pre class="screen">(.*?)</pre>`)
 	kOptRE    = regexp.MustCompile(`(<\*/M>|<\*>|<M>|<M/\*>|\[\*\]|<\*/M/ >)[^\n]*?\[([A-Z0-9_]+)\]\s*$`)
-	progRE    = regexp.MustCompile(`(?s)Installed Programs?:</strong>\s*<span class="segbody">(.*?)</span>`)
-	libsRE    = regexp.MustCompile(`(?s)Installed Librar(?:y|ies):</strong>\s*<span class="segbody">(.*?)</span>`)
+	progRE    = regexp.MustCompile(`(?si)Installed Programs?:</strong>\s*<span class="segbody">(.*?)</span>`)
+	libsRE    = regexp.MustCompile(`(?si)Installed Librar(?:y|ies):</strong>\s*<span class="segbody">(.*?)</span>`)
 	soRE      = regexp.MustCompile(`\blib[\w+.-]*?\.so\b`)
 	verRE     = regexp.MustCompile(`^(.+?)-(\d[\w.+~-]*)$`)
 	replRE    = regexp.MustCompile(`class=\s*"replaceable"`)

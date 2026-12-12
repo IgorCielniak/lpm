@@ -234,6 +234,8 @@ const lfsPage = `<html><p>Version 13.1-systemd</p><body>
 <pre class="userinput"><kbd class="command">make install</kbd></pre>
 <pre class="userinput"><kbd class="command">mv -v /usr/bin/gzip /bin</kbd></pre>
 </div>
+<div class="content"><strong class="segtitle">Installed programs:</strong> <span class="segbody">gunzip, gzip, and zcat</span>
+<strong class="segtitle">Installed library:</strong> <span class="segbody">libgz.so</span></div>
 <h2 class="title"><a id="ch-tools-gzip" name="x"></a>6.8. Gzip-1.14</h2>
 <pre class="userinput"><kbd class="command">./configure --prefix=/usr --host=$LFS_TGT</kbd></pre>
 </body></html>`
@@ -252,6 +254,9 @@ func TestParseLFS(t *testing.T) {
 	}
 	if len(p.Extra) != 1 || !strings.HasSuffix(p.Extra[0], "gzip-1.14-fix-1.patch") {
 		t.Errorf("patches %v", p.Extra)
+	}
+	if strings.Join(p.Programs, " ") != "gunzip gzip zcat" || strings.Join(p.Libraries, " ") != "libgz.so" {
+		t.Errorf("lower-case lists: programs %v libraries %v", p.Programs, p.Libraries)
 	}
 	build, install := p.SplitInstall(true)
 	if strings.Join(build, "|") != "patch -Np1 -i ../gzip-1.14-fix-1.patch|./configure --prefix=/usr|make" ||

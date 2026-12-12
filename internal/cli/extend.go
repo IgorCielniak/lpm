@@ -110,3 +110,19 @@ func (a *App) hostPackage(spec string) (*HostPackages, string, bool) {
 	}
 	return nil, "", false
 }
+
+// InventorySection is a part of lpm inventory: it prints what it found and
+// returns how many things lpm manages and how many it does not yet.
+type InventorySection struct {
+	Name  string
+	Order int // lower first
+	Run   func(a *App) (managed, unmanaged int, err error)
+}
+
+var inventorySections []InventorySection
+
+// RegisterInventory adds a section to lpm inventory.
+func RegisterInventory(s InventorySection) {
+	inventorySections = append(inventorySections, s)
+	sort.SliceStable(inventorySections, func(i, j int) bool { return inventorySections[i].Order < inventorySections[j].Order })
+}

@@ -1,0 +1,54 @@
+package e2e
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/IgorCielniak/lpm/internal/blfs"
+)
+
+// TestInventory: lpm inventory counts /opt builds with and without a build
+// record, system packages, and the LFS book's packages found in /usr that
+// are not system packages; it exits 1 while something is unmanaged.
+func TestInventory(t *testing.T) {
+	e := newEnv(t, "LPM_NATIVE=lfs")
+	root := t.TempDir()
+	kroot := t.TempDir() // a /boot with one kernel lpm did not install
+	os.MkdirAll(filepath.Join(kroot, "boot"), 0o755)
+	os.WriteFile(filepath.Join(kroot, "boot", "vmlinuz-6.1-distro"), []byte("k"), 0o644)
+	e.vars = append(e.vars, "LPM_SYS_ROOT="+root, "LPM_KERNEL_ROOT="+kroot, "LPM_KERNEL_RUNNING=6.1-distro")
+	opt := filepath.Join(e.Root, "optroot", "opt")
+	for _, n := range []string{"recorded", "bare"} {
+		os.MkdirAll(filepath.Join(opt, n, "1.0", "bin"), 0o755)
+		os.WriteFile(filepath.Join(opt, n, "1.0", "bin", n), []byte("#!/bin/sh\n"), 0o755)
+	}
+	os.WriteFile(filepath.Join(opt, "recorded", "1.0", "BUILD-INFO"), []byte("origin   recipe:recorded\nref      1.0\n"), 0o644)
+	e.run("opt", "switch", "recorded", "1.0")
+	e.run("opt", "switch", "bare", "1.0")
+	// the system has gzip's program, not sed's; man-pages lists nothing to find it by
+	os.MkdirAll(filepath.Join(root, "usr", "bin"), 0o755)
+	os.WriteFile(filepath.Join(root, "usr", "bin", "gzip"), []byte("#!/bin/sh\n"), 0o755)
+	book := &blfs.Book{Release: "13.1", Kind: "lfs", Parser: blfs.ParserVersion, Pkgs: map[string]*blfs.Package{
+		"gzip":      {ID: "gzip", Version: "1.14", Programs: []string{"gunzip", "gzip"}},
+		"sed":       {ID: "sed", Version: "4.9", Programs: []string{"sed"}},
+		"man-pages": {ID: "man-pages", Version: "6.0"},
+	}}
+	os.MkdirAll(filepath.Join(e.Root, "cache", "lfs"), 0o755)
+	book.Save(filepath.Join(e.Root, "cache", "lfs", "index.gob.gz"))
+	os.MkdirAll(filepath.Join(e.Root, "cache", "blfs"), 0o755)
+	(&blfs.Book{Release: "13.1", Parser: blfs.ParserVersion, Pkgs: map[string]*blfs.Package{}}).Save(filepath.Join(e.Root, "cache", "blfs", "index.gob.gz"))
+	out, err := e.try("inventory", "--offline")
+	if err == nil {
+		t.Fatalf("exit 0 with unmanaged software:\n%s", out)
+	}
+	mustContain(t, out, "1 builds with a record")
+	mustContain(t, out, "1 builds without a record")
+	mustContain(t, out, "bare ")
+	mustContain(t, out, "1 LFS packages in /usr that are not system packages yet")
+	mustContain(t, out, "gzip")
+	mustLack(t, out, " sed")
+	mustContain(t, out, "1 LFS packages list no programs or libraries to find them by: man-pages")
+	mustContain(t, out, "1 others in /boot [6.1-distro]")
+	mustContain(t, out, "total managed by lpm: 1; not yet: 3")
+}
