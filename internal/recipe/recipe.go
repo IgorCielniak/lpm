@@ -572,3 +572,46 @@ func tomlString(s string) string {
 	b.WriteByte('"')
 	return b.String()
 }
+
+// AddKeys adds top-level string keys to recipe.toml after the sha256 line
+// (lpm recipes audit); a key the recipe already has is an error. The result
+// must still parse.
+func (r *Recipe) AddKeys(kv [][2]string) error {
+	p := filepath.Join(r.Dir, "recipe.toml")
+	b, err := os.ReadFile(p)
+	if err != nil {
+		return err
+	}
+	src := string(b)
+	loc := sha256Line.FindStringIndex(src)
+	if loc == nil {
+		return fmt.Errorf("%s: no sha256 = line to add after", p)
+	}
+	var add strings.Builder
+	for _, x := range kv {
+		if regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(x[0]) + `[ \t]*=`).MatchString(src) {
+			return fmt.Errorf("%s already has %s", p, x[0])
+		}
+		add.WriteString("\n" + x[0] + " = " + tomlString(x[1]))
+	}
+	src = src[:loc[1]] + add.String() + src[loc[1]:]
+	if _, err := Parse(r.Name, src); err != nil {
+		return fmt.Errorf("%s after the change: %w", p, err)
+	}
+	fi, err := os.Stat(p)
+	if err != nil {
+		return err
+	}
+	tmp := p + ".tmp"
+	if err := os.WriteFile(tmp, []byte(src), fi.Mode().Perm()); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, p); err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	return nil
+}
+
+// Quote quotes s as a TOML basic string (for writing recipe lines).
+func Quote(s string) string { return tomlString(s) }
