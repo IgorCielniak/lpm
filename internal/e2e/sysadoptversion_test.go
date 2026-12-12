@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 
 	"github.com/IgorCielniak/lpm/internal/blfs"
@@ -26,7 +27,11 @@ func TestSysAdoptVersion(t *testing.T) {
 	t11 := tgz(t, "tool-1.1", map[string]string{"v": "1.1\n"})
 	o10 := tgz(t, "other-1.0", map[string]string{"v": "1.0\n"})
 	o11 := tgz(t, "other-1.1", map[string]string{"v": "1.1\n"})
-	files := map[string][]byte{"/dl/tool-1.0.tar.gz": t10, "/dl/tool-1.1.tar.gz": t11, "/dl/other-1.0.tar.gz": o10, "/dl/other-1.1.tar.gz": o11}
+	l30 := tgz(t, "libz-3.0", map[string]string{"v": "3.0\n"})
+	l31 := tgz(t, "libz-3.1", map[string]string{"v": "3.1\n"})
+	var missingManifest atomic.Int32 // requests for a Manifest Gentoo does not have
+	files := map[string][]byte{"/dl/tool-1.0.tar.gz": t10, "/dl/tool-1.1.tar.gz": t11, "/dl/other-1.0.tar.gz": o10, "/dl/other-1.1.tar.gz": o11,
+		"/dl/libz-3.0.tar.gz": l30, "/dl/libz-3.1.tar.gz": l31}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/search":
@@ -35,6 +40,11 @@ func TestSysAdoptVersion(t *testing.T) {
 			fmt.Fprintf(w, "DIST tool-1.0.tar.gz %d SHA512 %s\nDIST tool-1.1.tar.gz %d SHA512 %s\n", len(t10), sha(t10), len(t11), sha(t11))
 		case "/gentoo/app-misc/other/Manifest": // not the installed 1.1
 			fmt.Fprintf(w, "DIST other-1.0.tar.gz %d SHA512 %s\n", len(o10), sha(o10))
+		case "/fedora/libz/raw/rawhide/f/sources": // only the installed 3.1, not the book's 3.0 (pcre2 10.49)
+			fmt.Fprintf(w, "SHA512 (libz-3.1.tar.gz) = %s\n", sha(l31))
+		case "/gentoo/app-misc/libz/Manifest":
+			missingManifest.Add(1)
+			http.NotFound(w, r)
 		default:
 			if b, ok := files[r.URL.Path]; ok {
 				w.Write(b)
@@ -44,10 +54,11 @@ func TestSysAdoptVersion(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
-	e := newEnv(t, "LPM_NATIVE=lfs", "LPM_GENTOO_SEARCH="+srv.URL+"/search", "LPM_GENTOO_REPO="+srv.URL+"/gentoo", "LPM_FEDORA_SRC="+srv.URL+"/none")
+	e := newEnv(t, "LPM_NATIVE=lfs", "LPM_GENTOO_SEARCH="+srv.URL+"/search", "LPM_GENTOO_REPO="+srv.URL+"/gentoo", "LPM_FEDORA_SRC="+srv.URL+"/fedora")
 	root := t.TempDir()
 	e.vars = append(e.vars, "LPM_SYS_ROOT="+root)
-	for _, p := range []string{"/usr/bin/tool", "/usr/bin/other", "/usr/bin/plain", "/usr/share/doc/tool-1.1/README", "/usr/share/doc/other-1.1/README"} {
+	for _, p := range []string{"/usr/bin/tool", "/usr/bin/other", "/usr/bin/plain", "/usr/share/doc/tool-1.1/README", "/usr/share/doc/other-1.1/README",
+		"/usr/bin/libz", "/usr/share/doc/libz-3.1/README"} {
 		os.MkdirAll(filepath.Join(root, filepath.Dir(p)), 0o755)
 		os.WriteFile(filepath.Join(root, p), []byte(p), 0o755)
 	}
@@ -57,6 +68,7 @@ func TestSysAdoptVersion(t *testing.T) {
 		"tool":  {ID: "tool", Name: "Tool", Version: "1.0", URL: srv.URL + "/dl/tool-1.0.tar.gz", MD5: md(t10), Programs: []string{"tool"}, Steps: steps},
 		"other": {ID: "other", Name: "Other", Version: "1.0", URL: srv.URL + "/dl/other-1.0.tar.gz", MD5: md(o10), Programs: []string{"other"}, Steps: steps},
 		"plain": {ID: "plain", Name: "Plain", Version: "2.0", URL: srv.URL + "/dl/plain-2.0.tar.gz", Programs: []string{"plain"}, Steps: steps},
+		"libz":  {ID: "libz", Name: "Libz", Version: "3.0", URL: srv.URL + "/dl/libz-3.0.tar.gz", MD5: md(l30), Programs: []string{"libz"}, Steps: steps},
 	}}
 	for _, b := range []*blfs.Book{book, {Release: "1", Kind: "blfs", Parser: blfs.ParserVersion, Pkgs: map[string]*blfs.Package{}}} {
 		os.MkdirAll(filepath.Join(e.Root, "cache", b.Kind), 0o755)
@@ -93,5 +105,22 @@ func TestSysAdoptVersion(t *testing.T) {
 	}
 	if _, err := e.try("sys", "info", "other"); err == nil {
 		t.Error("other was recorded")
+	}
+
+	// the book (MD5 of its 3.0) cannot verify the installed 3.1; Fedora,
+	// which lists 3.1, does and becomes the recipe's checksums
+	out = e.run("sys", "adopt", "--from", "book", "libz")
+	mustContain(t, out, "the book lists only 3.0; trying fedora:libz")
+	rec, err = os.ReadFile(filepath.Join(e.Root, "etc", "recipes", "libz", "recipe.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustContain(t, string(rec), `version = "3.1"`)
+	mustContain(t, string(rec), `checksums = "fedora:libz"`)
+	mustContain(t, string(rec), "SHA512 in Fedora")
+	mustContain(t, e.run("sys", "info", "libz"), "3.1")
+	// looked up twice (writing the recipe, then the fallback), not retried
+	if n := missingManifest.Load(); n > 2 {
+		t.Errorf("a Manifest Gentoo does not have was asked for %d times (retried)", n)
 	}
 }

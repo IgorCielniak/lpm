@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 
@@ -482,7 +483,10 @@ func (a app) adoptVersion(x *sysIndex, j *adoptJob, verOpt string) string {
 // ensureRecipe returns the recipe of a package to adopt: its own, or one
 // written from its book page, pointed at the installed version when that
 // is not the book's (downloaded and verified as lpm recipes bump does; when
-// that fails, the recipe just written is removed again).
+// that fails, the recipe just written is removed again). The book lists only
+// its own release: a distribution that lists releases of the same file
+// (Fedora, Gentoo) verifies the installed one, and becomes the recipe's
+// checksums.
 func (a app) ensureRecipe(j adoptJob) (*recipe.Recipe, error) {
 	rec, err := a.findRecipe(j.name)
 	if err == nil || j.p == nil {
@@ -495,13 +499,45 @@ func (a app) ensureRecipe(j adoptJob) (*recipe.Recipe, error) {
 		return nil, err
 	}
 	if rec.Version != j.ver {
-		if _, err := a.applyBump(rec, j.ver); err != nil {
+		_, err := a.applyBump(rec, j.ver)
+		for _, c := range a.otherDistros(rec) {
+			if err == nil {
+				break
+			}
+			ui.Info("%s: the book lists only %s; trying %s (%s)", j.name, rec.Version, c.Checksums, c.How)
+			try := *rec
+			try.Checksums = c.Checksums
+			if _, e := a.applyBump(&try, j.ver); e == nil {
+				err = rec.SetChecksums(c.Checksums)
+			} else {
+				err = fmt.Errorf("%w; %s: %v", err, c.Checksums, e)
+			}
+		}
+		if err != nil {
 			os.RemoveAll(rec.Dir)
 			return nil, fmt.Errorf("pointing its new recipe at the installed %s: %w (the recipe was removed again)", j.ver, err)
 		}
 		return a.findRecipe(j.name)
 	}
 	return rec, nil
+}
+
+// otherDistros are the distributions other than the recipe's checksums that
+// list its archive or other releases of it (strong hashes first).
+func (a app) otherDistros(rec *recipe.Recipe) []distroMatch {
+	file, err := a.recipeArchive(rec.Archive)
+	if err != nil {
+		return nil
+	}
+	base := path.Base(rec.Archive.URL)
+	matches, candidates := a.findDistroMatches(lookupNames(rec.Name, base), file, base)
+	var out []distroMatch
+	for _, m := range append(matches, candidates...) {
+		if m.Checksums != rec.Checksums && !strings.HasPrefix(m.Checksums, "blfs:") && !strings.HasPrefix(m.Checksums, "lfs:") {
+			out = append(out, m)
+		}
+	}
+	return out
 }
 
 // partsHint names the parts of a group page, shortened.

@@ -485,10 +485,16 @@ func (a app) gentooManifest(atom string) ([]gentooDist, error) {
 	var err error
 fetch:
 	for i := 0; i < 3; i++ {
+		missing := 0 // a package without a Manifest has none on a retry either
 		for _, repo := range gentooRepos {
 			if b, err = a.Env.Fetch.Get(a.Ctx, repo+"/"+atom+"/Manifest", nil); err == nil {
 				break fetch
+			} else if errors.Is(err, fetch.ErrNotFound) {
+				missing++
 			}
+		}
+		if missing == len(gentooRepos) {
+			break
 		}
 		select {
 		case <-a.Ctx.Done():

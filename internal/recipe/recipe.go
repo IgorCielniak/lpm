@@ -782,6 +782,46 @@ func (r *Recipe) SetDepends(deps []string) error {
 	return nil
 }
 
+// checksumsLine matches a one-line checksums = "…".
+var checksumsLine = regexp.MustCompile(`(?m)^checksums[ \t]*=[ \t]*"[^"\n]*"[ \t]*$`)
+
+// SetChecksums replaces the checksums = "…" line of recipe.toml (where new
+// releases are verified); the rest of the file stays as it is.
+func (r *Recipe) SetChecksums(s string) error {
+	p := filepath.Join(r.Dir, "recipe.toml")
+	b, err := os.ReadFile(p)
+	if err != nil {
+		return err
+	}
+	src := string(b)
+	if n := len(checksumsLine.FindAllStringIndex(src, -1)); n != 1 {
+		return fmt.Errorf("%s: want exactly one checksums = \"…\" line to change (found %d)", p, n)
+	}
+	src = checksumsLine.ReplaceAllLiteralString(src, "checksums = "+tomlString(s))
+	nr, err := Parse(r.Name, src)
+	if err != nil {
+		return fmt.Errorf("%s after the change: %w", p, err)
+	}
+	if nr.Checksums != s {
+		return fmt.Errorf("%s: the change did not take", p)
+	}
+	fi, err := os.Stat(p)
+	if err != nil {
+		return err
+	}
+	tmp := p + ".tmp"
+	if err := os.WriteFile(tmp, []byte(src), fi.Mode().Perm()); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, p); err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	r.Checksums = s
+	r.changed("checksums = " + s)
+	return nil
+}
+
 // Changed, when set, is called after lpm changed the files of a recipe
 // (dir is its directory, what a description: the first line is a summary):
 // lpm commits the change when the recipes are a git repository.
