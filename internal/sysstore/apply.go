@@ -34,6 +34,8 @@ type Tx struct {
 	Before   *Package `json:"before,omitempty"` // the manifest before (nil: none)
 	After    *Package `json:"after,omitempty"`  // the manifest after (nil: removed)
 	Snapshot string   `json:"snapshot,omitempty"`
+	// Merge: what a merge of one directory into another did (lpm sys merge-lib64)
+	Merge *MergeRecord `json:"merge,omitempty"`
 	// Undone: when lpm sys undo reverted it
 	Undone *time.Time `json:"undone,omitempty"`
 }
@@ -508,6 +510,21 @@ func (s *Store) Undo(id string, force bool) (*Tx, error) {
 	if tx.Undone != nil {
 		return nil, fmt.Errorf("transaction %s was undone already (%s)", id, tx.Undone.Format("2006-01-02 15:04"))
 	}
+	if tx.Merge != nil {
+		if s.Hooks.Snapshot != nil {
+			s.Hooks.Snapshot("lpm-sys-undo-merge-" + tx.Name)
+		}
+		if err := s.revertMerge(tx); err != nil {
+			return tx, err
+		}
+		now := time.Now()
+		tx.Undone = &now
+		if err := s.saveTx(tx); err != nil {
+			return tx, err
+		}
+		s.after([]string{tx.Merge.From, tx.Merge.Into})
+		return tx, nil
+	}
 	if !force {
 		if changed := s.changedSince(tx); len(changed) > 0 {
 			if len(changed) > 10 {
@@ -589,6 +606,9 @@ func (s *Store) pruneTx() {
 		return
 	}
 	for _, tx := range all[:len(all)-keep] {
+		if mergeKeep(tx) {
+			continue
+		}
 		os.RemoveAll(s.txDir(tx.ID))
 	}
 }

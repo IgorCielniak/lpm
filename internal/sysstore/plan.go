@@ -254,6 +254,12 @@ func (s *Store) Shadowed(p *Plan) []Shadow {
 			if removed[other] {
 				continue
 			}
+			// merged (/usr/lib64 -> lib): the same directory, nothing hides anything
+			if a, err1 := filepath.EvalSymlinks(filepath.Join(s.Root, first)); err1 == nil {
+				if b, err2 := filepath.EvalSymlinks(filepath.Join(s.Root, dir)); err2 == nil && a == b {
+					continue
+				}
+			}
 			if fi, err := os.Lstat(filepath.Join(s.Root, other)); err == nil && !fi.IsDir() {
 				out = append(out, Shadow{New: a.Path, Old: other})
 			}

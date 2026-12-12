@@ -20,7 +20,7 @@ func init() {
 	cli.Register(&cli.Command{Name: "sys", Lock: false,
 		Dry: cli.ReadOnly, DrySub: map[string]cli.DryMode{"install": cli.DryRun, "adopt": cli.DryRun, "remove": cli.DryRun,
 			"rm": cli.DryRun, "undo": cli.DryRun, "triggers": cli.DryRun, "site": cli.DryRun},
-		Args: "[list] | info NAME | files NAME | owner PATH... | check [NAME...] | audit [NAME...] | unowned [DIR...] | versions [NAME...] | triggers [--run] [NAME...] | site [add|update|forget|remote|sync] | install NAME | adopt NAME | adopt --from book|records|archive|book+archive NAME... | remove NAME... | history | undo [ID]",
+		Args: "[list] | info NAME | files NAME | owner PATH... | check [NAME...] | audit [NAME...] | merge-lib64 [--keep-usr-lib] | unowned [DIR...] | versions [NAME...] | triggers [--run] [NAME...] | site [add|update|forget|remote|sync] | install NAME | adopt NAME | adopt --from book|records|archive|book+archive NAME... | remove NAME... | history | undo [ID]",
 		Help: "System packages: software in /usr, /etc and /var of a host without a distribution package manager\n\n" +
 			"A recipe with target = \"system\" builds with PREFIX=/usr; lpm records every file it installs\n" +
 			"(a manifest per package) and changes the system so that each change can be undone.\n\n" +
@@ -32,6 +32,12 @@ func init() {
 			"                        present ones not adopted yet without names); -v: all the evidence\n" +
 			"  owner PATH...         which package a file belongs to (through /lib → /usr/lib …)\n" +
 			"  check [NAME...]       the files against the manifests: missing, changed, mode, symlinks\n" +
+			"  merge-lib64           move what /usr/lib64 has into /usr/lib and make /usr/lib64 a symlink\n" +
+			"                        to lib (one library directory): renames, so the same files; what both\n" +
+			"                        have alike goes from lib64 (kept in the transaction's backup), what\n" +
+			"                        differs stops it (--keep-usr-lib keeps /usr/lib's); the manifests\n" +
+			"                        follow; the empty directory is swapped for the symlink atomically.\n" +
+			"                        lpm sys undo reverts it (/lib64, the loader's directory, is not touched)\n" +
 			"  audit [NAME...]       the recipes against what the installed packages show of how they\n" +
 			"                        were built, without building: the version, the configure command the\n" +
 			"                        software records (gcc -v, Python's CONFIG_ARGS, Perl's config_args),\n" +
@@ -491,6 +497,11 @@ func cmdSys(a app) error {
 		return nil
 	case "audit":
 		return a.sysAudit(pos)
+	case "merge-lib64":
+		if err := needRoot(); err != nil {
+			return err
+		}
+		return a.sysMergeLib64()
 	case "check", "verify":
 		names := pos
 		if len(names) == 0 {
