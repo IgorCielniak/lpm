@@ -37,6 +37,25 @@ var (
 	compExt = []string{".gz", ".xz", ".bz2", ".zst"}
 )
 
+// uniqueDirs drops the directories that are another one of the list under
+// another name (/usr/lib64 -> lib after lpm sys merge-lib64): their files
+// would be listed twice.
+func uniqueDirs(root string, dirs []string) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, d := range dirs {
+		key := filepath.Join(root, d)
+		if r, err := filepath.EvalSymlinks(key); err == nil {
+			key = r
+		}
+		if !seen[key] {
+			seen[key] = true
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
 func newSysIndex(root string) *sysIndex {
 	x := &sysIndex{root: root, sources: filepath.Join(root, "/sources"), man: map[string][]string{}, info: map[string][]string{}, locale: map[string][]string{}, pc: map[string][]string{}}
 	sys := func(p string) string {
@@ -93,7 +112,7 @@ func newSysIndex(root string) *sysIndex {
 			}
 		}
 	}
-	for _, d := range []string{"/usr/lib/pkgconfig", "/usr/lib64/pkgconfig", "/usr/share/pkgconfig"} {
+	for _, d := range uniqueDirs(root, []string{"/usr/lib/pkgconfig", "/usr/lib64/pkgconfig", "/usr/share/pkgconfig"}) {
 		ents, _ := os.ReadDir(filepath.Join(root, d))
 		for _, e := range ents {
 			if !strings.HasSuffix(e.Name(), ".pc") {
@@ -182,7 +201,7 @@ func (x *sysIndex) bookFiles(p *blfs.Package, ver string) []string {
 		}
 		if so {
 			base, _, _ := strings.Cut(lib, ".so")
-			for _, d := range libDirs {
+			for _, d := range uniqueDirs(x.root, libDirs) {
 				add(filepath.Join(d, base+".la"))
 			}
 			for _, pc := range x.pc[base] {

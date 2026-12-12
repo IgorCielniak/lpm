@@ -67,7 +67,7 @@ func (x *sysIndex) versionHints(p *blfs.Package) []verHint {
 		}
 	}
 	for n := range names { // its own NAME.pc, which the book's lists may not name
-		for _, d := range []string{"/usr/lib/pkgconfig", "/usr/lib64/pkgconfig", "/usr/share/pkgconfig"} {
+		for _, d := range uniqueDirs(x.root, []string{"/usr/lib/pkgconfig", "/usr/lib64/pkgconfig", "/usr/share/pkgconfig"}) {
 			if fileExists(filepath.Join(x.root, d, n+".pc")) {
 				pcs[filepath.Join(d, n+".pc")] = true
 			}
