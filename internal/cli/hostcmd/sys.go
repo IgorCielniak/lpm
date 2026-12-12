@@ -22,7 +22,7 @@ func init() {
 	cli.Register(&cli.Command{Name: "sys", Lock: false,
 		Dry: cli.ReadOnly, DrySub: map[string]cli.DryMode{"install": cli.DryRun, "adopt": cli.DryRun, "remove": cli.DryRun,
 			"rm": cli.DryRun, "undo": cli.DryRun},
-		Args: "[list] | info NAME | files NAME | owner PATH... | check [NAME...] | unowned [DIR...] | versions [NAME...] | install NAME | adopt NAME | adopt --from book|records|archive NAME... | remove NAME... | history | undo [ID]",
+		Args: "[list] | info NAME | files NAME | owner PATH... | check [NAME...] | unowned [DIR...] | versions [NAME...] | install NAME | adopt NAME | adopt --from book|records|archive|book+archive NAME... | remove NAME... | history | undo [ID]",
 		Help: "System packages: software in /usr, /etc and /var of a host without a distribution package manager\n\n" +
 			"A recipe with target = \"system\" builds with PREFIX=/usr; lpm records every file it installs\n" +
 			"(a manifest per package) and changes the system so that each change can be undone.\n\n" +
@@ -59,6 +59,8 @@ func init() {
 			"                        the files of its recipe's verified source archive that the system has\n" +
 			"                        with the same content (a file whose content more than one system file\n" +
 			"                        has is left out)\n" +
+			"  adopt --from book+archive NAME...  both: the book's lists for what is built (programs,\n" +
+			"                        libraries) and the archive for what is copied (headers, data)\n" +
 			"  remove NAME...        remove packages (configuration you changed stays)\n" +
 			"  history               the changes, newest last\n" +
 			"  undo [ID]             revert a change (default: the newest not undone): what it installed goes,\n" +
@@ -528,7 +530,7 @@ func cmdSys(a app) error {
 				return err
 			}
 			switch from {
-			case "book", "records", "archive":
+			case "book", "records", "archive", "book+archive", "archive+book":
 				return a.sysAdopt(from, pos)
 			}
 			return fmt.Errorf("--from %q: book (the LFS and BLFS books' lists), records (what Python and Perl software recorded installing) or archive (the files of its source archive found on the system)", from)

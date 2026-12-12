@@ -43,7 +43,18 @@ func (a app) sysAdopt(from string, names []string) error {
 	s := a.sysStore()
 	lb, lerr := a.lfsIndex()
 	bb, berr := a.blfsIndex()
-	if from == "book" && lerr != nil && berr != nil {
+	useBook, useArchive, useRecords := false, false, false
+	for _, m := range strings.Split(from, "+") {
+		switch m {
+		case "book":
+			useBook = true
+		case "archive":
+			useArchive = true
+		case "records":
+			useRecords = true
+		}
+	}
+	if useBook && lerr != nil && berr != nil {
 		return fmt.Errorf("no book: %v; %v", lerr, berr)
 	}
 	verOpt := a.Opts.Value("version")
@@ -90,8 +101,8 @@ func (a app) sysAdopt(from string, names []string) error {
 		} else if j.kind == "blfs" && bb != nil {
 			j.p = bb.Pkgs[j.id]
 		}
-		switch from {
-		case "book":
+		switch {
+		case useBook:
 			if j.p == nil {
 				out = append(out, adoptOutcome{n, "in neither book (a recipe with upstream = \"lfs:ID\" or \"blfs:ID\" names its page)", true})
 				continue
@@ -100,12 +111,12 @@ func (a app) sysAdopt(from string, names []string) error {
 				out = append(out, adoptOutcome{n, why, true})
 				continue
 			}
-			if len(j.p.Programs)+len(j.p.Libraries)+len(j.p.Directories)+len(j.p.Paths) == 0 {
-				out = append(out, adoptOutcome{n, "the book lists no programs, libraries or directories of it (lpm sys adopt --from records " + n + ", or from a build: lpm sys adopt " + n + ")", true})
+			if !useArchive && len(j.p.Programs)+len(j.p.Libraries)+len(j.p.Directories)+len(j.p.Paths) == 0 {
+				out = append(out, adoptOutcome{n, "the book lists no programs, libraries or directories of it (--from book+archive adds its source archive's files; lpm sys adopt --from records " + n + ", or from a build: lpm sys adopt " + n + ")", true})
 				continue
 			}
 			extra[j.id] = true
-		case "archive":
+		case useArchive:
 			if j.ver == "" && j.p == nil {
 				out = append(out, adoptOutcome{n, "neither a recipe nor a book page: its archive is not known", true})
 				continue
@@ -116,7 +127,7 @@ func (a app) sysAdopt(from string, names []string) error {
 					continue
 				}
 			}
-		case "records":
+		case useRecords:
 			r, ok := x.findRecord(n)
 			if !ok && j.p != nil {
 				if r, ok = x.findRecord(j.id); !ok {
@@ -145,7 +156,7 @@ func (a app) sysAdopt(from string, names []string) error {
 	}
 	defer release()
 	var claims map[string][]string
-	if from == "book" {
+	if useBook {
 		vers := map[string]string{}
 		for _, j := range jobs {
 			vers[j.id] = j.ver
@@ -157,8 +168,11 @@ func (a app) sysAdopt(from string, names []string) error {
 		label := j.name + " " + j.ver
 		var mine []string
 		note, how, source := "", "", ""
-		switch from {
-		case "book":
+		var hows []string
+		have := map[string]bool{}
+		bookPaths := 0
+		failed := ""
+		if useBook {
 			var sharedPaths []string
 			recorded := 0
 			key := softwareKey(j.p)
@@ -167,7 +181,11 @@ func (a app) sysAdopt(from string, names []string) error {
 					c := claims[path]
 					switch {
 					case len(c) == 1 && c[0] == key:
-						mine = append(mine, path)
+						if !have[path] {
+							have[path] = true
+							mine = append(mine, path)
+							bookPaths++
+						}
 					case len(c) > 1:
 						sharedPaths = append(sharedPaths, path+" ("+strings.Join(c, ", ")+")")
 						for _, k := range c {
@@ -184,62 +202,78 @@ func (a app) sysAdopt(from string, names []string) error {
 					fmt.Printf("    %s %s %s\n", j.name, ui.Dim("left out, claimed by"), sp)
 				}
 			}
-			if len(mine) == 0 {
-				why := "none of the files the book lists are on this system"
+			if bookPaths == 0 && !useArchive {
+				failed = "none of the files the book lists are on this system"
 				if recorded > 0 && recorded == len(sharedPaths) {
-					why = "its files are in an install record: lpm sys adopt --from records " + j.name
+					failed = "its files are in an install record: lpm sys adopt --from records " + j.name
 				}
-				out = append(out, adoptOutcome{label, why, true})
-				continue
 			}
 			if len(sharedPaths) > 0 {
 				note = fmt.Sprintf("; %s the lists of other installed software name too, left out", ui.NOf(len(sharedPaths), "path"))
 			}
-			how, source = "the "+strings.ToUpper(j.kind)+" book's lists", sysstore.SourceBook
-		case "archive":
+			if bookPaths > 0 {
+				hows = append(hows, fmt.Sprintf("the %s book's lists (%d)", strings.ToUpper(j.kind), bookPaths))
+				source = sysstore.SourceBook
+			}
+		}
+		if useArchive && failed == "" {
 			file, err := a.adoptArchive(j)
-			if err != nil {
-				out = append(out, adoptOutcome{label, err.Error(), true})
-				continue
-			}
-			if file == "" { // -n: the recipe is to be written first
+			switch {
+			case err != nil:
+				failed = err.Error()
+			case file == "": // -n: the recipe is to be written first
 				ui.Info("would write the recipe %s from the %s book (%s:%s); its archive then tells its files", j.name, strings.ToUpper(j.kind), j.kind, j.id)
-				out = append(out, adoptOutcome{label, "would write its recipe, then record the files of its archive found on the system", false})
-				continue
-			}
-			matches, total, err := x.archiveFiles(file)
-			if err != nil {
-				out = append(out, adoptOutcome{label, filepath.Base(file) + ": " + err.Error(), true})
-				continue
-			}
-			if len(matches) == 0 {
-				out = append(out, adoptOutcome{label, fmt.Sprintf("none of the %d files of %s are on this system (another version installed?)", total, filepath.Base(file)), true})
-				continue
-			}
-			stamped := 0
-			for _, m := range matches {
-				mine = append(mine, m.path)
-				if m.changed > 0 {
-					stamped++
+				hows = append(hows, "its archive's files (known once the recipe is written)")
+			default:
+				matches, total, err := x.archiveFiles(file)
+				if err != nil {
+					failed = filepath.Base(file) + ": " + err.Error()
+					break
 				}
-				if verbose && a.Dry() {
-					extra := ""
-					if m.changed > 0 {
-						extra = ui.Dim(fmt.Sprintf(" (%d line(s) changed at install)", m.changed))
+				stamped, added := 0, 0
+				for _, m := range matches {
+					if !have[m.path] {
+						have[m.path] = true
+						mine = append(mine, m.path)
+						added++
 					}
-					fmt.Printf("    %s %s %s%s\n", m.member, ui.Dim("is"), m.path, extra)
+					if m.changed > 0 {
+						stamped++
+					}
+					if verbose && a.Dry() {
+						extra := ""
+						if m.changed > 0 {
+							extra = ui.Dim(fmt.Sprintf(" (%d line(s) changed at install)", m.changed))
+						}
+						fmt.Printf("    %s %s %s%s\n", m.member, ui.Dim("is"), m.path, extra)
+					}
+				}
+				if len(matches) == 0 && !useBook {
+					failed = fmt.Sprintf("none of the %d files of %s are on this system (another version installed?)", total, filepath.Base(file))
+					break
+				}
+				hows = append(hows, fmt.Sprintf("its archive (%d of its %d files: %d the same, %d with a few lines changed at install)", len(matches), total, len(matches)-stamped, stamped))
+				if source == "" {
+					source = sysstore.SourceArchive
 				}
 			}
-			how = fmt.Sprintf("its archive (%d of its %d files: %d the same, %d with a few lines changed at install)", len(matches), total, len(matches)-stamped, stamped)
-			source = sysstore.SourceArchive
-		case "records":
+		}
+		if useBook && useArchive && failed == "" && len(mine) == 0 && !a.Dry() {
+			failed = "neither the book's lists nor its archive name a file on this system"
+		}
+		if useRecords {
 			mine = j.rec.paths
 			what := "RECORD"
 			if j.rec.kind == "perl" {
 				what = ".packlist"
 			}
-			how, source = "its "+what+" ("+j.rec.name+")", sysstore.SourceRecords
+			hows, source = []string{"its " + what + " (" + j.rec.name + ")"}, sysstore.SourceRecords
 		}
+		if failed != "" {
+			out = append(out, adoptOutcome{label, failed, true})
+			continue
+		}
+		how = strings.Join(hows, " and ")
 		if j.p != nil && j.ver != j.p.Version && len(j.verHow) > 0 {
 			note += fmt.Sprintf("; the book has %s, this system %s (%s)", j.p.Version, j.ver, j.verHow[0])
 		}
@@ -252,7 +286,7 @@ func (a app) sysAdopt(from string, names []string) error {
 				ui.Info("would write the recipe %s from the %s book (%s:%s)%s", j.name, strings.ToUpper(j.kind), j.kind, j.id, at)
 			}
 			out = append(out, adoptOutcome{label, fmt.Sprintf("would record %s from %s%s", ui.NOf(len(mine), "path"), how, note), false})
-			if verbose && from != "archive" {
+			if verbose && !useArchive {
 				for _, m := range mine {
 					fmt.Println("    " + m)
 				}
@@ -271,7 +305,7 @@ func (a app) sysAdopt(from string, names []string) error {
 			continue
 		case err == nil:
 			origin, verified = "recipe:"+j.name, rec.Verified
-		case from == "records": // no recipe and no book page: tracked, not upgradable yet
+		case useRecords: // no recipe and no book page: tracked, not upgradable yet
 			origin = j.rec.kind + ":" + j.rec.name
 			note += "; no recipe yet: lpm upgrade cannot upgrade it until one is written"
 		default:
@@ -347,8 +381,11 @@ func (a app) adoptVersion(x *sysIndex, j *adoptJob, verOpt string) string {
 		j.ver = verOpt
 		return ""
 	}
+	if len(j.p.Parts) > 0 && j.recVer == "" {
+		return "a page of several packages, each with its own version: adopt them one by one (" + partsHint(j.p.Parts) + ")"
+	}
 	if j.p.Version == "" && j.recVer == "" {
-		return "the book's page lists several packages, each with its own version: adopt them one by one"
+		return "the book gives no version of it: give it with --version"
 	}
 	det, how, conflict := installedVersion(x.versionHints(j.p), j.p.Version)
 	switch {
@@ -390,4 +427,12 @@ func (a app) ensureRecipe(j adoptJob) (*recipe.Recipe, error) {
 		return a.findRecipe(j.name)
 	}
 	return rec, nil
+}
+
+// partsHint names the parts of a group page, shortened.
+func partsHint(parts []string) string {
+	if len(parts) > 8 {
+		return strings.Join(parts[:8], ", ") + fmt.Sprintf(" and %d more", len(parts)-8)
+	}
+	return strings.Join(parts, ", ")
 }

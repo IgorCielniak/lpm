@@ -574,6 +574,8 @@ func (a app) buildOnLFS(r *forge.Ref, info *forge.Repo, rel *forge.Release) erro
 	env := []string{"PATH=" + os.Getenv("PATH"), "HOME=" + bu.Home, "USER=" + bu.Name, "LOGNAME=" + bu.Name,
 		"TERM=" + os.Getenv("TERM"), "LANG=" + cmp.Or(os.Getenv("LANG"), "C.UTF-8"),
 		"PREFIX=" + prefix, "DESTDIR=" + stage, "LPM_LIBDIR=lib",
+		// the BLFS book's Xorg variables (set on its "Xorg build environment" page)
+		"XORG_PREFIX=" + prefix, "XORG_CONFIG=" + xorgConfig(prefix),
 		fmt.Sprintf("JOBS=%d", jobs), fmt.Sprintf("MAKEFLAGS=-j%d", jobs),
 		fmt.Sprintf("CMAKE_BUILD_PARALLEL_LEVEL=%d", jobs),
 		"GOTOOLCHAIN=local", "PIP_DISABLE_PIP_VERSION_CHECK=1", "PYTHONDONTWRITEBYTECODE=1",
@@ -621,6 +623,7 @@ func (a app) buildOnLFS(r *forge.Ref, info *forge.Repo, rel *forge.Release) erro
 		}
 		rootEnv := []string{"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin", "HOME=/root", "USER=root", "LOGNAME=root",
 			"TERM=" + cmp.Or(os.Getenv("TERM"), "dumb"), "LANG=" + cmp.Or(os.Getenv("LANG"), "C.UTF-8"), "PREFIX=/usr",
+			"XORG_PREFIX=/usr", "XORG_CONFIG=" + xorgConfig("/usr"),
 			fmt.Sprintf("MAKEFLAGS=-j%d", jobs), fmt.Sprintf("JOBS=%d", jobs)}
 		rootEnv = append(rootEnv, ov.Environ()...)
 		upper, err := runInOverlay(work, from, []overlayStep{{Label: "install", Root: true, Cmd: ov.Install}}, bu, nil, rootEnv)

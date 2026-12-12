@@ -143,7 +143,7 @@ func (a app) inventorySys() (managed, unmanaged int, err error) {
 		sort.Strings(ids)
 		for _, id := range ids {
 			p := b.Pkgs[id]
-			if have[id] || seen[id] {
+			if have[id] || seen[id] || len(p.Parts) > 0 { // a page of several packages: its parts count
 				continue
 			}
 			if len(p.Programs) == 0 && len(p.Libraries) == 0 {

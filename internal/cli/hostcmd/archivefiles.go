@@ -53,9 +53,12 @@ func (x *sysIndex) byName() map[string][]sysFile {
 	return x.names
 }
 
-// genericNameRE: names many packages have (licenses, build files, notes): a
-// file of an archive is matched by one of them only with more of its path.
-var genericNameRE = regexp.MustCompile(`(?i)^(copying|license|licence|readme|authors|news|changelog|changes|install|thanks|todo|makefile|configure|meson\.build|cmakelists\.txt)([._-].*)?$`)
+// genericNameRE: names many packages have (licenses, build files, notes,
+// the autotools helpers and macros every tarball carries a copy of, which
+// automake installs): a file of an archive is matched by one of them only
+// with more of its path.
+var genericNameRE = regexp.MustCompile(`(?i)^(copying|license|licence|readme|authors|news|changelog|changes|install|thanks|todo|makefile|configure|meson\.build|cmakelists\.txt|` +
+	`compile|config\.guess|config\.sub|depcomp|missing|mkinstalldirs|ltmain\.sh|test-driver|ar-lib|py-compile|ylwrap|texinfo\.tex|mdate-sh|.*\.m4)([._-].*)?$`)
 
 // archiveMatch is an archive's file found on the system.
 type archiveMatch struct {

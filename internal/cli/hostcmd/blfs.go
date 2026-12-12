@@ -480,7 +480,7 @@ func (a app) blfsInstall(b *blfs.Book, p *blfs.Package) error {
 	n := a.BuildJobs()
 	common := []string{"TERM=" + cmp.Or(os.Getenv("TERM"), "dumb"), "LANG=" + cmp.Or(os.Getenv("LANG"), "C.UTF-8"),
 		fmt.Sprintf("MAKEFLAGS=-j%d", n), fmt.Sprintf("NINJAJOBS=%d", n), fmt.Sprintf("CMAKE_BUILD_PARALLEL_LEVEL=%d", n),
-		"XORG_PREFIX=" + prefix, "XORG_CONFIG=--prefix=" + prefix + " --sysconfdir=/etc --localstatedir=/var --disable-static"}
+		"XORG_PREFIX=" + prefix, "XORG_CONFIG=" + xorgConfig(prefix)}
 	if pcPath != "" {
 		common = append(common, "PKG_CONFIG_PATH="+pcPath)
 	}
@@ -693,3 +693,8 @@ func collectUpper(upper, staged, prefix, work string) (*upperReport, error) {
 }
 
 func exists(p string) bool { _, err := os.Lstat(p); return err == nil }
+
+// xorgConfig is the BLFS book's $XORG_CONFIG for a prefix.
+func xorgConfig(prefix string) string {
+	return "--prefix=" + prefix + " --sysconfdir=/etc --localstatedir=/var --disable-static"
+}

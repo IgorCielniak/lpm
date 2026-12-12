@@ -251,6 +251,9 @@ func (x *sysIndex) bookClaims(books []*blfs.Book, extra map[string]bool, vers fu
 			continue
 		}
 		for id, p := range b.Pkgs {
+			if len(p.Parts) > 0 { // a page of several packages: its parts claim their files
+				continue
+			}
 			if !extra[id] && bookPresent(p, x.root) == "" {
 				continue
 			}

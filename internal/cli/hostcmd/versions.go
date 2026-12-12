@@ -308,7 +308,7 @@ func (a app) sysVersions(names []string) error {
 			sort.Strings(ids)
 			for _, id := range ids {
 				p := bk.b.Pkgs[id]
-				if s.Installed(id) || bookPresent(p, s.Root) == "" || seen[softwareKey(p)] {
+				if len(p.Parts) > 0 || s.Installed(id) || bookPresent(p, s.Root) == "" || seen[softwareKey(p)] {
 					continue
 				}
 				seen[softwareKey(p)] = true

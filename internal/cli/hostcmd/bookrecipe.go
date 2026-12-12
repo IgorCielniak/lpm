@@ -59,6 +59,10 @@ func (a app) recipeFromBook(name, from string, show bool) error {
 	if len(install) == 0 {
 		return fmt.Errorf("found no install steps for %s in the %s book: write the recipe by hand", id, title)
 	}
+	for _, s := range p.After {
+		ui.Warn("the book's page %s runs this after building all its packages; add it to build.toml if %s needs it: %.70s",
+			p.Group, name, strings.ReplaceAll(s.Cmd, "\n", " "))
+	}
 	for _, s := range p.Steps {
 		if s.Placeholder && !s.Test {
 			ui.Warn("a step of the book has text to fill in (look for <…> in build.toml before building): %.60s", strings.ReplaceAll(s.Cmd, "\n", " "))

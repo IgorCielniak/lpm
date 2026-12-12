@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"html"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -56,6 +57,16 @@ type Package struct {
 	Libraries                []string // the "Installed Libraries" list: file names (libc.so, libc.a, ld-linux-x86-64.so.2)
 	Directories              []string // the "Installed Directories" list (absolute)
 	Paths                    []string // absolute paths written in the programs or libraries lists
+	// a page of several packages: Parts are their IDs (each in Pkgs with
+	// Group set to the page's ID). Its sections with their own download
+	// (Xorg Input Drivers: libevdev, libinput…), or the list of downloads it
+	// builds in a loop (Xorg Libraries: lib-7.md5), each part with the loop's
+	// steps for its one file.
+	Parts []string
+	Group string
+	// After: what the group page runs after building all its parts (one of
+	// them may need it: xorg7-app removes xrandr's xkeystone)
+	After []Step
 }
 
 // ParserVersion goes up whenever Parse finds more or different things in the
@@ -69,7 +80,9 @@ type Package struct {
 // libraries), static and versioned library names, the "Installed
 // Directories" list, absolute paths in the lists.
 // 7: no section number in an LFS package's name ("8.80. Procps-ng").
-const ParserVersion = 7
+// 8: pages of several packages are split into them (Package.Parts); two
+// names without a comma in a list ("cxpm and sxpm") are both read.
+const ParserVersion = 8
 
 // testParaRE: a paragraph that introduces a test block ("To test the
 // results", "the test suite", "shut down the server during the tests",
@@ -96,30 +109,35 @@ func (b *Book) Stale() bool { return b.Parser < ParserVersion }
 
 var (
 	// the book wraps long lines, also inside the anchor: name=\n "id"
-	h1RE      = regexp.MustCompile(`(?s)<h1 class="title">\s*<a id="([^"]+)"\s+name=\s*"[^"]*"></a>(.*?)</h1>`)
-	h2RE      = regexp.MustCompile(`(?s)<h2 class="title">\s*<a id="([^"]+)"\s+name=\s*"[^"]*"></a>(.*?)</h2>`)
-	tagRE     = regexp.MustCompile(`(?s)<[^>]*>`)
-	spaceRE   = regexp.MustCompile(`\s+`)
-	dlRE      = regexp.MustCompile(`(?s)Download \((?:HTTPS?|FTP)\):\s*<a class="ulink"\s+href=\s*"([^"]+)"`)
-	md5RE     = regexp.MustCompile(`Download MD5 sum:\s*([0-9a-f]{32})`)
-	liRE      = regexp.MustCompile(`(?s)<li class="listitem">(.*?)</li>`)
-	hrefRE    = regexp.MustCompile(`(?s)<a class="ulink"\s+href=\s*"([^"]+)"`)
-	depRE     = regexp.MustCompile(`(?s)<p class="(required|recommended|optional)">(.*?)</p>`)
-	xrefRE    = regexp.MustCompile(`(?s)<a class="xref"\s+href=\s*"#([^"]+)"`)
-	ulinkTxRE = regexp.MustCompile(`(?s)<a class="ulink"\s+href=\s*"[^"]*">(.*?)</a>`)
-	preRE     = regexp.MustCompile(`(?s)<pre class="(userinput|root)">(.*?)</pre>`)
-	screenRE  = regexp.MustCompile(`(?s)<pre class="screen">(.*?)</pre>`)
-	kOptRE    = regexp.MustCompile(`(<\*/M>|<\*>|<M>|<M/\*>|\[\*\]|<\*/M/ >)[^\n]*?\[([A-Z0-9_]+)\]\s*$`)
-	progRE    = regexp.MustCompile(`(?si)Installed Programs?:</strong>\s*<span class="segbody">(.*?)</span>`)
-	libsRE    = regexp.MustCompile(`(?si)Installed Librar(?:y|ies):</strong>\s*<span class="segbody">(.*?)</span>`)
-	sectNumRE = regexp.MustCompile(`^[0-9.]+[\s\x{00a0}]+`)
-	dirsRE    = regexp.MustCompile(`(?si)Installed Director(?:y|ies):</strong>\s*<span class="segbody">(.*?)</span>`)
-	libNameRE = regexp.MustCompile(`^(?:lib|ld-)[\w+.-]*?\.(?:a|so)(?:\.[\w.]+)?$`)
-	soRE      = regexp.MustCompile(`\blib[\w+.-]*?\.so\b`)
-	verRE     = regexp.MustCompile(`^(.+?)-(\d[\w.+~-]*)$`)
-	replRE    = regexp.MustCompile(`class=\s*"replaceable"`)
-	extRE     = regexp.MustCompile(`(\.tar)?\.(xz|gz|bz2|zst|lz|tgz|zip)$`)
-	divOpenRE = regexp.MustCompile(`<div class="(installation|kernel|configuration|package|commands|content)"`)
+	h1RE    = regexp.MustCompile(`(?s)<h1 class="title">\s*<a id="([^"]+)"\s+name=\s*"[^"]*"></a>(.*?)</h1>`)
+	h2RE    = regexp.MustCompile(`(?s)<h2 class="title">\s*<a id="([^"]+)"\s+name=\s*"[^"]*"></a>(.*?)</h2>`)
+	sect2RE = regexp.MustCompile(`(?s)<h3 class="sect2">\s*<a id="([^"]+)"\s+name=\s*"[^"]*"></a>(.*?)</h3>`)
+	// the list of downloads of a group page: cat > lib-7.md5 << "EOF" (MD5 and
+	// file, or MD5, directory and file: legacy.dat)
+	dlListRE   = regexp.MustCompile(`(?s)cat &gt; ([\w.-]+\.(?:md5|dat)) &lt;&lt; "EOF"\n(.*?)\nEOF`)
+	tagRE      = regexp.MustCompile(`(?s)<[^>]*>`)
+	spaceRE    = regexp.MustCompile(`\s+`)
+	dlRE       = regexp.MustCompile(`(?s)Download \((?:HTTPS?|FTP)\):\s*<a class="ulink"\s+href=\s*"([^"]+)"`)
+	md5RE      = regexp.MustCompile(`Download MD5 sum:\s*([0-9a-f]{32})`)
+	liRE       = regexp.MustCompile(`(?s)<li class="listitem">(.*?)</li>`)
+	hrefRE     = regexp.MustCompile(`(?s)<a class="ulink"\s+href=\s*"([^"]+)"`)
+	depRE      = regexp.MustCompile(`(?s)<p class="(required|recommended|optional)">(.*?)</p>`)
+	xrefRE     = regexp.MustCompile(`(?s)<a class="xref"\s+href=\s*"#([^"]+)"`)
+	ulinkTxRE  = regexp.MustCompile(`(?s)<a class="ulink"\s+href=\s*"[^"]*">(.*?)</a>`)
+	preRE      = regexp.MustCompile(`(?s)<pre class="(userinput|root)">(.*?)</pre>`)
+	screenRE   = regexp.MustCompile(`(?s)<pre class="screen">(.*?)</pre>`)
+	kOptRE     = regexp.MustCompile(`(<\*/M>|<\*>|<M>|<M/\*>|\[\*\]|<\*/M/ >)[^\n]*?\[([A-Z0-9_]+)\]\s*$`)
+	progRE     = regexp.MustCompile(`(?si)Installed Programs?:</strong>\s*<span class="segbody">(.*?)</span>`)
+	libsRE     = regexp.MustCompile(`(?si)Installed Librar(?:y|ies):</strong>\s*<span class="segbody">(.*?)</span>`)
+	sectNumRE  = regexp.MustCompile(`^[0-9.]+[\s\x{00a0}]+`)
+	dirsRE     = regexp.MustCompile(`(?si)Installed Director(?:y|ies):</strong>\s*<span class="segbody">(.*?)</span>`)
+	libNameRE  = regexp.MustCompile(`^(?:lib|ld-)[\w+.-]*?\.(?:a|so)(?:\.[\w.]+)?$`)
+	soRE       = regexp.MustCompile(`\blib[\w+.-]*?\.so\b`)
+	verRE      = regexp.MustCompile(`^(.+?)-(\d[\w.+~-]*)$`)
+	spaceVerRE = regexp.MustCompile(`^(.+?)\s+(\d[\w.+~-]*)$`)
+	replRE     = regexp.MustCompile(`class=\s*"replaceable"`)
+	extRE      = regexp.MustCompile(`(\.tar)?\.(xz|gz|bz2|zst|lz|tgz|zip)$`)
+	divOpenRE  = regexp.MustCompile(`<div class="(installation|kernel|configuration|package|commands|content)"`)
 )
 
 // Text turns an HTML fragment into text.
@@ -132,9 +150,20 @@ func Text(s string) string {
 // the name dropped; "None" is no item.
 func listItems(html string) []string {
 	var out []string
+	var items []string
 	for _, f := range splitTop(oneLine(html)) {
-		f = strings.TrimSpace(f)
-		f = strings.TrimSpace(strings.TrimPrefix(f, "and "))
+		f = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(f), "and "))
+		// two names without a comma: "cxpm and sxpm" (not a note: "x (and y)")
+		for {
+			i := strings.Index(f, " and ")
+			if i <= 0 || strings.Contains(f[:i], " ") {
+				break
+			}
+			items, f = append(items, f[:i]), strings.TrimSpace(f[i+len(" and "):])
+		}
+		items = append(items, f)
+	}
+	for _, f := range items {
 		if f, _, _ = strings.Cut(f, " "); f == "" || strings.EqualFold(f, "none") {
 			continue
 		}
@@ -255,6 +284,7 @@ func Parse(page string) (*Book, error) {
 		return c
 	}
 	heads := h2RE.FindAllStringSubmatchIndex(page, -1)
+	lists := map[string]string{} // group pages with a list of downloads: their section
 	for i, h := range heads {
 		end := len(page)
 		if i+1 < len(heads) {
@@ -264,123 +294,172 @@ func Parse(page string) (*Book, error) {
 		if !strings.Contains(sec, `<div class="package"`) {
 			continue
 		}
-		p := &Package{ID: page[h[2]:h[3]], Title: oneLine(page[h[4]:h[5]]), Chapter: chapterAt(h[0])}
-		p.Name, p.Version = p.Title, ""
-		if m := verRE.FindStringSubmatch(p.Title); m != nil {
-			p.Name, p.Version = m[1], m[2]
+		id, title, chapter := page[h[2]:h[3]], page[h[4]:h[5]], chapterAt(h[0])
+		// sections with their own download: packages of their own
+		type sub struct {
+			id, title string
+			from, to  int
 		}
-		p.Name = sectNumRE.ReplaceAllString(p.Name, "") // the LFS book's "8.80. Procps-ng"
-		info := strings.Join(divs(sec, "package"), "")
-		main, extra, _ := strings.Cut(info, "Additional Downloads")
-		if m := dlRE.FindStringSubmatch(main); m != nil {
-			p.URL = html.UnescapeString(m[1])
-		}
-		if p.Version == "" && p.URL != "" { // "Which-2.25 and Alternatives"
-			base := extRE.ReplaceAllString(filepath.Base(p.URL), "")
-			if m := verRE.FindStringSubmatch(base); m != nil && strings.HasPrefix(strings.ToLower(p.Title), strings.ToLower(m[1])+"-"+m[2]) {
-				p.Name, p.Version = m[1], m[2]
+		var subs []sub
+		locs := sect2RE.FindAllStringSubmatchIndex(sec, -1)
+		for k, l := range locs {
+			to := len(sec)
+			if k+1 < len(locs) {
+				to = locs[k+1][0]
+			}
+			if strings.Contains(sec[l[1]:to], `<div class="package"`) {
+				subs = append(subs, sub{sec[l[2]:l[3]], sec[l[4]:l[5]], l[0], to})
 			}
 		}
-		if m := md5RE.FindStringSubmatch(main); m != nil {
-			p.MD5 = m[1]
-		}
-		if extra != "" {
-			extra, _, _ = strings.Cut(extra, "Dependencies")
-			for _, li := range liRE.FindAllStringSubmatch(extra, -1) {
-				t := oneLine(li[1])
-				if !strings.HasPrefix(t, "Required") && !strings.HasPrefix(t, "Recommended") {
+		if len(subs) >= 2 && !dlRE.MatchString(sec[:subs[0].from]) { // an introduction, then the packages
+			parent := parseSection(id, title, sec[:subs[0].from], chapter)
+			for _, s := range subs {
+				if _, dup := b.Pkgs[s.id]; dup || s.id == id {
 					continue
 				}
-				if m := hrefRE.FindStringSubmatch(li[1]); m != nil {
-					p.Extra = append(p.Extra, html.UnescapeString(m[1]))
-				}
+				q := parseSection(s.id, s.title, sec[s.from:s.to], chapter)
+				q.Group = id
+				b.Pkgs[q.ID] = q
+				parent.Parts = append(parent.Parts, q.ID)
 			}
+			b.Pkgs[id] = parent
+			continue
 		}
-		for _, d := range depRE.FindAllStringSubmatch(info, -1) {
-			var ids []string
-			for _, x := range xrefRE.FindAllStringSubmatch(d[2], -1) {
-				ids = append(ids, x[1])
-			}
-			switch d[1] {
-			case "required":
-				p.Required = append(p.Required, ids...)
-				for _, x := range ulinkTxRE.FindAllStringSubmatch(d[2], -1) {
-					p.External = append(p.External, oneLine(x[1]))
-				}
-			case "recommended":
-				p.Recommended = append(p.Recommended, ids...)
-			case "optional":
-				p.Optional = append(p.Optional, ids...)
-			}
-		}
-		for _, k := range divs(sec, "kernel") {
-			// the first screen lists what the package needs; later ones are
-			// for tests or optional features
-			if m := screenRE.FindStringSubmatch(k); m != nil {
-				for _, line := range strings.Split(Text(m[1]), "\n") {
-					if km := kOptRE.FindStringSubmatch(strings.TrimRight(line, " ")); km != nil {
-						p.Kernel = append(p.Kernel, KernelOpt{Sym: km[2], Module: strings.Contains(km[1], "M")})
-					}
-				}
-			}
-		}
-		for _, inst := range divs(sec, "installation") {
-			prev := 0
-			for _, m := range preRE.FindAllStringSubmatchIndex(inst, -1) {
-				// the paragraph right before the block says what it is ("To test the
-				// results, issue:", "Install the package:"); text further up may
-				// talk about tests without this block being one
-				gap := admonRE.ReplaceAllString(inst[prev:m[0]], "") // a note or warning is an aside
-				if i := strings.LastIndex(gap, "<p"); i >= 0 {
-					gap = gap[i:]
-				}
-				before := strings.ToLower(oneLine(gap))
-				prev = m[1]
-				body := inst[m[4]:m[5]]
-				st := Step{Root: inst[m[2]:m[3]] == "root", Cmd: strings.TrimSpace(Text(body)),
-					Placeholder: replRE.MatchString(body)}
-				st.Test = !st.Root && testParaRE.MatchString(before) || testCmdRE.MatchString(st.Cmd)
-				if st.Cmd != "" {
-					p.Steps = append(p.Steps, st)
-				}
-			}
-		}
-		if m := progRE.FindStringSubmatch(sec); m != nil {
-			for _, f := range listItems(m[1]) {
-				if strings.HasPrefix(f, "/") {
-					p.Paths = appendNew(p.Paths, f)
-				} else {
-					p.Programs = appendNew(p.Programs, f)
-				}
-			}
-		}
-		if m := libsRE.FindStringSubmatch(sec); m != nil {
-			for _, l := range listItems(m[1]) {
-				switch {
-				case strings.HasPrefix(l, "/"):
-					p.Paths = appendNew(p.Paths, l)
-				case libNameRE.MatchString(l):
-					p.Libraries = appendNew(p.Libraries, l)
-				default: // "the foo module", "libfoo.so (symlink …)": a library name in it
-					for _, so := range soRE.FindAllString(l, -1) {
-						p.Libraries = appendNew(p.Libraries, so)
-					}
-				}
-			}
-		}
-		if m := dirsRE.FindStringSubmatch(sec); m != nil {
-			for _, d := range listItems(m[1]) {
-				if strings.HasPrefix(d, "/") && d != "/" {
-					p.Directories = appendNew(p.Directories, strings.TrimSuffix(d, "/"))
-				}
-			}
+		p := parseSection(id, title, sec, chapter)
+		if p.Version == "" && strings.HasSuffix(p.URL, "/") {
+			lists[p.ID] = sec
 		}
 		b.Pkgs[p.ID] = p
+	}
+	// the packages a group page downloads and builds in a loop
+	for id, sec := range lists {
+		splitDownloadList(b, b.Pkgs[id], sec)
 	}
 	if len(b.Pkgs) == 0 {
 		return nil, fmt.Errorf("no packages found: not a BLFS single-page book?")
 	}
 	return b, nil
+}
+
+// parseSection reads one package's section of the book.
+func parseSection(id, titleHTML, sec, chapter string) *Package {
+	p := &Package{ID: id, Title: oneLine(titleHTML), Chapter: chapter}
+	p.Name, p.Version = p.Title, ""
+	if m := verRE.FindStringSubmatch(p.Title); m != nil {
+		p.Name, p.Version = m[1], m[2]
+	}
+	p.Name = sectNumRE.ReplaceAllString(p.Name, "") // the LFS book's "8.80. Procps-ng"
+	info := strings.Join(divs(sec, "package"), "")
+	main, extra, _ := strings.Cut(info, "Additional Downloads")
+	if m := dlRE.FindStringSubmatch(main); m != nil {
+		p.URL = html.UnescapeString(m[1])
+	}
+	if p.Version == "" && p.URL != "" { // "libevdev 1.13.6": the download has that version
+		if m := spaceVerRE.FindStringSubmatch(p.Title); m != nil && strings.Contains(path.Base(p.URL), m[2]) {
+			p.Name, p.Version = m[1], m[2]
+		}
+	}
+	if p.Version == "" && p.URL != "" { // "Which-2.25 and Alternatives"
+		base := extRE.ReplaceAllString(filepath.Base(p.URL), "")
+		if m := verRE.FindStringSubmatch(base); m != nil && strings.HasPrefix(strings.ToLower(p.Title), strings.ToLower(m[1])+"-"+m[2]) {
+			p.Name, p.Version = m[1], m[2]
+		}
+	}
+	if m := md5RE.FindStringSubmatch(main); m != nil {
+		p.MD5 = m[1]
+	}
+	if extra != "" {
+		extra, _, _ = strings.Cut(extra, "Dependencies")
+		for _, li := range liRE.FindAllStringSubmatch(extra, -1) {
+			t := oneLine(li[1])
+			if !strings.HasPrefix(t, "Required") && !strings.HasPrefix(t, "Recommended") {
+				continue
+			}
+			if m := hrefRE.FindStringSubmatch(li[1]); m != nil {
+				p.Extra = append(p.Extra, html.UnescapeString(m[1]))
+			}
+		}
+	}
+	for _, d := range depRE.FindAllStringSubmatch(info, -1) {
+		var ids []string
+		for _, x := range xrefRE.FindAllStringSubmatch(d[2], -1) {
+			ids = append(ids, x[1])
+		}
+		switch d[1] {
+		case "required":
+			p.Required = append(p.Required, ids...)
+			for _, x := range ulinkTxRE.FindAllStringSubmatch(d[2], -1) {
+				p.External = append(p.External, oneLine(x[1]))
+			}
+		case "recommended":
+			p.Recommended = append(p.Recommended, ids...)
+		case "optional":
+			p.Optional = append(p.Optional, ids...)
+		}
+	}
+	for _, k := range divs(sec, "kernel") {
+		// the first screen lists what the package needs; later ones are
+		// for tests or optional features
+		if m := screenRE.FindStringSubmatch(k); m != nil {
+			for _, line := range strings.Split(Text(m[1]), "\n") {
+				if km := kOptRE.FindStringSubmatch(strings.TrimRight(line, " ")); km != nil {
+					p.Kernel = append(p.Kernel, KernelOpt{Sym: km[2], Module: strings.Contains(km[1], "M")})
+				}
+			}
+		}
+	}
+	for _, inst := range divs(sec, "installation") {
+		prev := 0
+		for _, m := range preRE.FindAllStringSubmatchIndex(inst, -1) {
+			// the paragraph right before the block says what it is ("To test the
+			// results, issue:", "Install the package:"); text further up may
+			// talk about tests without this block being one
+			gap := admonRE.ReplaceAllString(inst[prev:m[0]], "") // a note or warning is an aside
+			if i := strings.LastIndex(gap, "<p"); i >= 0 {
+				gap = gap[i:]
+			}
+			before := strings.ToLower(oneLine(gap))
+			prev = m[1]
+			body := inst[m[4]:m[5]]
+			st := Step{Root: inst[m[2]:m[3]] == "root", Cmd: strings.TrimSpace(Text(body)),
+				Placeholder: replRE.MatchString(body)}
+			st.Test = !st.Root && testParaRE.MatchString(before) || testCmdRE.MatchString(st.Cmd)
+			if st.Cmd != "" {
+				p.Steps = append(p.Steps, st)
+			}
+		}
+	}
+	if m := progRE.FindStringSubmatch(sec); m != nil {
+		for _, f := range listItems(m[1]) {
+			if strings.HasPrefix(f, "/") {
+				p.Paths = appendNew(p.Paths, f)
+			} else {
+				p.Programs = appendNew(p.Programs, f)
+			}
+		}
+	}
+	if m := libsRE.FindStringSubmatch(sec); m != nil {
+		for _, l := range listItems(m[1]) {
+			switch {
+			case strings.HasPrefix(l, "/"):
+				p.Paths = appendNew(p.Paths, l)
+			case libNameRE.MatchString(l):
+				p.Libraries = appendNew(p.Libraries, l)
+			default: // "the foo module", "libfoo.so (symlink …)": a library name in it
+				for _, so := range soRE.FindAllString(l, -1) {
+					p.Libraries = appendNew(p.Libraries, so)
+				}
+			}
+		}
+	}
+	if m := dirsRE.FindStringSubmatch(sec); m != nil {
+		for _, d := range listItems(m[1]) {
+			if strings.HasPrefix(d, "/") && d != "/" {
+				p.Directories = appendNew(p.Directories, strings.TrimSuffix(d, "/"))
+			}
+		}
+	}
+	return p
 }
 
 // Find returns a package by ID, or by name when that is unique.
