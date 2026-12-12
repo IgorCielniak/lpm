@@ -322,6 +322,11 @@ func softwareKey(p *blfs.Package) string {
 		return "id:" + p.ID
 	}
 	s := strings.ToLower(filepath.Base(p.URL))
+	// the archive's name before its version: libxxf86vm of libXxf86vm-1.1.7 (not
+	// "libxxf", which libXxf86dga would share), libx11 of libX11-1.8.13
+	if m := archiveVersionRE.FindStringSubmatch(s); m != nil && m[1] != "" {
+		return "src:" + m[1]
+	}
 	if i := strings.IndexAny(s, "0123456789"); i > 1 {
 		s = strings.TrimRight(s[:i], "-_.v")
 	}
