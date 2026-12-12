@@ -3,9 +3,13 @@ package cli
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
 
+	"github.com/IgorCielniak/lpm/internal/fetch"
 	"github.com/IgorCielniak/lpm/internal/optstore"
 	"github.com/IgorCielniak/lpm/internal/ui"
 )
@@ -14,7 +18,7 @@ import (
 // Compatible with the optlink tool: same directories, same link records.
 
 func init() {
-	register(&command{name: "opt", args: "<list|plan|link|unlink|switch|remove|builds|files|owner|check> [args]",
+	register(&command{name: "opt", args: "<list|plan|link|unlink|switch|remove|clean|builds|files|owner|check> [args]",
 		help: "Manage the /opt software layout (Linux From Scratch)\n\n" +
 			"  /opt/NAME/VERSION   one version, built with --prefix=/opt/NAME/VERSION\n" +
 			"  /opt/NAME/current   the active version\n" +
@@ -31,6 +35,8 @@ func init() {
 			"  files NAME            the recorded links of NAME\n" +
 			"  owner PATH            the package a linked path belongs to\n" +
 			"  remove NAME [VERSION] delete a package (links and all versions), or one old version\n" +
+			"  clean [--keep N] [NAME...]  delete old versions: all but the current one and the N\n" +
+			"                        most recently installed others (default 1); -n shows them\n" +
 			"  builds                packages lpm built (lpm build --native) and their origin\n" +
 			"  check                 broken links, unlinked packages, missing links\n\n" +
 			"lpm remove NAME (or opt:NAME) also removes /opt packages; lpm upgrade reports newer\n" +
@@ -128,6 +134,8 @@ func cmdOpt(a *App) error {
 			return errors.New("usage: lpm opt remove NAME [VERSION]")
 		}
 		return a.removeOpt(args)
+	case "clean":
+		return a.optClean(l, args)
 	case "builds":
 		w := ui.Table(os.Stdout)
 		fmt.Fprintln(w, "NAME	VERSION	ORIGIN	REF")
@@ -271,4 +279,88 @@ func doctorOpt() {
 	default:
 		fmt.Printf("  /opt layout: %d packages, %d scripts, links consistent\n", n, scripts)
 	}
+}
+
+// optClean removes old versions of /opt packages (lpm opt clean).
+func (a *App) optClean(l *optstore.Layout, names []string) error {
+	keep := 1
+	if v := a.Opts.Value("keep"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 0 {
+			return fmt.Errorf("--keep %q: want a number (0 keeps only the current version)", v)
+		}
+		keep = n
+	}
+	if len(names) == 0 {
+		pkgs, err := l.List()
+		if err != nil {
+			return err
+		}
+		for _, p := range pkgs {
+			if !p.Script {
+				names = append(names, p.Name)
+			}
+		}
+	}
+	type job struct{ name, ver, dir string }
+	var jobs []job
+	var total int64
+	for _, n := range names {
+		old, err := l.OldVersions(n, keep)
+		if err != nil {
+			return err
+		}
+		for _, v := range old {
+			d := filepath.Join(l.Opt, n, v)
+			jobs = append(jobs, job{n, v, d})
+			total += treeSize(d)
+		}
+	}
+	if len(jobs) == 0 {
+		ui.Info("nothing to clean (keeping the current version and %d more of each)", keep)
+		return nil
+	}
+	for _, j := range jobs {
+		fmt.Printf("  %s %s  %s\n", j.name, j.ver, ui.Dim(fetch.HumanSize(treeSize(j.dir))))
+	}
+	if a.Opts.Bool("dry-run", "n") {
+		ui.Info("would remove %d old version(s), %s", len(jobs), fetch.HumanSize(total))
+		return nil
+	}
+	if os.Geteuid() != 0 && os.Getenv("LPM_OPT_ROOT") == "" {
+		return errors.New("lpm opt clean changes /opt: run it as root")
+	}
+	if _, err := a.lockState(); err != nil {
+		return err
+	}
+	if !ui.Confirm(fmt.Sprintf("Remove %d old version(s) (%s)?", len(jobs), fetch.HumanSize(total))) {
+		return &exitError{code: 1}
+	}
+	if l.Hooks.Snapshot != nil {
+		showSnapshot(l.Hooks.Snapshot("lpm-opt-clean"))
+	}
+	snap := l.Hooks.Snapshot
+	l.Hooks.Snapshot = nil // one snapshot for the whole clean
+	defer func() { l.Hooks.Snapshot = snap }()
+	for _, j := range jobs {
+		if _, err := l.Remove(j.name, j.ver); err != nil {
+			return err
+		}
+	}
+	ui.Info("removed %d old version(s), %s", len(jobs), fetch.HumanSize(total))
+	return nil
+}
+
+// treeSize is the size of the regular files below dir.
+func treeSize(dir string) int64 {
+	var n int64
+	filepath.WalkDir(dir, func(_ string, d fs.DirEntry, err error) error {
+		if err == nil && d.Type().IsRegular() {
+			if fi, err := d.Info(); err == nil {
+				n += fi.Size()
+			}
+		}
+		return nil
+	})
+	return n
 }

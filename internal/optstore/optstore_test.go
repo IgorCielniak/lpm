@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 )
 
 type calls struct{ ldconfig, caches, snaps int }
@@ -594,6 +595,24 @@ func TestSystemIntegration(t *testing.T) {
 	for _, w := range want {
 		if _, err := os.Lstat(filepath.Join(root, w)); err == nil {
 			t.Errorf("%s still linked after unlink", w)
+		}
+	}
+}
+
+// TestOldVersions: all versions but the current one and the keep most recently
+// installed others.
+func TestOldVersions(t *testing.T) {
+	l, _ := newLayout(t)
+	for i, v := range []string{"1.0", "2.0", "1.5", "3.0"} {
+		version(t, l, "foo", v, "bin/foo")
+		ts := time.Now().Add(time.Duration(i-10) * time.Hour)
+		os.Chtimes(filepath.Join(l.Opt, "foo", v), ts, ts)
+	}
+	l.setCurrent("foo", "2.0") // not the newest
+	for keep, want := range map[int]string{0: "1.0 1.5 3.0", 1: "1.0 1.5", 2: "1.0", 3: ""} {
+		got, err := l.OldVersions("foo", keep)
+		if err != nil || strings.Join(got, " ") != want {
+			t.Errorf("keep %d: %v %v, want %q", keep, got, err, want)
 		}
 	}
 }
