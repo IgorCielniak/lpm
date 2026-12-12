@@ -128,11 +128,15 @@ func (a app) findDistroMatches(names []string, file, fileName string) (out, cand
 }
 
 // lookupNames are the package names to look a recipe up by: its own, and the
-// name in its source file (harfbuzz-gir builds harfbuzz-15.1.0.tar.xz).
+// name in its source file (harfbuzz-gir builds harfbuzz-15.1.0.tar.xz); a
+// Perl module's also as perl-DIST, as Fedora names them (perl-XML-Parser).
 func lookupNames(name, fileName string) []string {
 	names := []string{name}
 	if m := archiveVersionRE.FindStringSubmatch(fileName); m != nil && m[1] != "" {
 		names = append(names, m[1])
+		if strings.HasPrefix(name, "perl-") && !strings.HasPrefix(m[1], "perl-") {
+			names = append(names, "perl-"+m[1])
+		}
 	}
 	return uniq(names)
 }

@@ -22,3 +22,12 @@ func TestArchiveVersion(t *testing.T) {
 		}
 	}
 }
+
+func TestLookupNames(t *testing.T) {
+	if got := lookupNames("perl-xml-parser", "XML-Parser-2.61.tar.gz"); len(got) != 3 || got[2] != "perl-XML-Parser" {
+		t.Errorf("a Perl module: %q", got)
+	}
+	if got := lookupNames("harfbuzz-gir", "harfbuzz-15.1.0.tar.xz"); len(got) != 2 || got[1] != "harfbuzz" {
+		t.Errorf("harfbuzz-gir: %q", got)
+	}
+}
