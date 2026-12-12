@@ -167,6 +167,7 @@ func (a app) sysAdopt(from string, names []string) error {
 	}
 	verbose := a.Opts.Bool("v", "verbose")
 	recorded := 0
+	var own map[string]string // for the dry run's count
 	for _, j := range jobs {
 		label := j.name + " " + j.ver
 		var mine []string
@@ -331,6 +332,31 @@ func (a app) sysAdopt(from string, names []string) error {
 					at = " and point it at " + j.ver + " (as lpm recipes bump: downloaded and verified)"
 				}
 				ui.Info("would write the recipe %s from the %s book (%s:%s)%s", j.name, strings.ToUpper(j.kind), j.kind, j.id, at)
+			}
+			// as the adoption will: each path once, not another package's, not a trigger's
+			if own == nil {
+				own, _ = s.Owners()
+			}
+			var kept []string
+			skipped, seenC := 0, map[string]bool{}
+			for _, m := range mine {
+				c, err := s.Canonical(m)
+				if err != nil {
+					c = m
+				}
+				if seenC[c] {
+					continue
+				}
+				seenC[c] = true
+				if o := own[c]; (o != "" && o != j.name) || (s.Others != nil && s.Others(c) != "") || sysstore.Generated(c) != nil {
+					skipped++
+					continue
+				}
+				kept = append(kept, m)
+			}
+			mine = kept
+			if skipped > 0 {
+				note += fmt.Sprintf("; %s other packages own or a trigger makes, left out", ui.NOf(skipped, "path"))
 			}
 			out = append(out, adoptOutcome{label, fmt.Sprintf("would record %s from %s%s", ui.NOf(len(mine), "path"), how, note), false})
 			if verbose && !useArchive {
