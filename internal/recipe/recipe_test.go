@@ -221,7 +221,7 @@ func TestGentooChecksums(t *testing.T) {
 func TestSetReleaseVerified(t *testing.T) {
 	dir := t.TempDir()
 	p := filepath.Join(dir, "recipe.toml")
-	os.WriteFile(p, []byte("version = \"1.0\"\nsource = \"https://example.org/foo-1.0.tar.gz\"\nsha256 = \"" + h + "\"\nnotes = \"x\"\n"), 0o644)
+	os.WriteFile(p, []byte("version = \"1.0\"\nsource = \"https://example.org/foo-1.0.tar.gz\"\nsha256 = \""+h+"\"\nnotes = \"x\"\n"), 0o644)
 	load := func() *Recipe {
 		t.Helper()
 		b, _ := os.ReadFile(p)
@@ -237,7 +237,7 @@ func TestSetReleaseVerified(t *testing.T) {
 		t.Fatal(err)
 	}
 	b, _ := os.ReadFile(p)
-	if !strings.Contains(string(b), "sha256 = \"" + h + "\"\nverified = \"SHA512 in Gentoo's Manifest (2026-12-12)\"\nnotes") {
+	if !strings.Contains(string(b), "sha256 = \""+h+"\"\nverified = \"SHA512 in Gentoo's Manifest (2026-12-12)\"\nnotes") {
 		t.Fatalf("added:\n%s", b)
 	}
 	r = load()
@@ -251,7 +251,7 @@ func TestSetReleaseVerified(t *testing.T) {
 		t.Fatal(err)
 	}
 	b, _ = os.ReadFile(p)
-	if strings.Contains(string(b), "verified") || !strings.Contains(string(b), "sha256 = \"" + h + "\"\nnotes") {
+	if strings.Contains(string(b), "verified") || !strings.Contains(string(b), "sha256 = \""+h+"\"\nnotes") {
 		t.Fatalf("dropped:\n%s", b)
 	}
 	if prev, _ := os.ReadFile(p + ".prev"); !strings.Contains(string(prev), "1.2") {

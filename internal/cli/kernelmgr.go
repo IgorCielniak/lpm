@@ -11,7 +11,6 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
-	goruntime "runtime"
 	"strings"
 	"syscall"
 	"time"
@@ -483,7 +482,7 @@ func (k *kernelCtx) install(req installReq) error {
 	}
 	jobs := k.a.Opts.Int(k.s.Jobs, "jobs")
 	if jobs <= 0 {
-		jobs = goruntime.NumCPU()
+		jobs = k.a.buildJobs()
 	}
 	verifyHow := k.s.Verify
 	if k.a.Opts.Bool("unverified") {

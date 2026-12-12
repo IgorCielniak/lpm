@@ -9,7 +9,6 @@ import (
 	"os/user"
 	"path/filepath"
 	"regexp"
-	goruntime "runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -541,11 +540,12 @@ func (a *App) buildOnLFS(r *forge.Ref, info *forge.Repo, rel *forge.Release) err
 			return fmt.Errorf("chown %s: %v: %s", work, err, out)
 		}
 	}
+	jobs := a.buildJobs()
 	env := []string{"PATH=" + os.Getenv("PATH"), "HOME=" + bu.home, "USER=" + bu.name, "LOGNAME=" + bu.name,
 		"TERM=" + os.Getenv("TERM"), "LANG=" + firstNonEmpty(os.Getenv("LANG"), "C.UTF-8"),
 		"PREFIX=" + prefix, "DESTDIR=" + stage, "LPM_LIBDIR=lib",
-		fmt.Sprintf("JOBS=%d", goruntime.NumCPU()), fmt.Sprintf("MAKEFLAGS=-j%d", goruntime.NumCPU()),
-		fmt.Sprintf("CMAKE_BUILD_PARALLEL_LEVEL=%d", goruntime.NumCPU()),
+		fmt.Sprintf("JOBS=%d", jobs), fmt.Sprintf("MAKEFLAGS=-j%d", jobs),
+		fmt.Sprintf("CMAKE_BUILD_PARALLEL_LEVEL=%d", jobs),
 		"GOTOOLCHAIN=local", "PIP_DISABLE_PIP_VERSION_CHECK=1", "PYTHONDONTWRITEBYTECODE=1",
 		// every build goes into a new /opt/NAME/VERSION: pip must not uninstall the version in
 		// use (it finds it through /usr/local and fails on the read-only /opt tree)
