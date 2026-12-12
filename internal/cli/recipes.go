@@ -20,7 +20,7 @@ import (
 // that lpm build recipe:NAME rebuilds it after the source tree is gone.
 
 func init() {
-	register(&command{name: "recipes", args: "[list] | show NAME | check [NAME...] | bump NAME [VERSION] [--unverified] [-n]",
+	register(&command{name: "recipes", args: "[list] | show NAME | check [NAME...] | bump NAME [VERSION] [--unverified] [-n] | new NAME URL | audit [NAME...] [--apply]",
 		help: "Machine recipes: how this machine builds a package, kept for rebuilding it later\n\n" +
 			"A recipe lives in <config>/recipes/NAME (/etc/lpm/recipes/NAME for root): recipe.toml\n" +
 			"says where the source comes from (an archive with its sha256 and an optional local\n" +
@@ -32,7 +32,15 @@ func init() {
 			"  show NAME    the recipe, its patches and its build steps\n" +
 			"  check        patches, files and local archive copies present and matching\n" +
 			"  bump NAME [VERSION]  point an archive recipe at a new release (default: the one\n" +
-			"               lpm upgrade reports), after checking the download (see below)\n\n" +
+			"               lpm upgrade reports), after checking the download (see below)\n" +
+			"  new NAME URL [--version V] [-n]  write a recipe for a release archive: downloads it\n" +
+			"               and looks it up by hash in Gentoo (packages called NAME), Fedora\n" +
+			"               (package NAME) and the BLFS book; a match verifies it and fills in\n" +
+			"               checksums (and upstream, when the URL is not on a forge). Without\n" +
+			"               a match it stops unless --unverified (you checked the file)\n" +
+			"  audit [NAME...] [--apply]  archive recipes that lpm upgrade --builds cannot\n" +
+			"               upgrade (no checksums/signature, no release source) and the lines\n" +
+			"               the distributions offer for them; --apply adds those lines\n\n" +
 			"Run as a user, list, show, check and the lpm upgrade report also read the machine's\n" +
 			"recipes in /etc/lpm/recipes (your own ~/.config/lpm/recipes come first).\n\n" +
 			"recipe.toml keys: version, source, sha256, cache, git, commit, patches, files,\n" +
@@ -319,6 +327,10 @@ func cmdRecipes(a *App) error {
 		return nil
 	case "bump":
 		return a.recipeBump(args)
+	case "new":
+		return a.recipeNew(args)
+	case "audit":
+		return a.recipeAudit(args)
 	case "check":
 		recs, errs := a.listRecipes()
 		bad := len(errs)
