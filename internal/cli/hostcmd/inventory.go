@@ -48,7 +48,7 @@ func bookPresent(p *blfs.Package, root string, owned map[string]string) string {
 		}
 	}
 	for _, l := range p.Libraries {
-		if hit := look([]string{"/usr/lib", "/usr/lib64"}, l); hit != "" {
+		if hit := look(uniqueDirs(root, []string{"/usr/lib", "/usr/lib64"}), l); hit != "" { // /usr/lib64 -> lib: once
 			return hit
 		}
 	}

@@ -81,6 +81,8 @@ func TestInventory(t *testing.T) {
 	// a BLFS page whose name has capitals (libXau) is the package libxau:
 	// listed as that, adopted under either name, then not listed
 	os.MkdirAll(filepath.Join(root, "usr", "lib"), 0o755)
+	os.RemoveAll(filepath.Join(root, "usr", "lib64"))
+	os.Symlink("lib", filepath.Join(root, "usr", "lib64")) // merged (lpm sys merge-lib64): the same file, not another one
 	os.WriteFile(filepath.Join(root, "usr", "lib", "libXq.so.6"), []byte("q"), 0o755)
 	(&blfs.Book{Release: "13.1", Parser: blfs.ParserVersion, Pkgs: map[string]*blfs.Package{
 		"gzip-b": {ID: "gzip-b", Version: "1.14", URL: "https://y/gzip-1.14.tar.xz", Programs: []string{"gzip"}},
