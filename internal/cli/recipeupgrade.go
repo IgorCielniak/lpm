@@ -345,11 +345,12 @@ func (a *App) gentooRelease(atom string, rec *recipe.Recipe) (string, string, er
 			mine = d.Name
 		}
 	}
-	if mine == "" || !strings.Contains(mine, rec.Version) {
-		return "", where, fmt.Errorf("Gentoo's Manifest does not list %s (version %s)", filepath.Base(local), rec.Version)
+	rel, _ := rec.SourceVersion() // 1.6.12 for a local build 1.6.12-bt
+	if mine == "" || !strings.Contains(mine, rel) {
+		return "", where, fmt.Errorf("Gentoo's Manifest does not list %s (version %s)", filepath.Base(local), rel)
 	}
-	i := strings.Index(mine, rec.Version)
-	pat, err := regexp.Compile("^" + regexp.QuoteMeta(mine[:i]) + `([0-9][0-9A-Za-z.+_~-]*?)` + regexp.QuoteMeta(mine[i+len(rec.Version):]) + "$")
+	i := strings.Index(mine, rel)
+	pat, err := regexp.Compile("^" + regexp.QuoteMeta(mine[:i]) + `([0-9][0-9A-Za-z.+_~-]*?)` + regexp.QuoteMeta(mine[i+len(rel):]) + "$")
 	if err != nil {
 		return "", where, err
 	}
