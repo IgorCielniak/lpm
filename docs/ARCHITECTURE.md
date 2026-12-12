@@ -2,7 +2,15 @@
 
 ```
 cmd/lpm                  main → cli.Main
-internal/cli             commands, package-spec parsing, transaction planning and output
+internal/cli             core commands, registry, dry-run rule, extension points (extend.go)
+internal/cli/kernelcmd   lpm kernel
+internal/cli/hostcmd     hosts without a package manager: opt, recipes, sys, blfs, lfs, gentoo, LFS builds
+internal/sysstore        system packages in /usr, /etc, /var: manifests, transactions, undo, adopt
+internal/optstore        /opt/NAME/VERSION layout, links into /usr/local and system directories, libraries
+internal/recipe          recipe.toml: sources, verification, release sources, edits lpm makes
+internal/blfs            the BLFS and LFS books: packages, downloads, steps
+internal/kernel          kernel.org releases, configuration, GRUB entries
+internal/fsx             small file helpers shared by the command packages
 internal/config          lpm.toml (TOML subset), default sources per arch, XDG/root/Termux paths
 internal/arch            host arch detection and per-ecosystem arch names
 internal/fetch           HTTP: cache, conditional GET, retries, mirrors, parallel jobs, progress, Android DNS
@@ -95,6 +103,34 @@ in the store when submodules exist), `build.Detect` produces a plan, the toolcha
 resolved libraries are installed into the build store, the plan's steps run in the store
 sandbox with `DESTDIR`, and `store.InstallTree` records the staged tree as a package
 (section `lpm-build`).
+
+## Command packages and extension points
+
+`internal/cli` is the core: `App`, the command registry (`cli.Register`), option parsing, the dry-run rule
+(every command declares `Dry`/`DrySub`/`DryFor`; one that declares nothing refuses `-n`), and the
+universal commands (stores, programs, AUR, Flatpak, AppImage). Command packages register their commands
+and hook into the core from their `init` functions (`internal/cli/extend.go`):
+
+- `RegisterUpgradeStep`: a part of `lpm upgrade` (the /opt and system builds, kernels);
+- `RegisterDoctorCheck`: lines of `lpm doctor`;
+- `RegisterSourceHost`: a build spec whose sources lpm fetches itself (`recipe:`, `gentoo:`);
+- `RegisterNativeBuilder`: `lpm build --native` on a host it knows (Linux From Scratch);
+- `RegisterHostPackages`: package sets outside the stores that `remove`, `hold` and `upgrade NAME` reach
+  (`opt:`, `sys:`).
+
+`cmd/lpm` imports the command packages for their registrations:
+
+- `internal/cli/kernelcmd`: `lpm kernel`.
+- `internal/cli/hostcmd`: hosts without a package manager. That is `lpm opt`, `recipes`, `blfs`, `lfs`,
+  `gentoo`, `sys`, the LFS build pipeline and the overlay installs.
+
+The domain packages under them carry no CLI:
+
+- `internal/sysstore`: system packages, transactions, undo;
+- `internal/optstore`: /opt layout and links;
+- `internal/recipe`, `internal/blfs` (both books), `internal/kernel`.
+
+These extension points are also where plugins would attach.
 
 ## Adding things
 
