@@ -177,29 +177,8 @@ func (a app) recipeRepoCmd(args []string) error {
 		if len(args) != 1 {
 			return errors.New("usage: lpm recipes repo remote URL [--key SSH-KEY]")
 		}
-		if _, err := gitIn(top, "remote", "get-url", "origin"); err == nil {
-			if err := run("remote", "set-url", "origin", args[0]); err != nil {
-				return err
-			}
-		} else if err := run("remote", "add", "origin", args[0]); err != nil {
+		if err := setGitRemote(top, args[0], a.Opts.Value("key")); err != nil {
 			return err
-		}
-		if k := a.Opts.Value("key"); k != "" {
-			k, _ = filepath.Abs(k)
-			if _, err := os.Stat(k); err != nil {
-				return err
-			}
-			// root pushes with the user's key: git's own setting, in the repository;
-			// the host keys the key's owner trusts (known_hosts next to it) are used too
-			sshCmd := "ssh -i " + k + " -o IdentitiesOnly=yes -o BatchMode=yes"
-			if kh := filepath.Join(filepath.Dir(k), "known_hosts"); fsx.IsDir(filepath.Dir(kh)) {
-				if _, err := os.Stat(kh); err == nil {
-					sshCmd += " -o UserKnownHostsFile=" + kh
-				}
-			}
-			if err := run("config", "core.sshCommand", sshCmd); err != nil {
-				return err
-			}
 		}
 		ui.Info("remote origin: %s (lpm recipes repo sync pushes there)", args[0])
 		return nil
@@ -337,4 +316,33 @@ func mustGit(dir string, args ...string) string {
 func firstLine(s string) string {
 	l, _, _ := strings.Cut(s, "\n")
 	return l
+}
+
+// setGitRemote sets the repository's remote origin to url; key: the SSH
+// key to push with (root pushes with the user's key: git's own setting, in
+// the repository; the host keys the key's owner trusts, known_hosts next
+// to it, are used too).
+func setGitRemote(top, url, key string) error {
+	if _, err := gitIn(top, "remote", "get-url", "origin"); err == nil {
+		if _, err := gitIn(top, "remote", "set-url", "origin", url); err != nil {
+			return err
+		}
+	} else if _, err := gitIn(top, "remote", "add", "origin", url); err != nil {
+		return err
+	}
+	if key == "" {
+		return nil
+	}
+	k, _ := filepath.Abs(key)
+	if _, err := os.Stat(k); err != nil {
+		return err
+	}
+	sshCmd := "ssh -i " + k + " -o IdentitiesOnly=yes -o BatchMode=yes"
+	if kh := filepath.Join(filepath.Dir(k), "known_hosts"); fsx.IsDir(filepath.Dir(kh)) {
+		if _, err := os.Stat(kh); err == nil {
+			sshCmd += " -o UserKnownHostsFile=" + kh
+		}
+	}
+	_, err := gitIn(top, "config", "core.sshCommand", sshCmd)
+	return err
 }

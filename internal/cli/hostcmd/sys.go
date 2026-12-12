@@ -19,8 +19,8 @@ import (
 func init() {
 	cli.Register(&cli.Command{Name: "sys", Lock: false,
 		Dry: cli.ReadOnly, DrySub: map[string]cli.DryMode{"install": cli.DryRun, "adopt": cli.DryRun, "remove": cli.DryRun,
-			"rm": cli.DryRun, "undo": cli.DryRun, "triggers": cli.DryRun},
-		Args: "[list] | info NAME | files NAME | owner PATH... | check [NAME...] | unowned [DIR...] | versions [NAME...] | triggers [--run] [NAME...] | install NAME | adopt NAME | adopt --from book|records|archive|book+archive NAME... | remove NAME... | history | undo [ID]",
+			"rm": cli.DryRun, "undo": cli.DryRun, "triggers": cli.DryRun, "site": cli.DryRun},
+		Args: "[list] | info NAME | files NAME | owner PATH... | check [NAME...] | unowned [DIR...] | versions [NAME...] | triggers [--run] [NAME...] | site [add|update|forget|remote|sync] | install NAME | adopt NAME | adopt --from book|records|archive|book+archive NAME... | remove NAME... | history | undo [ID]",
 		Help: "System packages: software in /usr, /etc and /var of a host without a distribution package manager\n\n" +
 			"A recipe with target = \"system\" builds with PREFIX=/usr; lpm records every file it installs\n" +
 			"(a manifest per package) and changes the system so that each change can be undone.\n\n" +
@@ -40,6 +40,17 @@ func init() {
 			"                        no package's, made again after a change to what they are made from;\n" +
 			"                        exits 1 when one is stale or not made; --run makes those (or the\n" +
 			"                        named ones); -v: what each is and its command\n" +
+			"  site                  the machine's own files (configuration written for it: fstab, hostname,\n" +
+			"                        its services…) as the package site; what changed since tracked\n" +
+			"  site add PATH...      track files (a directory: the files below it) as they are; a file\n" +
+			"                        with a secret (by its name, its mode: not everyone may read it, its\n" +
+			"                        content: a private key, a passphrase; or --secret) is tracked by its\n" +
+			"                        checksum only. Files a package owns or a trigger makes are skipped\n" +
+			"  site update           record the tracked files that changed as they are now\n" +
+			"  site forget PATH...   stop tracking them (the files stay)\n" +
+			"  site remote URL [--key SSH-KEY]  keep a copy in a git repository there: each change is\n" +
+			"                        committed in /var/lib/lpm/site (files/, MANIFEST) and pushed; never\n" +
+			"                        the secrets, nor their checksums. site sync: copy and push now\n" +
 			"  install NAME          build recipe NAME and install it: the plan (added, replaced, removed,\n" +
 			"                        kept configuration) is shown first; files other packages own are\n" +
 			"                        refused (--replace takes them over). Same as lpm build --native recipe:NAME\n" +
@@ -479,6 +490,8 @@ func cmdSys(a app) error {
 		return nil
 	case "triggers":
 		return a.sysTriggers(s, pos, needRoot)
+	case "site":
+		return a.sysSite(s, pos, needRoot)
 	case "unowned":
 		dirs := pos
 		if len(dirs) == 0 {
@@ -603,6 +616,8 @@ func cmdSys(a app) error {
 		switch {
 		case tx.Action == "remove":
 			what += " " + tx.From + ": it comes back"
+		case tx.Action == "track" || tx.Action == "untrack":
+			what += ": what is tracked goes back to before it (the files stay as they are)"
 		case tx.From != "":
 			what += " " + tx.From + " → " + tx.To + ": back to " + tx.From
 		default:

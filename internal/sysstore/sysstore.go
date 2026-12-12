@@ -32,6 +32,10 @@ type Entry struct {
 	// Config: under /etc or /var; a file there that differs from what the
 	// package last installed is the system's own and is never overwritten
 	Config bool `json:"config,omitempty"`
+	// Secret: the machine's own file with a secret in it (a password hash,
+	// a private key, a Wi-Fi passphrase): its checksum is recorded here and
+	// it is never copied anywhere
+	Secret bool `json:"secret,omitempty"`
 }
 
 // Package is an installed system package.
@@ -56,6 +60,7 @@ const (
 	SourceRecords = "records" // a list the software installed itself (Python RECORD, Perl .packlist): exact
 	SourceArchive = "archive" // the contents of an archive that is only copied: exact
 	SourceBook    = "book"    // the programs, libraries and directories a book lists: may be incomplete
+	SourceLocal   = "local"   // the machine's own files (configuration written for it): tracked as they are
 )
 
 // Approximate reports whether the package's list of files may be wrong in
@@ -72,6 +77,8 @@ func (p *Package) SourceName() string {
 		return "the contents of its archive"
 	case SourceBook:
 		return "the programs, libraries and directories the book lists (may be incomplete)"
+	case SourceLocal:
+		return "the machine's own files, tracked as they are (lpm sys site)"
 	}
 	return "a build"
 }
@@ -150,7 +157,7 @@ func (s *Store) save(p *Package) error {
 	if err != nil {
 		return err
 	}
-	return writeAtomic(s.manifestPath(p.Name), append(b, '\n'), 0o644)
+	return writeAtomic(s.manifestPath(p.Name), append(b, '\n'), recordMode(p))
 }
 
 func (s *Store) forget(name string) error {
@@ -287,8 +294,29 @@ func checkPath(p string) error {
 func isConfig(p string) bool { return strings.HasPrefix(p, "/etc/") || strings.HasPrefix(p, "/var/") }
 
 // writeAtomic writes data to p through a temporary file in its directory.
+// recordMode is the mode of a record of packages: readable by root only
+// when one has a secret's checksum (a small secret, such as a Wi-Fi
+// passphrase, can be found from it by trying).
+func recordMode(ps ...*Package) os.FileMode {
+	for _, p := range ps {
+		if p == nil {
+			continue
+		}
+		for _, e := range p.Entries {
+			if e.Secret {
+				return 0o600
+			}
+		}
+	}
+	return 0o644
+}
+
 func writeAtomic(p string, data []byte, mode os.FileMode) error {
-	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+	dirMode := os.FileMode(0o755)
+	if mode&0o004 == 0 {
+		dirMode = 0o700
+	}
+	if err := os.MkdirAll(filepath.Dir(p), dirMode); err != nil {
 		return err
 	}
 	tmp := p + ".lpm-tmp"

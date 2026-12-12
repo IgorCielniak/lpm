@@ -246,6 +246,9 @@ func (s *Store) PlanRemove(name string) (*RemovePlan, error) {
 	if err != nil {
 		return nil, err
 	}
+	if p.Source == SourceLocal {
+		return nil, fmt.Errorf("%s is the machine's own files: they are not removed (lpm sys site forget PATH... stops tracking them)", name)
+	}
 	rp := &RemovePlan{Pkg: p}
 	for _, e := range p.Entries {
 		if e.Type == "d" {

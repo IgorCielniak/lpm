@@ -51,7 +51,7 @@ func (s *Store) saveTx(tx *Tx) error {
 	if err != nil {
 		return err
 	}
-	return writeAtomic(filepath.Join(s.txDir(tx.ID), "tx.json"), append(b, '\n'), 0o644)
+	return writeAtomic(filepath.Join(s.txDir(tx.ID), "tx.json"), append(b, '\n'), recordMode(tx.Before, tx.After))
 }
 
 // LoadTx reads a transaction.

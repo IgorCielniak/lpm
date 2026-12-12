@@ -98,6 +98,9 @@ func (s *Store) PlanInstall(pkg *Package, stage string, opt PlanOptions) (*Plan,
 		if p.Old, err = s.Load(pkg.Name); err != nil {
 			return nil, err
 		}
+		if p.Old.Source == SourceLocal {
+			return nil, fmt.Errorf("%s is the machine's own files (lpm sys site), not something to install over", pkg.Name)
+		}
 	}
 	own, err := s.Owners()
 	if err != nil {
