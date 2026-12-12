@@ -321,7 +321,7 @@ func grubCanWrite(dir string) error {
 		return err
 	}
 	const btrfsMagic, zfsMagic = 0x9123683E, 0x2FC12FC1
-	if st.Type == btrfsMagic || st.Type == zfsMagic {
+	if t := uint32(st.Type); t == btrfsMagic || t == zfsMagic { // Type is int32 on 32-bit systems
 		return fmt.Errorf("%s is on btrfs or ZFS, where GRUB cannot write grubenv: lpm kernel try needs /boot on a plain filesystem", dir)
 	}
 	if src := mountSource(dir); strings.HasPrefix(src, "/dev/mapper/") || strings.HasPrefix(src, "/dev/dm-") || strings.HasPrefix(src, "/dev/md") {
