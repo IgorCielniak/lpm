@@ -30,10 +30,12 @@ func TestSysAdoptVersion(t *testing.T) {
 	o11 := tgz(t, "other-1.1", map[string]string{"v": "1.1\n"})
 	l30 := tgz(t, "libz-3.0", map[string]string{"v": "3.0\n"})
 	l31 := tgz(t, "libz-3.1", map[string]string{"v": "3.1\n"})
+	old20 := tgz(t, "old-2.0", map[string]string{"v": "2.0\n"})
+	old19 := tgz(t, "old-1.9", map[string]string{"v": "1.9\n"})
 	var missingManifest atomic.Int32 // requests for a Manifest Gentoo does not have
 	var libz31 atomic.Int32          // downloads of libz-3.1 (the copy in the sources directory is used)
 	files := map[string][]byte{"/dl/tool-1.0.tar.gz": t10, "/dl/tool-1.1.tar.gz": t11, "/dl/other-1.0.tar.gz": o10, "/dl/other-1.1.tar.gz": o11,
-		"/dl/libz-3.0.tar.gz": l30, "/dl/libz-3.1.tar.gz": l31}
+		"/dl/libz-3.0.tar.gz": l30, "/dl/libz-3.1.tar.gz": l31, "/dl/old-2.0.tar.gz": old20, "/dl/old-1.9.tar.gz": old19}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/search":
@@ -42,6 +44,12 @@ func TestSysAdoptVersion(t *testing.T) {
 			fmt.Fprintf(w, "DIST tool-1.0.tar.gz %d SHA512 %s\nDIST tool-1.1.tar.gz %d SHA512 %s\n", len(t10), sha(t10), len(t11), sha(t11))
 		case "/gentoo/app-misc/other/Manifest": // not the installed 1.1
 			fmt.Fprintf(w, "DIST other-1.0.tar.gz %d SHA512 %s\n", len(o10), sha(o10))
+		case "/fedora/old/raw/rawhide/f/sources": // the book's 2.0; the installed 1.9 is in an older Fedora's branch
+			fmt.Fprintf(w, "SHA512 (old-2.0.tar.gz) = %s\n", sha(old20))
+		case "/fedora/api/0/rpms/old/git/branches":
+			fmt.Fprint(w, `{"branches": ["f39", "f41", "f42", "rawhide", "epel9"]}`)
+		case "/fedora/old/raw/f41/f/sources":
+			fmt.Fprintf(w, "SHA512 (old-1.9.tar.gz) = %s\n", sha(old19))
 		case "/fedora/libz/raw/rawhide/f/sources": // only the installed 3.1, not the book's 3.0 (pcre2 10.49)
 			fmt.Fprintf(w, "SHA512 (libz-3.1.tar.gz) = %s\n", sha(l31))
 		case "/dl/libz-3.1.tar.gz":
@@ -65,7 +73,7 @@ func TestSysAdoptVersion(t *testing.T) {
 	root := t.TempDir()
 	e.vars = append(e.vars, "LPM_SYS_ROOT="+root)
 	for _, p := range []string{"/usr/bin/tool", "/usr/bin/other", "/usr/bin/plain", "/usr/share/doc/tool-1.1/README", "/usr/share/doc/other-1.1/README",
-		"/usr/bin/libz", "/usr/share/doc/libz-3.1/README"} {
+		"/usr/bin/libz", "/usr/share/doc/libz-3.1/README", "/usr/bin/old", "/usr/share/doc/old-1.9/README"} {
 		os.MkdirAll(filepath.Join(root, filepath.Dir(p)), 0o755)
 		os.WriteFile(filepath.Join(root, p), []byte(p), 0o755)
 	}
@@ -76,6 +84,7 @@ func TestSysAdoptVersion(t *testing.T) {
 		"other": {ID: "other", Name: "Other", Version: "1.0", URL: srv.URL + "/dl/other-1.0.tar.gz", MD5: md(o10), Programs: []string{"other"}, Steps: steps},
 		"plain": {ID: "plain", Name: "Plain", Version: "2.0", URL: srv.URL + "/dl/plain-2.0.tar.gz", Programs: []string{"plain"}, Steps: steps},
 		"libz":  {ID: "libz", Name: "Libz", Version: "3.0", URL: srv.URL + "/dl/libz-3.0.tar.gz", MD5: md(l30), Programs: []string{"libz"}, Steps: steps},
+		"old":   {ID: "old", Name: "Old", Version: "2.0", URL: srv.URL + "/dl/old-2.0.tar.gz", MD5: md(old20), Programs: []string{"old"}, Steps: steps},
 	}}
 	for _, b := range []*blfs.Book{book, {Release: "1", Kind: "blfs", Parser: blfs.ParserVersion, Pkgs: map[string]*blfs.Package{}}} {
 		os.MkdirAll(filepath.Join(e.Root, "cache", b.Kind), 0o755)
@@ -142,6 +151,10 @@ func TestSysAdoptVersion(t *testing.T) {
 	}
 	mustContain(t, out, "the recipe builds 3.2, the system has 3.1")
 	os.WriteFile(recFile, b, 0o644)
+	// older than the book, gone from Fedora's rawhide: an older release's branch has it
+	out = e.run("sys", "adopt", "--from", "book", "old")
+	mustContain(t, out, "Fedora's sources for old (f41)")
+	mustContain(t, e.run("sys", "info", "old"), "1.9")
 	// looked up twice (writing the recipe, then the fallback), not retried
 	if n := missingManifest.Load(); n > 2 {
 		t.Errorf("a Manifest Gentoo does not have was asked for %d times (retried)", n)

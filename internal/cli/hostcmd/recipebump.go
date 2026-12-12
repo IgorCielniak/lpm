@@ -286,6 +286,11 @@ func (a app) verifyRelease(rec *recipe.Recipe, version, srcURL, file string) (st
 			return "", err
 		}
 		d, err := matchDistFile(files, file)
+		if kind, id := rec.DistroChecksums(); err != nil && kind == "fedora" {
+			if br, bd := a.fedoraBranchMatch(id, file); bd != nil {
+				d, err, where = bd, nil, "Fedora's sources for "+id+" ("+br+")"
+			}
+		}
 		if err != nil {
 			fi, _ := os.Stat(file)
 			var size int64

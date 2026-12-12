@@ -6,12 +6,15 @@ import (
 	"crypto/md5"
 	"crypto/sha256"
 	"crypto/sha512"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"hash"
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/IgorCielniak/lpm/internal/recipe"
@@ -35,9 +38,66 @@ type distFile struct {
 }
 
 // fedoraSources is the dist-git address; LPM_FEDORA_SRC replaces it (tests).
-func fedoraSources(pkg string) string {
-	base := strings.TrimSuffix(cmp.Or(os.Getenv("LPM_FEDORA_SRC"), "https://src.fedoraproject.org/rpms"), "/")
-	return base + "/" + pkg + "/raw/rawhide/f/sources"
+func fedoraSources(pkg string) string { return fedoraSourcesAt(pkg, "rawhide") }
+
+func fedoraBase() string {
+	return strings.TrimSuffix(cmp.Or(os.Getenv("LPM_FEDORA_SRC"), "https://src.fedoraproject.org/rpms"), "/")
+}
+
+// fedoraSourcesAt is a branch's sources file (rawhide, f43…).
+func fedoraSourcesAt(pkg, branch string) string {
+	return fedoraBase() + "/" + pkg + "/raw/" + branch + "/f/sources"
+}
+
+// fedoraBranchesURL is dist-git's list of a package's branches.
+func fedoraBranchesURL(pkg string) string {
+	base := fedoraBase()
+	if b, ok := strings.CutSuffix(base, "/rpms"); ok {
+		return b + "/api/0/rpms/" + pkg + "/git/branches"
+	}
+	return base + "/api/0/rpms/" + pkg + "/git/branches"
+}
+
+// fedoraReleaseBranches is how many of the newest release branches are
+// looked in when rawhide does not list a file.
+const fedoraReleaseBranches = 5
+
+// fedoraBranchMatch looks for file in the sources of Fedora's newest
+// release branches (an older release, gone from rawhide, is still in the
+// branch of the Fedora that ships it): the branch and the entry, or "".
+func (a app) fedoraBranchMatch(pkg, file string) (string, *distFile) {
+	b, err := a.Env.Fetch.Get(a.Ctx, fedoraBranchesURL(pkg), nil)
+	if err != nil {
+		a.Env.Logf("Fedora's branches of %s: %v", pkg, err)
+		return "", nil
+	}
+	var list struct {
+		Branches []string `json:"branches"`
+	}
+	if json.Unmarshal(b, &list) != nil {
+		return "", nil
+	}
+	var rel []int
+	for _, br := range list.Branches {
+		if n, err := strconv.Atoi(strings.TrimPrefix(br, "f")); err == nil && strings.HasPrefix(br, "f") {
+			rel = append(rel, n)
+		}
+	}
+	sort.Sort(sort.Reverse(sort.IntSlice(rel)))
+	if len(rel) > fedoraReleaseBranches {
+		rel = rel[:fedoraReleaseBranches]
+	}
+	for _, n := range rel {
+		br := "f" + strconv.Itoa(n)
+		s, err := a.Env.Fetch.Get(a.Ctx, fedoraSourcesAt(pkg, br), nil)
+		if err != nil {
+			continue
+		}
+		if d, err := matchDistFile(parseFedoraSources(string(s)), file); err == nil {
+			return br, d
+		}
+	}
+	return "", nil
 }
 
 // distroFiles returns what the recipe's checksum distribution lists for it;
