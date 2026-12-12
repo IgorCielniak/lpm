@@ -1405,6 +1405,82 @@ func buildDirShared(st *kernel.State, r *kernel.Record) bool {
 	return false
 }
 
+// cmdCleanTrees removes the build directories of installed lpm kernels: by
+// default all but the running and the default kernel's, or the named ones.
+// The kernels stay installed; their records forget the directory.
+func (k *kernelCtx) cmdCleanTrees(rels []string) error {
+	if err := k.needRoot("clean"); err != nil {
+		return err
+	}
+	unlock, err := k.lock()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	st, err := k.loadState()
+	if err != nil {
+		return err
+	}
+	for _, rel := range rels {
+		if st.Find(rel) == nil {
+			return fmt.Errorf("%s is not a kernel lpm installed (lpm kernel list)", rel)
+		}
+	}
+	def := k.defaultRel(k.menu())
+	var drop []*kernel.Record
+	var total int64
+	for i := range st.Kernels {
+		r := &st.Kernels[i]
+		if r.BuildDir == "" || !isDirPath(r.BuildDir) {
+			continue
+		}
+		if len(rels) > 0 && !contains(rels, r.Release) {
+			continue
+		}
+		if len(rels) == 0 && (r.Release == k.running || r.Release == def) {
+			ui.Info("keeping %s (the %s kernel's)", r.BuildDir, map[bool]string{true: "running", false: "default"}[r.Release == k.running])
+			continue
+		}
+		if _, err := os.Stat(filepath.Join(r.BuildDir, kernel.BuildMarker)); err != nil {
+			ui.Info("keeping %s: lpm did not make it", r.BuildDir)
+			continue
+		}
+		shared := false
+		for _, o := range st.Kernels {
+			if o.Release != r.Release && o.BuildDir == r.BuildDir && !(len(rels) > 0 && contains(rels, o.Release)) {
+				shared = true
+			}
+		}
+		if shared {
+			ui.Info("keeping %s: another kernel's build directory too", r.BuildDir)
+			continue
+		}
+		n := treeSize(r.BuildDir)
+		total += n
+		fmt.Printf("  %s %s/ (%s's build directory, %s, with its module signing key)\n", ui.Red("remove"), r.BuildDir, ui.Bold(r.Release), fetch.HumanSize(n))
+		drop = append(drop, r)
+	}
+	if len(drop) == 0 {
+		ui.Info("no build directory to remove")
+		return nil
+	}
+	if k.dry || !ui.Confirm(fmt.Sprintf("Remove %d build director%s (%s; the kernels stay installed)?", len(drop), map[bool]string{true: "y", false: "ies"}[len(drop) == 1], fetch.HumanSize(total))) {
+		return nil
+	}
+	for _, r := range drop {
+		dir := r.BuildDir
+		if err := os.RemoveAll(dir); err != nil {
+			return err
+		}
+		r.BuildDir = ""
+		if err := st.Save(k.state); err != nil {
+			return err
+		}
+		ui.Info("removed %s", dir)
+	}
+	return nil
+}
+
 func (k *kernelCtx) cmdClean() error {
 	if err := k.needRoot("clean"); err != nil {
 		return err

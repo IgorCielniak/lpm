@@ -45,6 +45,10 @@ func init() {
 			"                        would change the default); one lpm did not build only with --force\n" +
 			"  clean [--keep N]      remove lpm's older kernels, keeping N per local version (default: keep in\n" +
 			"                        kernel.toml) besides the running and the default one\n" +
+			"  clean --trees [REL...] remove the build directories of installed kernels (they stay\n" +
+			"                        installed and bootable): all but the running and the default one's,\n" +
+			"                        or those named. Without its tree a kernel's module signing key is\n" +
+			"                        gone: no more modules can be built for it\n" +
 			"  default [REL]         show or set GRUB's default entry (one `set default=` line in grub.cfg,\n" +
 			"                        after a backup)\n" +
 			"  try [REL] [--cancel]  boot REL once, at the next boot: GRUB clears it before booting it, so a\n" +
@@ -117,6 +121,9 @@ func cmdKernel(a *App) error {
 		case "try":
 			return k.cmdTry(args)
 		case "clean":
+			if a.Opts.Bool("trees") {
+				return k.cmdCleanTrees(args)
+			}
 			return k.cmdClean()
 		case "grub":
 			return k.cmdGrub()

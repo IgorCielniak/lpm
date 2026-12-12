@@ -264,6 +264,30 @@ keep = 1
 	}
 	mustContain(t, e.run("kernel", "upgrade"), "up to date")
 
+	// clean --trees: a named kernel's build directory goes, the kernel stays; -n changes nothing
+	build9 := filepath.Join(sources, "linux-7.3.9-build-luks-next")
+	if out, err := e.try("kernel", "clean", "--trees", "7.9.9-nope", "-y"); err == nil {
+		t.Fatalf("clean --trees of an unknown kernel:\n%s", out)
+	}
+	out = e.run("kernel", "clean", "--trees", "-n")
+	mustContain(t, out, build+"/ (7.3.8-luks-next's build directory")
+	if _, err := os.Stat(build); err != nil {
+		t.Fatal("-n removed a build directory")
+	}
+	out = e.run("kernel", "clean", "--trees", "7.3.8-luks-next", "-y")
+	mustContain(t, out, "removed "+build)
+	mustLack(t, out, build9)
+	if _, err := os.Stat(build); err == nil {
+		t.Error("the build directory is still there")
+	}
+	if _, err := os.Stat(build9); err != nil {
+		t.Error("the other kernel's build directory is gone")
+	}
+	if _, err := os.Stat(filepath.Join(boot, "vmlinuz-7.3.8-luks-next")); err != nil {
+		t.Error("clean --trees removed the kernel")
+	}
+	mustContain(t, e.run("kernel", "list", "--no-color"), "7.3.8-luks-next")
+
 	// clean keeps 1 per local version: 7.3.8 goes, with --purge its build directory
 	out = e.run("kernel", "clean", "-y", "--purge")
 	mustContain(t, out, "removed 7.3.8-luks-next")
