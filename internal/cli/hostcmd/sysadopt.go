@@ -176,23 +176,22 @@ func (a app) sysAdopt(from string, names []string) error {
 			var sharedPaths []string
 			recorded := 0
 			key := softwareKey(j.p)
-			for _, f := range x.bookFiles(j.p, j.ver) {
-				for _, path := range x.expand(f) {
-					c := claims[path]
-					switch {
-					case len(c) == 1 && c[0] == key:
-						if !have[path] {
-							have[path] = true
-							mine = append(mine, path)
-							bookPaths++
-						}
-					case len(c) > 1:
-						sharedPaths = append(sharedPaths, path+" ("+strings.Join(c, ", ")+")")
-						for _, k := range c {
-							if strings.HasPrefix(k, "rec:") {
-								recorded++
-								break
-							}
+			paths, later := x.bookPaths(j.p, j.ver)
+			for _, path := range paths {
+				c := claims[path]
+				switch {
+				case len(c) == 1 && c[0] == key:
+					if !have[path] {
+						have[path] = true
+						mine = append(mine, path)
+						bookPaths++
+					}
+				case len(c) > 1:
+					sharedPaths = append(sharedPaths, path+" ("+strings.Join(c, ", ")+")")
+					for _, k := range c {
+						if strings.HasPrefix(k, "rec:") {
+							recorded++
+							break
 						}
 					}
 				}
@@ -200,6 +199,9 @@ func (a app) sysAdopt(from string, names []string) error {
 			if verbose {
 				for _, sp := range sharedPaths {
 					fmt.Printf("    %s %s %s\n", j.name, ui.Dim("left out, claimed by"), sp)
+				}
+				for _, l := range later {
+					fmt.Printf("    %s %s %s\n", j.name, ui.Dim("left out, installed later than its files:"), l)
 				}
 			}
 			if bookPaths == 0 && !useArchive {
@@ -210,6 +212,9 @@ func (a app) sysAdopt(from string, names []string) error {
 			}
 			if len(sharedPaths) > 0 {
 				note = fmt.Sprintf("; %s the lists of other installed software name too, left out", ui.NOf(len(sharedPaths), "path"))
+			}
+			if len(later) > 0 {
+				note += fmt.Sprintf("; %s below its directories installed later than its files (other software's), left out", ui.NOf(len(later), "path"))
 			}
 			if bookPaths > 0 {
 				hows = append(hows, fmt.Sprintf("the %s book's lists (%d)", strings.ToUpper(j.kind), bookPaths))

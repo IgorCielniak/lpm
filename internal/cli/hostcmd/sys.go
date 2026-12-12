@@ -60,7 +60,9 @@ func init() {
 			"                        those files and remove the ones a new version drops\n" +
 			"  adopt --from book NAME...  the same without building: the files the LFS or BLFS book lists\n" +
 			"                        (programs, libraries, directories, their man and info pages, .pc files,\n" +
-			"                        translations), less those another installed book package lists too; the\n" +
+			"                        translations), less those another installed book package lists too and\n" +
+			"                        those below its directories installed hours after its own files (other\n" +
+			"                        software put them there: D-Bus's services directory); the\n" +
 			"                        recipe is written from the book when there is none (--version V: the\n" +
 			"                        installed version of one package). A list from the book may miss files\n" +
 			"                        (they stay unowned), so an upgrade asks before removing what only the\n" +

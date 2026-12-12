@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/IgorCielniak/lpm/internal/blfs"
 )
@@ -218,6 +219,53 @@ func (x *sysIndex) bookFiles(p *blfs.Package, ver string) []string {
 	return out
 }
 
+// laterSlack is how much newer than the files a book package's lists name
+// (the median of their times) a file below one of its directories may be
+// and still count as its own: the files of one install are minutes apart
+// (stripping only makes the named ones newer).
+const laterSlack = 6 * time.Hour
+
+// bookPaths expands what bookFiles lists for p into the paths it claims.
+// Below its directories it leaves out the files much newer than the files
+// the lists name (the median of their times: one named file changed later,
+// a symlink made by hand, does not move it): other software installed them there later (D-Bus's
+// /usr/share/dbus-1/services has the service files of every package that
+// has one, glibc's /usr/include/sys has alsa-lib's asoundlib.h); those come
+// back as later. A path the lists name is always claimed, whatever its age.
+func (x *sysIndex) bookPaths(p *blfs.Package, ver string) (paths, later []string) {
+	files := x.bookFiles(p, ver)
+	named := map[string]bool{}
+	var times []time.Time
+	for _, f := range files {
+		named[f] = true
+		if fi, err := os.Lstat(filepath.Join(x.root, f)); err == nil && !fi.IsDir() {
+			times = append(times, fi.ModTime())
+		}
+	}
+	var usual time.Time
+	if len(times) > 0 {
+		sort.Slice(times, func(i, j int) bool { return times[i].Before(times[j]) })
+		usual = times[(len(times)-1)/2]
+	}
+	seen := map[string]bool{}
+	for _, f := range files {
+		for _, path := range x.expand(f) {
+			if seen[path] || path != f && named[path] {
+				continue // listed by name: added as itself
+			}
+			seen[path] = true
+			if path != f && !usual.IsZero() {
+				if fi, err := os.Lstat(filepath.Join(x.root, path)); err == nil && !fi.IsDir() && fi.ModTime().After(usual.Add(laterSlack)) {
+					later = append(later, path)
+					continue
+				}
+			}
+			paths = append(paths, path)
+		}
+	}
+	return paths, later
+}
+
 // softwareKey names the software a book package builds, so that the same
 // software in the LFS and the BLFS book (Python in LFS, python3 in BLFS)
 // counts as one claimant: its source archive's name without the version,
@@ -235,7 +283,8 @@ func softwareKey(p *blfs.Package) string {
 
 // bookClaims maps each path to the software (softwareKey) whose book lists
 // claim it, over the book packages present on the system (and the IDs in
-// extra). A path below a claimed directory is claimed by it too. vers gives
+// extra). A path below a claimed directory is claimed by it too, unless it
+// is much newer than the package's named files (bookPaths). vers gives
 // the installed version of a package by ID ("" is the book's).
 func (x *sysIndex) bookClaims(books []*blfs.Book, extra map[string]bool, vers func(id string) string) map[string][]string {
 	claims := map[string][]string{}
@@ -259,11 +308,10 @@ func (x *sysIndex) bookClaims(books []*blfs.Book, extra map[string]bool, vers fu
 			}
 			key := softwareKey(p)
 			ver := cmpOr(vers(id), p.Version)
-			for _, f := range x.bookFiles(p, ver) {
-				for _, path := range x.expand(f) {
-					if !containsStr(claims[path], key) {
-						claims[path] = append(claims[path], key)
-					}
+			paths, _ := x.bookPaths(p, ver)
+			for _, path := range paths {
+				if !containsStr(claims[path], key) {
+					claims[path] = append(claims[path], key)
 				}
 			}
 		}

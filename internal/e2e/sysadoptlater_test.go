@@ -1,0 +1,88 @@
+package e2e
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/IgorCielniak/lpm/internal/blfs"
+)
+
+// TestSysAdoptBookLater: a book package's directory has files other
+// software put there later (D-Bus's services directory, glibc's
+// /usr/include/sys): those, much newer than the files the book names, are
+// left out (reported, -v lists them) and stay unowned; one another
+// package's list names goes to that package alone. A file the lists name is
+// recorded whatever its age (and does not move what counts as the package's
+// install time), and so is one of the package's own install.
+func TestSysAdoptBookLater(t *testing.T) {
+	e := newEnv(t, "LPM_NATIVE=lfs")
+	root := t.TempDir()
+	e.vars = append(e.vars, "LPM_SYS_ROOT="+root)
+	install := time.Date(2026, 11, 14, 14, 0, 0, 0, time.Local)
+	files := map[string]time.Time{
+		"/usr/bin/dbus-daemon":                            install,
+		"/usr/share/man/man1/dbus-daemon.1":               install,
+		"/usr/bin/dbus-late-named":                        install.Add(30 * 24 * time.Hour), // named: its age does not matter
+		"/usr/share/dbus-1/session.conf":                  install.Add(-time.Minute),
+		"/usr/share/dbus-1/system.conf":                   install.Add(2 * time.Hour), // the same install
+		"/usr/share/dbus-1/services/org.a11y.Bus.service": install.Add(4 * 24 * time.Hour),
+		"/usr/share/dbus-1/services/blueman.service":      install.Add(27 * 24 * time.Hour),
+		"/usr/bin/at-spi-bus-launcher":                    install.Add(4 * 24 * time.Hour),
+		"/usr/share/doc/dbus-1.16.2/README":               install, // the installed versions
+		"/usr/share/doc/at-spi2-core-2.62.0/README":       install.Add(4 * 24 * time.Hour),
+	}
+	for p, mt := range files {
+		full := filepath.Join(root, p)
+		os.MkdirAll(filepath.Dir(full), 0o755)
+		os.WriteFile(full, []byte(p), 0o644)
+		os.Chtimes(full, mt, mt)
+	}
+	lfs := &blfs.Book{Release: "13.1", Kind: "lfs", Parser: blfs.ParserVersion, Pkgs: map[string]*blfs.Package{
+		"dbus": {ID: "dbus", Name: "D-Bus", Version: "1.16.2", URL: "https://x/dbus-1.16.2.tar.xz",
+			Programs: []string{"dbus-daemon", "dbus-late-named"}, Directories: []string{"/usr/share/dbus-1"}},
+	}}
+	blfsBook := &blfs.Book{Release: "13.1", Parser: blfs.ParserVersion, Pkgs: map[string]*blfs.Package{
+		"at-spi2-core": {ID: "at-spi2-core", Name: "At-Spi2 Core", Version: "2.62.0", URL: "https://y/at-spi2-core-2.62.0.tar.xz",
+			Programs: []string{"at-spi-bus-launcher"}, Paths: []string{"/usr/share/dbus-1/services/org.a11y.Bus.service"}},
+	}}
+	for kind, b := range map[string]*blfs.Book{"lfs": lfs, "blfs": blfsBook} {
+		os.MkdirAll(filepath.Join(e.Root, "cache", kind), 0o755)
+		if err := b.Save(filepath.Join(e.Root, "cache", kind, "index.gob.gz")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rdir := filepath.Join(e.Root, "etc", "recipes")
+	for name, up := range map[string]string{"dbus": "lfs:dbus", "at-spi2-core": "blfs:at-spi2-core"} {
+		ver := map[string]string{"dbus": "1.16.2", "at-spi2-core": "2.62.0"}[name]
+		os.MkdirAll(filepath.Join(rdir, name), 0o755)
+		os.WriteFile(filepath.Join(rdir, name, "recipe.toml"), []byte(`version = "`+ver+`"
+source = "https://x/`+name+`-`+ver+`.tar.xz"
+sha256 = "`+strings.Repeat("0", 64)+`"
+target = "system"
+upstream = "`+up+`"
+verified = "test"
+`), 0o644)
+	}
+	os.MkdirAll(filepath.Join(root, "var/lib"), 0o755)
+	before := treeOf(t, root)
+
+	out := e.run("sys", "adopt", "--from", "book", "-n", "-v", "dbus")
+	mustContain(t, out, "left out, installed later than its files: /usr/share/dbus-1/services/blueman.service")
+	mustContain(t, out, "2 paths below its directories installed later than its files (other software's), left out")
+	out = e.run("sys", "adopt", "--from", "book", "dbus", "at-spi2-core")
+	mustContain(t, out, "adopted 2 of 2")
+	if d := treeOf(t, root); d != before {
+		t.Fatalf("adopting changed the system:\nbefore:\n%s\nafter:\n%s", before, d)
+	}
+	dbus := e.run("sys", "files", "dbus")
+	for _, want := range []string{"/usr/bin/dbus-daemon", "/usr/bin/dbus-late-named", "/usr/share/dbus-1/session.conf", "/usr/share/dbus-1/system.conf"} {
+		mustContain(t, dbus, want)
+	}
+	mustLack(t, dbus, "blueman.service")
+	mustLack(t, dbus, "org.a11y.Bus.service")
+	mustContain(t, e.run("sys", "files", "at-spi2-core"), "/usr/share/dbus-1/services/org.a11y.Bus.service")
+	mustContain(t, e.run("sys", "unowned", "/usr/share/dbus-1"), "blueman.service")
+}
