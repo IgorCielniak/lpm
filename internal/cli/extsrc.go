@@ -565,7 +565,7 @@ func (a *App) installAppImageApp(name string) error {
 
 // installAppImageRelease installs the newest AppImage of a GitHub release.
 func (a *App) installAppImageRelease(key string, ref *forge.Ref, desc string) error {
-	rel, err := a.forgeClient().LatestRelease(a.Ctx, ref, "")
+	rel, err := a.ForgeClient().LatestRelease(a.Ctx, ref, "")
 	if err != nil {
 		return err
 	}
@@ -746,7 +746,7 @@ func (a *App) upgradeAppImage(pr *db.Program, dry bool) {
 		ui.Info("%s: installed from a file; nothing to check", pr.Key)
 		return
 	}
-	rel, err := a.forgeClient().LatestRelease(a.Ctx, ref, "")
+	rel, err := a.ForgeClient().LatestRelease(a.Ctx, ref, "")
 	if err != nil || rel == nil {
 		a.Env.Logf("%s: %v", pr.Key, err)
 		return

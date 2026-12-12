@@ -1,4 +1,4 @@
-package cli
+package hostcmd
 
 import (
 	"errors"
@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/IgorCielniak/lpm/internal/build"
+	"github.com/IgorCielniak/lpm/internal/cli"
 	"github.com/IgorCielniak/lpm/internal/fetch"
 	"github.com/IgorCielniak/lpm/internal/forge"
 	"github.com/IgorCielniak/lpm/internal/fsx"
@@ -22,7 +23,7 @@ import (
 // that lpm build recipe:NAME rebuilds it after the source tree is gone.
 
 func init() {
-	register(&command{Name: "recipes", Dry: readOnly, DrySub: map[string]dryMode{"bump": dryRun, "new": dryRun, "audit": dryRun}, Args: "[list] | show NAME | check [NAME...] | bump NAME [VERSION] [--unverified] [-n] | new NAME URL | audit [NAME...] [--apply]",
+	cli.Register(&cli.Command{Name: "recipes", Dry: cli.ReadOnly, DrySub: map[string]cli.DryMode{"bump": cli.DryRun, "new": cli.DryRun, "audit": cli.DryRun}, Args: "[list] | show NAME | check [NAME...] | bump NAME [VERSION] [--unverified] [-n] | new NAME URL | audit [NAME...] [--apply]",
 		Help: "Machine recipes: how this machine builds a package, kept for rebuilding it later\n\n" +
 			"A recipe lives in <config>/recipes/NAME (/etc/lpm/recipes/NAME for root): recipe.toml\n" +
 			"says where the source comes from (an archive with its sha256 and an optional local\n" +
@@ -89,10 +90,10 @@ func init() {
 			"                        and is checked with sqv: a key with another fingerprint fails\n" +
 			"Without checksums or signature, bump refuses unless --unverified (you checked the\n" +
 			"download yourself). On any failure the download is deleted and the recipe is kept.",
-		Run: cmdRecipes})
+		Run: func(c *cli.App) error { return cmdRecipes(app{c}) }})
 }
 
-func (a *App) recipeRoot() string { return filepath.Join(a.Cfg.Paths.Config, "recipes") }
+func (a app) recipeRoot() string { return filepath.Join(a.Cfg.Paths.Config, "recipes") }
 
 // systemRecipeRoot is where the machine's recipes are (root's recipeRoot).
 // LPM_SYSTEM_RECIPES overrides it (tests); with LPM_ROOT there is none.
@@ -108,7 +109,7 @@ func systemRecipeRoot() string {
 
 // recipeRoots are the directories recipes are read from, first match wins:
 // your own, then (when that is not the same directory) the machine's.
-func (a *App) recipeRoots() []string {
+func (a app) recipeRoots() []string {
 	own, sys := a.recipeRoot(), systemRecipeRoot()
 	if sys == "" || filepath.Clean(sys) == filepath.Clean(own) {
 		return []string{own}
@@ -117,7 +118,7 @@ func (a *App) recipeRoots() []string {
 }
 
 // findRecipe loads recipe name from the first root that has it.
-func (a *App) findRecipe(name string) (*recipe.Recipe, error) {
+func (a app) findRecipe(name string) (*recipe.Recipe, error) {
 	roots := a.recipeRoots()
 	for _, root := range roots {
 		if _, err := os.Stat(filepath.Join(root, name, "recipe.toml")); err == nil {
@@ -132,7 +133,7 @@ func (a *App) findRecipe(name string) (*recipe.Recipe, error) {
 
 // listRecipes lists the recipes of all roots; a name in an earlier root hides
 // the same name in a later one.
-func (a *App) listRecipes() ([]*recipe.Recipe, []error) {
+func (a app) listRecipes() ([]*recipe.Recipe, []error) {
 	var out []*recipe.Recipe
 	var errs []error
 	seen := map[string]bool{}
@@ -152,7 +153,7 @@ func (a *App) listRecipes() ([]*recipe.Recipe, []error) {
 
 // recipeArchive returns a verified local copy of an archive: the recipe's
 // cache when it matches, else a download checked against sha256.
-func (a *App) recipeArchive(arc recipe.Archive) (string, error) {
+func (a app) recipeArchive(arc recipe.Archive) (string, error) {
 	if arc.Cache != "" {
 		if err := recipe.VerifySHA256(arc.Cache, arc.SHA256); err == nil {
 			return arc.Cache, nil
@@ -177,7 +178,7 @@ func (a *App) recipeArchive(arc recipe.Archive) (string, error) {
 	return dest, nil
 }
 
-func (a *App) loadRecipe(r *forge.Ref) (*recipe.Recipe, error) {
+func (a app) loadRecipe(r *forge.Ref) (*recipe.Recipe, error) {
 	rec, err := a.findRecipe(r.Repo)
 	if err != nil {
 		return nil, err
@@ -190,7 +191,7 @@ func (a *App) loadRecipe(r *forge.Ref) (*recipe.Recipe, error) {
 }
 
 // recipeSources assembles the source tree of a recipe in srcDir.
-func (a *App) recipeSources(r *forge.Ref, work, srcDir string) error {
+func (a app) recipeSources(r *forge.Ref, work, srcDir string) error {
 	rec, err := a.loadRecipe(r)
 	if err != nil {
 		return err
@@ -207,20 +208,20 @@ func (a *App) recipeSources(r *forge.Ref, work, srcDir string) error {
 				return fmt.Errorf("git %s: %v", strings.Join(args, " "), err)
 			}
 		}
-		a.verifiedHow = "git commit " + rec.Commit + " (pinned in the recipe) from " + rec.Git
+		verifiedHow = "git commit " + rec.Commit + " (pinned in the recipe) from " + rec.Git
 	} else {
 		file, err := a.recipeArchive(rec.Archive)
 		if err != nil {
 			return err
 		}
-		a.verifiedHow = "sha256 " + rec.Archive.SHA256 + " pinned in the recipe"
+		verifiedHow = "sha256 " + rec.Archive.SHA256 + " pinned in the recipe"
 		if len(rec.Extra) > 0 {
-			a.verifiedHow += fmt.Sprintf(" (and %d extra archive(s) by theirs)", len(rec.Extra))
+			verifiedHow += fmt.Sprintf(" (and %d extra archive(s) by theirs)", len(rec.Extra))
 		}
 		if rec.Verified != "" {
-			a.verifiedHow += "; that release: " + rec.Verified
+			verifiedHow += "; that release: " + rec.Verified
 		}
-		if err := unpackAsset(file, filepath.Base(file), srcDir, rec.Name); err != nil {
+		if err := cli.UnpackAsset(file, filepath.Base(file), srcDir, rec.Name); err != nil {
 			return err
 		}
 	}
@@ -229,7 +230,7 @@ func (a *App) recipeSources(r *forge.Ref, work, srcDir string) error {
 		if err != nil {
 			return err
 		}
-		if err := unpackAsset(file, filepath.Base(file), filepath.Join(work, x.Name), x.Name); err != nil {
+		if err := cli.UnpackAsset(file, filepath.Base(file), filepath.Join(work, x.Name), x.Name); err != nil {
 			return err
 		}
 	}
@@ -264,7 +265,7 @@ func (a *App) recipeSources(r *forge.Ref, work, srcDir string) error {
 	return nil
 }
 
-func cmdRecipes(a *App) error {
+func cmdRecipes(a app) error {
 	sub, args := "list", []string(nil)
 	if len(a.Opts.Pos) > 0 {
 		sub, args = a.Opts.Pos[0], a.Opts.Pos[1:]
@@ -367,7 +368,7 @@ func cmdRecipes(a *App) error {
 			}
 		}
 		if bad > 0 {
-			return &ExitError{Code: 1}
+			return &cli.ExitError{Code: 1}
 		}
 		return nil
 	}

@@ -1,4 +1,4 @@
-package cli
+package hostcmd
 
 import (
 	"cmp"
@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/IgorCielniak/lpm/internal/cli"
 	"github.com/IgorCielniak/lpm/internal/fetch"
 	"github.com/IgorCielniak/lpm/internal/recipe"
 	"github.com/IgorCielniak/lpm/internal/ui"
@@ -29,7 +30,7 @@ import (
 // recipe its checksums (and a release source when the URL has none).
 
 func init() {
-	valueFlags["version"] = true // lpm recipes new --version V (and self-update --version TAG)
+	cli.RegisterValueFlags("version") // lpm recipes new --version V (and self-update --version TAG)
 }
 
 // distroMatch is a distribution that lists a file.
@@ -53,7 +54,7 @@ var gentooHitRE = regexp.MustCompile(`href="/packages/([a-z0-9][a-z0-9+_.-]*/[A-
 // candidates are packages that list other releases of the file (same name
 // before the version) but not this one: unconfirmed, a new release would be
 // checked against them.
-func (a *App) findDistroMatches(names []string, file, fileName string) (out, candidates []distroMatch) {
+func (a app) findDistroMatches(names []string, file, fileName string) (out, candidates []distroMatch) {
 	stem := ""
 	if m := archiveVersionRE.FindStringSubmatch(fileName); m != nil {
 		stem = strings.ToLower(m[1])
@@ -158,7 +159,7 @@ func versionFromFile(base string) string {
 }
 
 // recipeNew writes a recipe for an archive (lpm recipes new NAME URL).
-func (a *App) recipeNew(args []string) error {
+func (a app) recipeNew(args []string) error {
 	if len(args) != 2 {
 		return errors.New("usage: lpm recipes new NAME URL [--version V] [--unverified] [-n]")
 	}
@@ -178,7 +179,7 @@ func (a *App) recipeNew(args []string) error {
 	if ver == "" {
 		return fmt.Errorf("no version in %s: give it with --version", base)
 	}
-	dry := a.dry()
+	dry := a.Dry()
 	cache := filepath.Join(a.Cfg.Paths.Cache, "recipes", name, base)
 	if err := os.MkdirAll(filepath.Dir(cache), 0o755); err != nil {
 		return err
@@ -274,12 +275,12 @@ func checkRecipeName(n string) error {
 // recipeAudit reports archive recipes that cannot be upgraded automatically
 // (no verification, no release source) and what the distributions offer
 // for them; with --apply it adds the lines (lpm recipes audit).
-func (a *App) recipeAudit(names []string) error {
+func (a app) recipeAudit(names []string) error {
 	recs, errs := a.listRecipes()
 	for _, e := range errs {
 		ui.Error("%v", e)
 	}
-	dry := a.dry()
+	dry := a.Dry()
 	apply := a.Opts.Bool("apply") && !dry
 	fine, fixable, open := 0, 0, 0
 	for _, rec := range recs {
@@ -358,7 +359,7 @@ func (a *App) recipeAudit(names []string) error {
 	}
 	ui.Info("%d recipe(s) ready for verified upgrades; %d %s; %d need a hand", fine, fixable, verb, open)
 	if open > 0 || (fixable > 0 && !apply) {
-		return &ExitError{Code: 1}
+		return &cli.ExitError{Code: 1}
 	}
 	return nil
 }

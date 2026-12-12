@@ -25,7 +25,7 @@ func (a *App) Snapshots() *sysnap.Manager {
 }
 
 // optLayout is the /opt layout with lpm's snapshot hook.
-func (a *App) optLayout() *optstore.Layout {
+func (a *App) OptLayout() *optstore.Layout {
 	l := optstore.Default()
 	if os.Getenv("LPM_OPT_ROOT") == "" {
 		l.Hooks.Snapshot = func(reason string) string { return a.Snapshots().Before(reason) }

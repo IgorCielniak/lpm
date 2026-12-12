@@ -140,11 +140,11 @@ func cmdDedupe(a *App) error {
 		saved += int64(n) * g[0].size
 	}
 	if files == 0 {
-		ui.Info("no duplicate files (of at least %s) in %s", fetch.HumanSize(minSize), nOf(len(stores), "store"))
+		ui.Info("no duplicate files (of at least %s) in %s", fetch.HumanSize(minSize), ui.NOf(len(stores), "store"))
 		return nil
 	}
 	if dry {
-		ui.Info("%s in %s could be shared, saving %s", nOf(files, "file"), nOf(len(groups), "group"), fetch.HumanSize(saved))
+		ui.Info("%s in %s could be shared, saving %s", ui.NOf(files, "file"), ui.NOf(len(groups), "group"), fetch.HumanSize(saved))
 		return nil
 	}
 	d := &deduper{noHardlinks: a.Opts.Bool("no-hardlinks"), noReflink: map[uint64]bool{}}
@@ -155,7 +155,7 @@ func cmdDedupe(a *App) error {
 	case d.reflinked+d.linked == 0:
 		ui.Info("nothing shared: this filesystem has no reflinks (--no-hardlinks)")
 	default:
-		ui.Info("shared %s, saving %s (%d reflinked, %d hard-linked)", nOf(d.reflinked+d.linked, "file"),
+		ui.Info("shared %s, saving %s (%d reflinked, %d hard-linked)", ui.NOf(d.reflinked+d.linked, "file"),
 			fetch.HumanSize(d.saved), d.reflinked, d.linked)
 	}
 	for _, e := range d.errs {

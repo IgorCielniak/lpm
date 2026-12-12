@@ -1,4 +1,4 @@
-package cli
+package hostcmd
 
 // lpm recipes bump: point an archive recipe at a new upstream release, after
 // checking the download against the recipe's signed checksum list.
@@ -40,7 +40,7 @@ var keyServer = func() string {
 }()
 
 // recipeBump implements lpm recipes bump NAME [VERSION].
-func (a *App) recipeBump(args []string) error {
+func (a app) recipeBump(args []string) error {
 	if len(args) < 1 || len(args) > 2 {
 		return errors.New("usage: lpm recipes bump NAME [VERSION] [--unverified] [-n]")
 	}
@@ -91,7 +91,7 @@ func (a *App) recipeBump(args []string) error {
 	default:
 		fmt.Printf("  check   none configured (needs --unverified)\n")
 	}
-	if a.dry() {
+	if a.Dry() {
 		return nil
 	}
 	if _, err := a.applyBump(rec, next); err != nil {
@@ -104,7 +104,7 @@ func (a *App) recipeBump(args []string) error {
 // bumpTargets derives the new source URL and the file to save it to: the
 // release (the version without a local suffix) is replaced in the source URL
 // and in the cache file name.
-func (a *App) bumpTargets(rec *recipe.Recipe, next string) (newURL, dest string) {
+func (a app) bumpTargets(rec *recipe.Recipe, next string) (newURL, dest string) {
 	rel, _ := rec.SourceVersion()
 	newURL = strings.ReplaceAll(rec.Archive.URL, rel, next)
 	dest = rec.Archive.Cache
@@ -124,7 +124,7 @@ func (a *App) bumpTargets(rec *recipe.Recipe, next string) (newURL, dest string)
 // file stays as recipe.toml.prev). It returns what was verified. On failure
 // nothing changes and the download is deleted. next is the upstream release;
 // a local suffix of the version (1.6.12-bt) is kept (1.6.13-bt).
-func (a *App) applyBump(rec *recipe.Recipe, next string) (string, error) {
+func (a app) applyBump(rec *recipe.Recipe, next string) (string, error) {
 	rel, local := rec.SourceVersion()
 	if !strings.Contains(rec.Archive.URL, rel) {
 		return "", fmt.Errorf("%s: the source URL does not contain the version %s", rec.Name, rec.Version)
@@ -175,7 +175,7 @@ func checkWritable(p string) error {
 // verifyRelease checks the downloaded file as the recipe says: a detached
 // OpenPGP signature by signing_key (over the checksum list, or over the file),
 // and its hash in the checksum list. It returns what was checked.
-func (a *App) verifyRelease(rec *recipe.Recipe, version, srcURL, file string) (string, error) {
+func (a app) verifyRelease(rec *recipe.Recipe, version, srcURL, file string) (string, error) {
 	if rec.Checksums == "" && rec.Signature == "" {
 		if a.Opts.Bool("unverified") {
 			ui.Warn("%s: the download is not verified (--unverified)", rec.Name)
@@ -247,7 +247,7 @@ func (a *App) verifyRelease(rec *recipe.Recipe, version, srcURL, file string) (s
 // the key with fingerprint fpr. The key comes from the keyserver by that
 // fingerprint (cached); a fingerprint is a hash of the key, so a wrong key
 // cannot pass.
-func (a *App) checkSignature(fpr, sig, file string) error {
+func (a app) checkSignature(fpr, sig, file string) error {
 	sqv, err := exec.LookPath("sqv")
 	if err != nil {
 		return errors.New("checking OpenPGP signatures needs sqv (Sequoia's verifier) on PATH")
@@ -375,7 +375,7 @@ type gentooDist struct {
 
 // gentooManifest fetches the Manifest of a Gentoo package (CATEGORY/PACKAGE);
 // gitweb answers with short-lived errors now and then, so it is retried.
-func (a *App) gentooManifest(atom string) ([]gentooDist, error) {
+func (a app) gentooManifest(atom string) ([]gentooDist, error) {
 	gentooMu.Lock()
 	if d, ok := gentooManifests[atom]; ok {
 		gentooMu.Unlock()

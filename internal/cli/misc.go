@@ -118,7 +118,7 @@ func cmdList(a *App) error {
 			rows = append(rows, listRow{"program", k, a.Global.Programs[k].Version, true})
 		}
 		if a.Native().LFS && !a.Opts.Bool("native") {
-			if pkgs, err := a.optLayout().List(); err == nil {
+			if pkgs, err := a.OptLayout().List(); err == nil {
 				for _, p := range pkgs {
 					switch {
 					case p.Script:

@@ -69,14 +69,26 @@ func cmdRemove(a *App) error {
 	}
 	byStore := map[string][]string{}
 	stores := map[string]*store.Store{}
-	var natives, opts []string
-	for _, arg := range a.Opts.Pos {
-		if strings.HasPrefix(arg, "opt:") {
-			n, ok := a.optPackage(arg)
-			if !ok {
-				return fmt.Errorf("%s is not in /opt", arg)
+	var natives []string
+	hosts := map[*HostPackages][]string{} // host packages (/opt on LFS …) to remove
+	removeHost := func() error {
+		for i := range hostPackages {
+			h := &hostPackages[i]
+			if names := hosts[h]; len(names) > 0 {
+				if err := h.Remove(a, names); err != nil {
+					return err
+				}
 			}
-			opts = append(opts, n)
+		}
+		return nil
+	}
+	for _, arg := range a.Opts.Pos {
+		if pre, _, ok := strings.Cut(arg, ":"); ok && a.isHostPrefix(pre) {
+			h, n, ok := a.hostPackage(arg)
+			if !ok {
+				return fmt.Errorf("%s is not installed", arg)
+			}
+			hosts[h] = append(hosts[h], n)
 			continue
 		}
 		if kind, name, _, ok := lang.Parse(arg); ok {
@@ -119,8 +131,8 @@ func cmdRemove(a *App) error {
 			return err
 		}
 		if st == nil {
-			if n, ok := a.optPackage(arg); ok { // Linux From Scratch: /opt is the system's package layout
-				opts = append(opts, n)
+			if h, n, ok := a.hostPackage(arg); ok { // Linux From Scratch: /opt is the system's package layout
+				hosts[h] = append(hosts[h], n)
 				continue
 			}
 			if rec := a.Global.Native[sp.Name]; rec != nil {
@@ -150,8 +162,8 @@ func cmdRemove(a *App) error {
 		// never auto-remove base packages unless the store becomes empty
 		txs = append(txs, rmtx{st, plan})
 	}
-	if len(txs) == 0 && len(natives) == 0 && len(opts) > 0 {
-		return a.removeOpt(opts) // shows the plan and asks itself
+	if len(txs) == 0 && len(natives) == 0 && len(hosts) > 0 {
+		return removeHost() // shows the plan and asks itself
 	}
 	sort.Slice(txs, func(i, j int) bool { return txs[i].st.Src.Name < txs[j].st.Src.Name })
 	if !ui.Quiet {
@@ -210,10 +222,7 @@ func cmdRemove(a *App) error {
 			return err
 		}
 	}
-	if len(opts) > 0 {
-		return a.removeOpt(opts)
-	}
-	return nil
+	return removeHost()
 }
 
 func onlyBase(st *store.Store) bool {
@@ -331,7 +340,7 @@ func cmdUpgrade(a *App) error {
 	// package in /opt on LFS) concerns only /opt builds, not package sources
 	optOnly := len(a.Opts.Pos) > 0
 	for _, n := range a.Opts.Pos {
-		if _, ok := a.optPackage(n); !ok {
+		if _, _, ok := a.hostPackage(n); !ok {
 			optOnly = false
 		}
 	}

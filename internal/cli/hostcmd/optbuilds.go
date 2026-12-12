@@ -1,4 +1,4 @@
-package cli
+package hostcmd
 
 import (
 	"bufio"
@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/IgorCielniak/lpm/internal/cli"
 	"github.com/IgorCielniak/lpm/internal/forge"
 	"github.com/IgorCielniak/lpm/internal/optstore"
 	"github.com/IgorCielniak/lpm/internal/ui"
@@ -97,9 +98,9 @@ func optBuilds(l *optstore.Layout) []optBuild {
 // upgradeOptBuilds reports (or with rebuild, builds) newer upstream versions
 // of lpm's /opt builds. Like other builds, a build follows the latest release
 // when it was built from one, else its branch.
-func (a *App) upgradeOptBuilds(rebuild bool) {
-	c := a.forgeClient()
-	for _, b := range a.orderBuilds(optBuilds(a.optLayout())) {
+func (a app) upgradeOptBuilds(rebuild bool) {
+	c := a.ForgeClient()
+	for _, b := range a.orderBuilds(optBuilds(a.OptLayout())) {
 		if only := a.Opts.Pos; len(only) > 0 && !slices.Contains(only, b.Name) && !slices.Contains(only, "opt:"+b.Name) {
 			continue
 		}
@@ -141,7 +142,7 @@ func (a *App) upgradeOptBuilds(rebuild bool) {
 					continue
 				}
 				a.Opts.Bools["native"], a.Opts.Bools["build"] = true, true
-				if err := a.installForge(&probe); err != nil {
+				if err := a.InstallForge(&probe); err != nil {
 					ui.Error("%s: %v", b.Name, err)
 				}
 			}
@@ -175,7 +176,7 @@ func (a *App) upgradeOptBuilds(rebuild bool) {
 		}
 		a.Opts.Bools["native"] = true
 		a.Opts.Bools["build"] = true
-		if err := a.installForge(r); err != nil {
+		if err := a.InstallForge(r); err != nil {
 			ui.Error("%s: %v", b.Name, err)
 			continue
 		}
@@ -185,8 +186,8 @@ func (a *App) upgradeOptBuilds(rebuild bool) {
 }
 
 // removeOpt removes whole packages from /opt after a confirmation.
-func (a *App) removeOpt(names []string) error {
-	l := a.optLayout()
+func (a app) removeOpt(names []string) error {
+	l := a.OptLayout()
 	if os.Geteuid() != 0 && os.Getenv("LPM_OPT_ROOT") == "" {
 		return errors.New("removing from /opt needs root (sudo lpm remove …)")
 	}
@@ -208,13 +209,13 @@ func (a *App) removeOpt(names []string) error {
 	for _, n := range names {
 		fmt.Printf("  %s %s\n", ui.Red("remove"), filepath.Join(l.Opt, n))
 	}
-	if a.dry() || !ui.Confirm("Proceed?") {
+	if a.Dry() || !ui.Confirm("Proceed?") {
 		return nil
 	}
 	for _, n := range names {
 		res, err := l.Remove(n, "")
 		if res != nil {
-			ShowSnapshot(res.Snapshot)
+			cli.ShowSnapshot(res.Snapshot)
 		}
 		if err != nil {
 			return fmt.Errorf("%s: %w", n, err)
@@ -226,7 +227,7 @@ func (a *App) removeOpt(names []string) error {
 
 // optPackage reports whether arg names a package in /opt on an LFS system
 // ("opt:NAME", or a bare NAME no store has).
-func (a *App) optPackage(arg string) (string, bool) {
+func (a app) optPackage(arg string) (string, bool) {
 	if !a.Native().LFS && !strings.HasPrefix(arg, "opt:") {
 		return "", false
 	}
@@ -234,7 +235,7 @@ func (a *App) optPackage(arg string) (string, bool) {
 	if !optstore.ValidName(n) {
 		return "", false
 	}
-	if fi, err := os.Stat(filepath.Join(a.optLayout().Opt, n)); err == nil && fi.IsDir() {
+	if fi, err := os.Stat(filepath.Join(a.OptLayout().Opt, n)); err == nil && fi.IsDir() {
 		return n, true
 	}
 	return "", false
@@ -243,7 +244,7 @@ func (a *App) optPackage(arg string) (string, bool) {
 // orderBuilds puts recipe builds after the recipes they depend on (recipe
 // depends = [...]), keeping the order otherwise: a library is upgraded before
 // the programs that need its new version (mpv 0.42 needs libplacebo 7.387).
-func (a *App) orderBuilds(builds []optBuild) []optBuild {
+func (a app) orderBuilds(builds []optBuild) []optBuild {
 	deps := map[string][]string{}
 	index := map[string]int{}
 	for i, b := range builds {
@@ -283,14 +284,14 @@ func (a *App) orderBuilds(builds []optBuild) []optBuild {
 // rebuildBroken rebuilds, at the same version, the recipe builds that lost a
 // library they need through an upgrade (warnMissingLibs found them), so they
 // link against the new one. Builds not from a recipe are only reported.
-func (a *App) rebuildBroken(after string) {
-	broken := a.brokenByInstall
-	a.brokenByInstall = nil
+func (a app) rebuildBroken(after string) {
+	broken := brokenByInstall
+	brokenByInstall = nil
 	if len(broken) == 0 {
 		return
 	}
 	builds := map[string]optBuild{}
-	for _, b := range optBuilds(a.optLayout()) {
+	for _, b := range optBuilds(a.OptLayout()) {
 		builds[b.Name] = b
 	}
 	for _, name := range broken {
@@ -302,7 +303,7 @@ func (a *App) rebuildBroken(after string) {
 		}
 		ui.Info("%s: rebuilding %s against the new libraries of %s", name, b.Version, after)
 		a.Opts.Bools["native"], a.Opts.Bools["build"], a.Opts.Bools["rebuild"] = true, true, true
-		err := a.installForge(r)
+		err := a.InstallForge(r)
 		a.Opts.Bools["rebuild"] = false
 		if err != nil {
 			ui.Error("%s: %v", name, err)
@@ -311,14 +312,14 @@ func (a *App) rebuildBroken(after string) {
 }
 
 func init() {
-	RegisterDoctorCheck(DoctorCheck{Name: "opt", Order: 10, Run: func(a *App) {
+	cli.RegisterDoctorCheck(cli.DoctorCheck{Name: "opt", Order: 10, Run: func(a *cli.App) {
 		if a.Native().LFS {
 			doctorOpt()
 		}
 	}})
-	RegisterUpgradeStep(UpgradeStep{Name: "opt builds", Order: 10, Run: func(a *App) {
+	cli.RegisterUpgradeStep(cli.UpgradeStep{Name: "opt builds", Order: 10, Run: func(a *cli.App) {
 		if a.Native().LFS {
-			a.upgradeOptBuilds(a.Opts.Bool("builds") && !a.dry())
+			app{a}.upgradeOptBuilds(a.Opts.Bool("builds") && !a.Dry())
 		}
 	}})
 }

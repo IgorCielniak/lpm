@@ -35,17 +35,11 @@ var Version = "0.1.0-dev"
 
 // App holds per-invocation state.
 type App struct {
-	// brokenByInstall: /opt packages whose programs lost a library they need,
-	// as found after the last lpm build --native install (lpm upgrade rebuilds them)
-	brokenByInstall []string
-	// verifiedHow: how the sources of the current lpm build --native were
-	// checked (written to its BUILD-INFO)
-	verifiedHow string
-	Cfg         *config.Config
-	Env         *backend.Env
-	Ctx         context.Context
-	Global      *db.Global
-	Opts        *Flags
+	Cfg    *config.Config
+	Env    *backend.Env
+	Ctx    context.Context
+	Global *db.Global
+	Opts   *Flags
 
 	nativeOnce sync.Once
 	nativeDet  *native.Detection
@@ -344,7 +338,7 @@ func Main(args []string) int {
 	}
 	defer app.close()
 	if c.Lock {
-		if _, err := app.lockState(); err != nil {
+		if _, err := app.LockState(); err != nil {
 			if errors.Is(err, context.Canceled) {
 				ui.Error("interrupted")
 				return 130
@@ -406,7 +400,7 @@ func newApp(fl *Flags) (*App, error) {
 // change state hold it from start to end (command.lock); lpm build --native on
 // LFS holds it only while installing, so builds run side by side. Already held:
 // a no-op. The returned function releases it (if this call took it).
-func (a *App) lockState() (func(), error) {
+func (a *App) LockState() (func(), error) {
 	if a.lock != nil {
 		return func() {}, nil
 	}

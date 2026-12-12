@@ -1,4 +1,4 @@
-package cli
+package hostcmd
 
 import (
 	"errors"
@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/IgorCielniak/lpm/internal/arch"
+	"github.com/IgorCielniak/lpm/internal/cli"
 	"github.com/IgorCielniak/lpm/internal/fetch"
 	"github.com/IgorCielniak/lpm/internal/forge"
 	"github.com/IgorCielniak/lpm/internal/fsx"
@@ -23,7 +24,7 @@ import (
 // distfiles its signed Manifests list, with Gentoo's patches.
 
 func init() {
-	register(&command{Name: "gentoo", Dry: readOnly, DrySub: map[string]dryMode{"sync": dryRefused}, Args: "sync | search TERM... | info [CAT/]PN",
+	cli.Register(&cli.Command{Name: "gentoo", Dry: cli.ReadOnly, DrySub: map[string]cli.DryMode{"sync": cli.DryRefused}, Args: "sync | search TERM... | info [CAT/]PN",
 		Help: "Gentoo's ebuild repository as a source of build recipes\n\n" +
 			"  sync           fetch Gentoo's daily repository snapshot (about 50 MB), check its\n" +
 			"                 signature (Gentoo's ebuild repository signing key) and index it\n" +
@@ -36,12 +37,12 @@ func init() {
 			"the first archive and applies the patches the ebuild lists in files/ (--no-patches skips\n" +
 			"them). USE flags, configure options and other ebuild logic are not evaluated: the build\n" +
 			"uses lpm's detection (an override file sets options). The first use syncs.",
-		Run: cmdGentoo})
+		Run: func(c *cli.App) error { return cmdGentoo(app{c}) }})
 }
 
-func (a *App) gentooDir() string { return filepath.Join(a.Cfg.Paths.Cache, "gentoo") }
+func (a app) gentooDir() string { return filepath.Join(a.Cfg.Paths.Cache, "gentoo") }
 
-func (a *App) gentooArch() (string, error) {
+func (a app) gentooArch() (string, error) {
 	k := arch.For(arch.Gentoo, arch.Host())
 	if k == "" {
 		return "", fmt.Errorf("no Gentoo keyword for %s", arch.Host())
@@ -49,10 +50,10 @@ func (a *App) gentooArch() (string, error) {
 	return k, nil
 }
 
-func (a *App) gentooTarball() string { return filepath.Join(a.gentooDir(), "gentoo-latest.tar.xz") }
+func (a app) gentooTarball() string { return filepath.Join(a.gentooDir(), "gentoo-latest.tar.xz") }
 
 // gentooVerify checks the snapshot's signature.
-func (a *App) gentooVerify() error {
+func (a app) gentooVerify() error {
 	sig, err := os.ReadFile(a.gentooTarball() + ".gpgsig")
 	if err != nil {
 		return err
@@ -73,7 +74,7 @@ func (a *App) gentooVerify() error {
 }
 
 // gentooSync fetches, verifies and indexes the snapshot.
-func (a *App) gentooSync() (*gentoorepo.Index, error) {
+func (a app) gentooSync() (*gentoorepo.Index, error) {
 	dir := a.gentooDir()
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, err
@@ -111,7 +112,7 @@ func (a *App) gentooSync() (*gentoorepo.Index, error) {
 }
 
 // gentooIndex loads the index, syncing first when there is none.
-func (a *App) gentooIndex() (*gentoorepo.Index, error) {
+func (a app) gentooIndex() (*gentoorepo.Index, error) {
 	idx := filepath.Join(a.gentooDir(), "index.gob.gz")
 	fi, err := os.Stat(idx)
 	if err != nil {
@@ -129,7 +130,7 @@ func (a *App) gentooIndex() (*gentoorepo.Index, error) {
 
 // gentooResolve picks the package and version a gentoo: spec means and
 // completes the reference (category, version).
-func (a *App) gentooResolve(r *forge.Ref) (*gentoorepo.Index, *gentoorepo.Package, *gentoorepo.Ebuild, error) {
+func (a app) gentooResolve(r *forge.Ref) (*gentoorepo.Index, *gentoorepo.Package, *gentoorepo.Ebuild, error) {
 	ix, err := a.gentooIndex()
 	if err != nil {
 		return nil, nil, nil, err
@@ -157,7 +158,7 @@ func (a *App) gentooResolve(r *forge.Ref) (*gentoorepo.Index, *gentoorepo.Packag
 // gentooSources puts a Gentoo package's source tree into srcDir: distfiles
 // verified against the Manifest, the first archive unpacked, Gentoo's
 // patches applied. Further distfiles are left in work/distfiles.
-func (a *App) gentooSources(r *forge.Ref, work, srcDir string) error {
+func (a app) gentooSources(r *forge.Ref, work, srcDir string) error {
 	ix, p, e, err := a.gentooResolve(r)
 	if err != nil {
 		return err
@@ -190,7 +191,7 @@ func (a *App) gentooSources(r *forge.Ref, work, srcDir string) error {
 		}
 		lower := strings.ToLower(s.Name)
 		if !unpacked && (strings.Contains(lower, ".tar") || strings.HasSuffix(lower, ".tgz") || strings.HasSuffix(lower, ".zip")) {
-			if err := unpackAsset(dest, s.Name, srcDir, p.PN); err != nil {
+			if err := cli.UnpackAsset(dest, s.Name, srcDir, p.PN); err != nil {
 				return err
 			}
 			unpacked = true
@@ -246,7 +247,7 @@ func (a *App) gentooSources(r *forge.Ref, work, srcDir string) error {
 	return nil
 }
 
-func cmdGentoo(a *App) error {
+func cmdGentoo(a app) error {
 	if len(a.Opts.Pos) == 0 {
 		return errors.New("usage: lpm gentoo sync | search TERM... | info [CAT/]PN")
 	}

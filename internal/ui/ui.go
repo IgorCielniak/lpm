@@ -170,3 +170,11 @@ func Mark(ok bool) string {
 	}
 	return Yellow("!")
 }
+
+// NOf is "1 noun" or "N nouns".
+func NOf(n int, noun string) string {
+	if n == 1 {
+		return "1 " + noun
+	}
+	return fmt.Sprintf("%d %ss", n, noun)
+}

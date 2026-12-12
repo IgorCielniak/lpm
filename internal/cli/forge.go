@@ -25,6 +25,7 @@ import (
 	"github.com/IgorCielniak/lpm/internal/export"
 	"github.com/IgorCielniak/lpm/internal/fetch"
 	"github.com/IgorCielniak/lpm/internal/forge"
+	"github.com/IgorCielniak/lpm/internal/fsx"
 	"github.com/IgorCielniak/lpm/internal/lang"
 	"github.com/IgorCielniak/lpm/internal/pkg"
 	"github.com/IgorCielniak/lpm/internal/runtime"
@@ -114,7 +115,7 @@ to a build; 'lpm build' always builds.`,
 			// on LFS, --native builds take the state lock only to install
 			// (buildOnLFS), so several builds can run at once
 			if !(a.Opts.Bool("native") && a.Native().LFS) {
-				if _, err := a.lockState(); err != nil {
+				if _, err := a.LockState(); err != nil {
 					return err
 				}
 			}
@@ -124,7 +125,7 @@ to a build; 'lpm build' always builds.`,
 	valueFlags["with"] = true
 }
 
-func (a *App) forgeClient() *forge.Client { return &forge.Client{F: a.Env.Fetch} }
+func (a *App) ForgeClient() *forge.Client { return &forge.Client{F: a.Env.Fetch} }
 
 // splitForge separates forge specs from package specs.
 func splitForge(args []string) (forgeArgs, rest []string) {
@@ -147,7 +148,7 @@ func cmdForge(a *App, specs []string) error {
 		if !ok {
 			return fmt.Errorf("%q is not a repository or directory (try github:owner/repo)", s)
 		}
-		if err := a.installForge(r); err != nil {
+		if err := a.InstallForge(r); err != nil {
 			return fmt.Errorf("%s: %w", r.Key(), err)
 		}
 	}
@@ -156,22 +157,15 @@ func cmdForge(a *App, specs []string) error {
 
 // installForge installs one repository: a prebuilt release binary when
 // available (and not --build), else a source build.
-func (a *App) installForge(r *forge.Ref) error {
-	if r.Host == "recipe" {
-		rec, err := a.loadRecipe(r)
+func (a *App) InstallForge(r *forge.Ref) error {
+	if h, ok := sourceHosts[r.Host]; ok { // recipe:, gentoo:
+		desc, err := h.Describe(a, r)
 		if err != nil {
 			return err
 		}
-		return a.buildFromSource(r, &forge.Repo{Description: strings.TrimSpace(strings.SplitN(rec.Notes, "\n", 2)[0])}, nil)
+		return a.buildFromSource(r, &forge.Repo{Description: desc}, nil)
 	}
-	if r.Host == "gentoo" {
-		_, p, _, err := a.gentooResolve(r)
-		if err != nil {
-			return err
-		}
-		return a.buildFromSource(r, &forge.Repo{Description: p.Desc}, nil)
-	}
-	c := a.forgeClient()
+	c := a.ForgeClient()
 	var info *forge.Repo
 	var rel *forge.Release
 	if r.Host == "github" || r.Host == "gitlab" || r.Host == "codeberg" {
@@ -241,7 +235,7 @@ func (a *App) installProgram(r *forge.Ref, info *forge.Repo, rel *forge.Release,
 	}
 	dir := a.programDir(r, rel.Tag)
 	os.RemoveAll(dir + ".tmp")
-	if err := unpackAsset(dl, asset.Name, dir+".tmp", r.Repo); err != nil {
+	if err := UnpackAsset(dl, asset.Name, dir+".tmp", r.Repo); err != nil {
 		return fmt.Errorf("unpacking %s: %w", asset.Name, err)
 	}
 	cmds, warn := findExecutables(dir+".tmp", r.Repo)
@@ -289,9 +283,9 @@ func (a *App) reportExport(res export.Result, what string) {
 	}
 }
 
-// unpackAsset extracts an archive (or places a single binary) into dir,
+// UnpackAsset extracts an archive (or places a single binary) into dir,
 // stripping a single top-level directory.
-func unpackAsset(file, name, dir, repo string) error {
+func UnpackAsset(file, name, dir, repo string) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
@@ -460,9 +454,9 @@ func (a *App) removeProgram(key string) error {
 
 // ---------------------------------------------------------------- source builds
 
-// buildRoot holds the temporary build trees (removed after each build unless
+// BuildRoot holds the temporary build trees (removed after each build unless
 // --keep-build); LPM_BUILD_ROOT moves it (tests).
-var buildRoot = func() string {
+var BuildRoot = func() string {
 	if d := os.Getenv("LPM_BUILD_ROOT"); d != "" {
 		return d
 	}
@@ -470,10 +464,14 @@ var buildRoot = func() string {
 }()
 
 func (a *App) buildFromSource(r *forge.Ref, info *forge.Repo, rel *forge.Release) error {
-	if a.Opts.Bool("native") && a.Native().LFS {
-		return a.buildOnLFS(r, info, rel)
+	if a.Opts.Bool("native") {
+		for _, b := range nativeBuilders { // Linux From Scratch: into /opt
+			if handled, err := b(a, r, info, rel); handled {
+				return err
+			}
+		}
 	}
-	c := a.forgeClient()
+	c := a.ForgeClient()
 	nativeBuild := a.Opts.Bool("native")
 	srcName := a.Opts.Value("in")
 	if srcName == "" {
@@ -527,7 +525,7 @@ func (a *App) buildFromSource(r *forge.Ref, info *forge.Repo, rel *forge.Release
 	}
 	// 1. sources
 	id := strings.NewReplacer("/", "-", ":", "-", "@", "-").Replace(r.Key())
-	work := filepath.Join(buildRoot, id)
+	work := filepath.Join(BuildRoot, id)
 	hostWork := filepath.Join(st.Root, strings.TrimPrefix(work, "/"))
 	srcDir := filepath.Join(hostWork, "src")
 	os.RemoveAll(hostWork)
@@ -544,21 +542,19 @@ func (a *App) buildFromSource(r *forge.Ref, info *forge.Repo, rel *forge.Release
 		}
 	case "git":
 		needGit = true
-	case "gentoo":
-		if err := a.gentooSources(r, work, srcDir); err != nil {
-			return err
-		}
-	case "recipe":
-		if err := a.recipeSources(r, work, srcDir); err != nil {
-			return err
-		}
 	default:
+		if h, ok := sourceHosts[r.Host]; ok { // recipe:, gentoo:
+			if err := h.Fetch(a, r, work, srcDir); err != nil {
+				return err
+			}
+			break
+		}
 		tgz := filepath.Join(a.Cfg.Paths.BuildDir(), id+"-"+strings.ReplaceAll(ref, "/", "_")+".tar.gz")
 		ui.Info("downloading %s %s", r.Key(), ref)
 		if _, err := a.Env.Fetch.Fetch(a.Ctx, []string{r.Tarball(ref)}, tgz, fetch.Opts{Label: r.Key()}); err != nil {
 			return err
 		}
-		if err := unpackAsset(tgz, "src.tar.gz", srcDir, r.Repo); err != nil {
+		if err := UnpackAsset(tgz, "src.tar.gz", srcDir, r.Repo); err != nil {
 			return err
 		}
 		if _, err := os.Stat(filepath.Join(srcDir, ".gitmodules")); err == nil {
@@ -596,7 +592,7 @@ func (a *App) buildFromSource(r *forge.Ref, info *forge.Repo, rel *forge.Release
 	}
 	nativeName := ""
 	if nativeBuild {
-		if nativeName, err = nativePackageName(r, ov); err != nil {
+		if nativeName, err = NativePackageName(r, ov); err != nil {
 			return err
 		}
 		if err := a.checkNativeTarget(nativeName); err != nil {
@@ -672,7 +668,7 @@ func (a *App) buildFromSource(r *forge.Ref, info *forge.Repo, rel *forge.Release
 			code, filepath.Join(hostWork, "src"), userOverride)
 	}
 	hostStage := filepath.Join(hostWork, "stage")
-	if empty(hostStage) {
+	if fsx.NoFiles(hostStage) {
 		return fmt.Errorf("the build installed nothing (tree kept at %s)", filepath.Join(hostWork, "src"))
 	}
 	// 5. install natively, or into the store
@@ -714,18 +710,6 @@ func buildEnv(stage, prefix string) []string {
 }
 
 func sourceSlice(s *config.Source) []*config.Source { return []*config.Source{s} }
-
-func empty(dir string) bool {
-	n := 0
-	filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
-		if err == nil && !d.IsDir() {
-			n++
-			return filepath.SkipAll
-		}
-		return nil
-	})
-	return n == 0
-}
 
 func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 
@@ -842,7 +826,7 @@ func (a *App) pkgConfigFiles(src *config.Source) map[string]string {
 
 // upgradePrograms reinstalls host programs whose latest release changed.
 func (a *App) upgradePrograms() {
-	c := a.forgeClient()
+	c := a.ForgeClient()
 	keys := make([]string, 0, len(a.Global.Programs))
 	for k := range a.Global.Programs {
 		keys = append(keys, k)
@@ -890,7 +874,7 @@ func (a *App) upgradePrograms() {
 
 // upgradeBuilds rebuilds source builds whose upstream moved on.
 func (a *App) upgradeBuilds(st *store.Store, rebuild bool) {
-	c := a.forgeClient()
+	c := a.ForgeClient()
 	for _, n := range st.Names() {
 		inst := st.State.Packages[n]
 		if !inst.IsBuilt() {
@@ -920,7 +904,7 @@ func (a *App) upgradeBuilds(st *store.Store, rebuild bool) {
 			continue
 		}
 		a.Opts.Bools["build"] = true
-		if err := a.installForge(r); err != nil {
+		if err := a.InstallForge(r); err != nil {
 			ui.Error("%s: %v", n, err)
 		}
 	}
@@ -929,7 +913,7 @@ func (a *App) upgradeBuilds(st *store.Store, rebuild bool) {
 // forgeInfo prints repository details, the release asset lpm would use and,
 // for local directories, the detected build.
 func (a *App) forgeInfo(r *forge.Ref) error {
-	c := a.forgeClient()
+	c := a.ForgeClient()
 	row := func(k, v string) {
 		if v != "" {
 			fmt.Printf("%-15s: %s\n", ui.Bold(k), v)
