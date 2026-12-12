@@ -88,9 +88,9 @@ func (a *App) nativeBuildSource() (*config.Source, error) {
 	return src, nil
 }
 
-// nativePackageName is the package name of a native build: the override's
+// NativePackageName is the package name of a native build: the override's
 // package key, else the repository name made valid.
-func nativePackageName(r *forge.Ref, ov *build.Override) (string, error) {
+func NativePackageName(r *forge.Ref, ov *build.Override) (string, error) {
 	if ov != nil && ov.Package != "" {
 		if !debpkg.ValidName(ov.Package) {
 			return "", fmt.Errorf("override: package %q is not a valid package name", ov.Package)
@@ -343,7 +343,7 @@ func worldReadable(p string) bool {
 // upgradeNativeBuilds reports (or, with rebuild, rebuilds) native builds
 // whose upstream has a newer release or commit.
 func (a *App) upgradeNativeBuilds(rebuild bool) {
-	c := a.forgeClient()
+	c := a.ForgeClient()
 	for _, n := range sortedKeys(a.Global.Native) {
 		rec := a.Global.Native[n]
 		if rec.Build == nil {
@@ -374,7 +374,7 @@ func (a *App) upgradeNativeBuilds(rebuild bool) {
 		}
 		a.Opts.Bools["build"] = true
 		a.Opts.Bools["native"] = true
-		if err := a.installForge(r); err != nil {
+		if err := a.InstallForge(r); err != nil {
 			ui.Error("%s: %v", n, err)
 		}
 	}

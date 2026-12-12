@@ -1,4 +1,4 @@
-package cli
+package hostcmd
 
 import (
 	"cmp"
@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/IgorCielniak/lpm/internal/build"
+	"github.com/IgorCielniak/lpm/internal/cli"
 	"github.com/IgorCielniak/lpm/internal/db"
 	"github.com/IgorCielniak/lpm/internal/fetch"
 	"github.com/IgorCielniak/lpm/internal/forge"
@@ -164,7 +165,7 @@ func strayFiles(stage, prefix string) ([]string, error) {
 	allowed := []string{prefix + "/", "/etc/", "/var/"}
 	// not system files: temporary and runtime directories, and the build tree
 	// itself (steps that add $DESTDIR to a path that already has it)
-	denied := []string{"/var/tmp/", "/var/run/", "/var/lock/", strings.TrimSuffix(buildRoot, "/") + "/"}
+	denied := []string{"/var/tmp/", "/var/run/", "/var/lock/", strings.TrimSuffix(cli.BuildRoot, "/") + "/"}
 	err := filepath.WalkDir(stage, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -300,9 +301,9 @@ func installSystemFiles(stage string) (installed, kept []string, err error) {
 	return
 }
 
-func (a *App) buildOnLFS(r *forge.Ref, info *forge.Repo, rel *forge.Release) error {
-	c := a.forgeClient()
-	dry := a.dry()
+func (a app) buildOnLFS(r *forge.Ref, info *forge.Repo, rel *forge.Release) error {
+	c := a.ForgeClient()
+	dry := a.Dry()
 	if !dry && os.Geteuid() != 0 && os.Getenv("LPM_OPT_ROOT") == "" { // LPM_OPT_ROOT: a private /opt (tests)
 		return errors.New("lpm build --native installs into /opt on Linux From Scratch: run it as root (sudo lpm build --native …); the build itself runs as you")
 	}
@@ -340,7 +341,7 @@ func (a *App) buildOnLFS(r *forge.Ref, info *forge.Repo, rel *forge.Release) err
 		}
 		defer l.Release()
 	}
-	work := filepath.Join(buildRoot, id)
+	work := filepath.Join(cli.BuildRoot, id)
 	if dry {
 		// the sources are unpacked to show the build system; a dry run leaves
 		// no build tree (and no build root) behind
@@ -361,10 +362,10 @@ func (a *App) buildOnLFS(r *forge.Ref, info *forge.Repo, rel *forge.Release) err
 		}
 	}
 	needGit := false
-	a.verifiedHow = ""
+	verifiedHow = ""
 	switch r.Host {
 	case "dir":
-		a.verifiedHow = "a local directory (" + r.URL + "), not verified"
+		verifiedHow = "a local directory (" + r.URL + "), not verified"
 		os.MkdirAll(srcDir, 0o755)
 		if out, err := exec.Command("cp", "-a", r.URL+"/.", srcDir).CombinedOutput(); err != nil {
 			return fmt.Errorf("copying %s: %v: %s", r.URL, err, out)
@@ -375,7 +376,7 @@ func (a *App) buildOnLFS(r *forge.Ref, info *forge.Repo, rel *forge.Release) err
 		if err := a.gentooSources(r, work, srcDir); err != nil {
 			return err
 		}
-		a.verifiedHow = "distfiles checked against Gentoo's Manifest (BLAKE2B/SHA512)"
+		verifiedHow = "distfiles checked against Gentoo's Manifest (BLAKE2B/SHA512)"
 	case "recipe":
 		if err := a.recipeSources(r, work, srcDir); err != nil {
 			return err
@@ -386,10 +387,10 @@ func (a *App) buildOnLFS(r *forge.Ref, info *forge.Repo, rel *forge.Release) err
 		if _, err := a.Env.Fetch.Fetch(a.Ctx, []string{r.Tarball(ref)}, tgz, fetch.Opts{Label: r.Key()}); err != nil {
 			return err
 		}
-		if err := unpackAsset(tgz, "src.tar.gz", srcDir, r.Repo); err != nil {
+		if err := cli.UnpackAsset(tgz, "src.tar.gz", srcDir, r.Repo); err != nil {
 			return err
 		}
-		a.verifiedHow = "the archive of " + ref + " from " + r.Host + " over HTTPS; no checksum published to check it against"
+		verifiedHow = "the archive of " + ref + " from " + r.Host + " over HTTPS; no checksum published to check it against"
 		if _, err := os.Stat(filepath.Join(srcDir, ".gitmodules")); err == nil {
 			ui.Info("the project uses git submodules; cloning instead of using the archive")
 			os.RemoveAll(srcDir)
@@ -409,11 +410,11 @@ func (a *App) buildOnLFS(r *forge.Ref, info *forge.Repo, rel *forge.Release) err
 		if err := cmd.Run(); err != nil {
 			return fmt.Errorf("git clone failed: %v", err)
 		}
-		a.verifiedHow = "git clone of " + cmp.Or(ref, "the default branch") + " from " + r.CloneURL() + " over HTTPS"
+		verifiedHow = "git clone of " + cmp.Or(ref, "the default branch") + " from " + r.CloneURL() + " over HTTPS"
 		if out, err := exec.Command("git", "-C", srcDir, "rev-parse", "HEAD").Output(); err == nil {
-			a.verifiedHow += " (commit " + strings.TrimSpace(string(out)) + ")"
+			verifiedHow += " (commit " + strings.TrimSpace(string(out)) + ")"
 		}
-		a.verifiedHow += "; not signature-checked"
+		verifiedHow += "; not signature-checked"
 	}
 	// 2. detect
 	userOverride := build.UserOverridePath(a.Cfg.Paths.Config, r.Key())
@@ -428,7 +429,7 @@ func (a *App) buildOnLFS(r *forge.Ref, info *forge.Repo, rel *forge.Release) err
 	if info != nil && info.MainLanguage() != "" {
 		plan.Language = info.MainLanguage()
 	}
-	name, err := nativePackageName(r, ov)
+	name, err := cli.NativePackageName(r, ov)
 	if err != nil {
 		return err
 	}
@@ -444,7 +445,7 @@ func (a *App) buildOnLFS(r *forge.Ref, info *forge.Repo, rel *forge.Release) err
 		}
 		defer nl.Release()
 	}
-	l := a.optLayout()
+	l := a.OptLayout()
 	prefix := filepath.Join(l.Opt, name, ver)
 	rebuild := false
 	if _, err := os.Lstat(prefix); err == nil {
@@ -495,7 +496,7 @@ func (a *App) buildOnLFS(r *forge.Ref, info *forge.Repo, rel *forge.Release) err
 	}
 	if !ui.Confirm("Build and install into " + prefix + "?") {
 		cleanup()
-		return &ExitError{Code: 1}
+		return &cli.ExitError{Code: 1}
 	}
 	// 3. build
 	stage := filepath.Join(work, "stage")
@@ -542,7 +543,7 @@ func (a *App) buildOnLFS(r *forge.Ref, info *forge.Repo, rel *forge.Release) err
 	}
 	// 4. check what was installed
 	staged := stage + prefix
-	if !fsx.IsDir(staged) || empty(staged) {
+	if !fsx.IsDir(staged) || fsx.NoFiles(staged) {
 		return fmt.Errorf("the build installed nothing under %s (tree kept at %s)", prefix, srcDir)
 	}
 	if !hostRunsSystemd() {
@@ -577,15 +578,15 @@ func (a *App) buildOnLFS(r *forge.Ref, info *forge.Repo, rel *forge.Release) err
 	for _, f := range ov.Files {
 		infoText += "override " + f + "\n"
 	}
-	if a.verifiedHow != "" {
-		infoText += "verified " + a.verifiedHow + "\n"
+	if verifiedHow != "" {
+		infoText += "verified " + verifiedHow + "\n"
 	}
 	if err := os.WriteFile(filepath.Join(staged, "BUILD-INFO"), []byte(infoText), 0o644); err != nil {
 		return err
 	}
 	// 5. install into /opt, holding the state lock (other builds wait here
 	// for seconds, not for this build)
-	release, err := a.lockState()
+	release, err := a.LockState()
 	if err != nil {
 		return fmt.Errorf("%w\n(the build is kept at %s)", err, work)
 	}
@@ -625,13 +626,13 @@ func (a *App) buildOnLFS(r *forge.Ref, info *forge.Repo, rel *forge.Release) err
 		cleanup()
 	}
 	ui.Info("built %s %s in %s → %s", r.Key(), version, time.Since(start).Round(time.Second), prefix)
-	a.brokenByInstall = warnMissingLibs(l)
+	brokenByInstall = warnMissingLibs(l)
 	return nil
 }
 
 // buildLock takes the lock locks/NAME.lock without waiting: the same build
 // (or two builds of one /opt package) twice at a time fails at once instead.
-func (a *App) buildLock(name, what string) (*db.Lock, error) {
+func (a app) buildLock(name, what string) (*db.Lock, error) {
 	l, err := db.TryAcquire(filepath.Join(a.Cfg.Paths.Data, "locks", name+".lock"), "lpm build "+what)
 	if errors.Is(err, db.ErrLocked) {
 		return nil, fmt.Errorf("%s is already being built: %v", what, err)
@@ -646,16 +647,16 @@ func checkBuildRoot() error {
 	if os.Geteuid() != 0 {
 		return nil
 	}
-	if err := os.MkdirAll(buildRoot, 0o755); err != nil {
+	if err := os.MkdirAll(cli.BuildRoot, 0o755); err != nil {
 		return err
 	}
-	fi, err := os.Lstat(buildRoot)
+	fi, err := os.Lstat(cli.BuildRoot)
 	if err != nil {
 		return err
 	}
 	st, ok := fi.Sys().(*syscall.Stat_t)
 	if !fi.IsDir() || !ok || st.Uid != 0 || fi.Mode().Perm()&0o022 != 0 {
-		return fmt.Errorf("%s must be a directory owned by root and writable only by root (%s): another user could change what is installed; remove it and build again", buildRoot, fi.Mode())
+		return fmt.Errorf("%s must be a directory owned by root and writable only by root (%s): another user could change what is installed; remove it and build again", cli.BuildRoot, fi.Mode())
 	}
 	return nil
 }

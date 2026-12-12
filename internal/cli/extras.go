@@ -33,16 +33,14 @@ func (a *App) holdKey(arg string) (key, ver string, err error) {
 	if rec := a.Global.Native[strings.TrimPrefix(arg, "native:")]; rec != nil && rec.Build != nil {
 		return "native:" + rec.Name, rec.Build.Ref, nil
 	}
-	if strings.HasPrefix(arg, "opt:") {
-		if n, ok := a.optPackage(arg); ok {
-			for _, b := range optBuilds(a.optLayout()) {
-				if b.Name == n {
-					return "opt:" + n, b.Ref, nil
-				}
+	if pre, _, ok := strings.Cut(arg, ":"); ok && a.isHostPrefix(pre) {
+		if h, n, ok := a.hostPackage(arg); ok {
+			if ref := h.BuildRef(a, n); ref != "" {
+				return h.Prefix + ":" + n, ref, nil
 			}
 			return "", "", fmt.Errorf("%s was not built by lpm; nothing upgrades it", arg)
 		}
-		return "", "", fmt.Errorf("%s is not in /opt", arg)
+		return "", "", fmt.Errorf("%s is not installed", arg)
 	}
 	if r, ok := forge.Parse(arg); ok {
 		if pr := a.Global.Programs[r.Key()]; pr != nil {
@@ -152,7 +150,7 @@ func cmdOutdated(a *App) error {
 			}
 		}
 	}
-	c := a.forgeClient()
+	c := a.ForgeClient()
 	keys := make([]string, 0, len(a.Global.Programs))
 	for k := range a.Global.Programs {
 		keys = append(keys, k)

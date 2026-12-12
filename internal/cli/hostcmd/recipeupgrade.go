@@ -1,4 +1,4 @@
-package cli
+package hostcmd
 
 import (
 	"context"
@@ -74,7 +74,7 @@ func upstreamCommit(ctx context.Context, upstream, branch string) (string, error
 
 // upgradeTrackedRecipe reports or (rebuild) builds a newer upstream commit of
 // a tracked git recipe whose current version is installed as /opt/NAME/cur.
-func (a *App) upgradeTrackedRecipe(name, cur string, rec *recipe.Recipe, rebuild bool) {
+func (a app) upgradeTrackedRecipe(name, cur string, rec *recipe.Recipe, rebuild bool) {
 	if _, held := a.Global.Holds["opt:"+name]; held {
 		ui.Info("%s: held at %s", name, cur)
 		return
@@ -102,7 +102,7 @@ func (a *App) upgradeTrackedRecipe(name, cur string, rec *recipe.Recipe, rebuild
 	}
 }
 
-func (a *App) buildTrackedRecipe(name, cur string, rec *recipe.Recipe, next string) error {
+func (a app) buildTrackedRecipe(name, cur string, rec *recipe.Recipe, next string) error {
 	if os.Geteuid() != 0 && os.Getenv("LPM_OPT_ROOT") == "" {
 		return errors.New("building into /opt needs root (sudo lpm upgrade --builds …)")
 	}
@@ -142,7 +142,7 @@ func (a *App) buildTrackedRecipe(name, cur string, rec *recipe.Recipe, next stri
 		return fmt.Errorf("recipe:%s: not a build spec", name)
 	}
 	a.Opts.Bools["native"], a.Opts.Bools["build"] = true, true
-	if err := a.installForge(r); err != nil {
+	if err := a.InstallForge(r); err != nil {
 		if rerr := rec.RestorePrev(); rerr != nil {
 			ui.Warn("%s: restoring the recipe: %v (the previous one is recipe.toml.prev)", name, rerr)
 		} else {
@@ -165,7 +165,7 @@ func (a *App) buildTrackedRecipe(name, cur string, rec *recipe.Recipe, next stri
 
 // latestRecipeRelease returns the newest released version of an archive
 // recipe and where it was found; "" when there is none to compare.
-func (a *App) latestRecipeRelease(name string, rec *recipe.Recipe) (string, string, error) {
+func (a app) latestRecipeRelease(name string, rec *recipe.Recipe) (string, string, error) {
 	src := rec.ReleaseSource()
 	if src == "" {
 		return "", "", nil
@@ -191,7 +191,7 @@ func (a *App) latestRecipeRelease(name string, rec *recipe.Recipe) (string, stri
 	if !ok {
 		return "", src, fmt.Errorf("upstream %q is not a forge project", src)
 	}
-	rel, err := a.forgeClient().LatestRelease(a.Ctx, r, "")
+	rel, err := a.ForgeClient().LatestRelease(a.Ctx, r, "")
 	if err != nil || rel == nil {
 		return "", src, err
 	}
@@ -207,7 +207,7 @@ func (a *App) latestRecipeRelease(name string, rec *recipe.Recipe) (string, stri
 // dpkg: 1.6.12-bt, a local revision of 1.6.12, is older than 1.6.13 and newer
 // than 1.6.12). Building needs a verifiable recipe; upgrade = "manual" builds
 // only when the recipe is named.
-func (a *App) upgradeArchiveRecipe(name, cur string, rec *recipe.Recipe, rebuild bool) {
+func (a app) upgradeArchiveRecipe(name, cur string, rec *recipe.Recipe, rebuild bool) {
 	if _, held := a.Global.Holds["opt:"+name]; held {
 		return
 	}
@@ -255,7 +255,7 @@ func (a *App) upgradeArchiveRecipe(name, cur string, rec *recipe.Recipe, rebuild
 // buildArchiveRecipe moves an archive recipe to release next (verified) and
 // builds it into /opt/NAME/NEXT, which becomes current. A failed build puts the
 // previous recipe back; the previous version stays installed.
-func (a *App) buildArchiveRecipe(name, cur string, rec *recipe.Recipe, next string) error {
+func (a app) buildArchiveRecipe(name, cur string, rec *recipe.Recipe, next string) error {
 	if os.Geteuid() != 0 && os.Getenv("LPM_OPT_ROOT") == "" {
 		return errors.New("building into /opt needs root (sudo lpm upgrade --builds …)")
 	}
@@ -269,7 +269,7 @@ func (a *App) buildArchiveRecipe(name, cur string, rec *recipe.Recipe, next stri
 		return fmt.Errorf("recipe:%s: not a build spec", name)
 	}
 	a.Opts.Bools["native"], a.Opts.Bools["build"] = true, true
-	if err := a.installForge(r); err != nil {
+	if err := a.InstallForge(r); err != nil {
 		if rerr := rec.RestorePrev(); rerr != nil {
 			ui.Warn("%s: restoring the recipe: %v (the previous one is recipe.toml.prev)", name, rerr)
 		} else {
@@ -294,7 +294,7 @@ var mozillaProductDetails = func() string {
 
 // mozillaRelease returns the current version of a Firefox channel
 // (upstream = "mozilla:firefox", "mozilla:firefox-esr", …).
-func (a *App) mozillaRelease(prod string) (string, string, error) {
+func (a app) mozillaRelease(prod string) (string, string, error) {
 	key := map[string]string{
 		"firefox":            "LATEST_FIREFOX_VERSION",
 		"firefox-esr":        "FIREFOX_ESR",
@@ -325,7 +325,7 @@ func (a *App) mozillaRelease(prod string) (string, string, error) {
 // and size, under Gentoo's name for it) is the pattern, and the other files
 // of that pattern are its other versions. Pre-releases (rc, alpha, beta, pre,
 // dev, git, snapshot, 3.3.0b1) are left out.
-func (a *App) gentooRelease(atom string, rec *recipe.Recipe) (string, string, error) {
+func (a app) gentooRelease(atom string, rec *recipe.Recipe) (string, string, error) {
 	where := "Gentoo (" + atom + ")"
 	local := rec.Archive.Cache
 	if local == "" {

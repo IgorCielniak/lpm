@@ -1,4 +1,4 @@
-package cli
+package hostcmd
 
 import (
 	"errors"
@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/IgorCielniak/lpm/internal/cli"
 	"github.com/IgorCielniak/lpm/internal/fetch"
 	"github.com/IgorCielniak/lpm/internal/fsx"
 	"github.com/IgorCielniak/lpm/internal/optstore"
@@ -19,7 +20,7 @@ import (
 // Compatible with the optlink tool: same directories, same link records.
 
 func init() {
-	register(&command{Name: "opt", Dry: readOnly, DrySub: map[string]dryMode{"link": dryRun, "unlink": dryRun, "switch": dryRun, "remove": dryRun, "rm": dryRun, "clean": dryRun}, Args: "<list|plan|link|unlink|switch|remove|clean|builds|files|owner|check> [args]",
+	cli.Register(&cli.Command{Name: "opt", Dry: cli.ReadOnly, DrySub: map[string]cli.DryMode{"link": cli.DryRun, "unlink": cli.DryRun, "switch": cli.DryRun, "remove": cli.DryRun, "rm": cli.DryRun, "clean": cli.DryRun}, Args: "<list|plan|link|unlink|switch|remove|clean|builds|files|owner|check> [args]",
 		Help: "Manage the /opt software layout (Linux From Scratch)\n\n" +
 			"  /opt/NAME/VERSION   one version, built with --prefix=/opt/NAME/VERSION\n" +
 			"  /opt/NAME/current   the active version\n" +
@@ -46,15 +47,15 @@ func init() {
 			"releases of lpm's builds and lpm upgrade --builds [NAME...] rebuilds them (the old\n" +
 			"version stays until removed; hold one with lpm hold opt:NAME).\n" +
 			"Changes take a btrfs snapshot first (lpm help snapshots; LPM_NOSNAP=1 skips).",
-		Run: cmdOpt})
+		Run: func(c *cli.App) error { return cmdOpt(app{c}) }})
 }
 
-func cmdOpt(a *App) error {
+func cmdOpt(a app) error {
 	pos := a.Opts.Pos
 	if len(pos) == 0 {
 		return errors.New("usage: lpm opt <list|plan|link|unlink|switch|files|owner|check> [args]")
 	}
-	l := a.optLayout()
+	l := a.OptLayout()
 	sub, args := pos[0], pos[1:]
 	need := func(n int, usage string) error {
 		if len(args) != n {
@@ -68,7 +69,7 @@ func cmdOpt(a *App) error {
 		if os.Geteuid() != 0 && os.Getenv("LPM_OPT_ROOT") == "" {
 			return errors.New("lpm opt " + sub + " changes /opt and /usr/local: run it as root")
 		}
-		_, err := a.lockState()
+		_, err := a.LockState()
 		return err
 	}
 	switch sub {
@@ -93,7 +94,7 @@ func cmdOpt(a *App) error {
 		if len(args) == 0 {
 			return errors.New("usage: lpm opt link NAME...")
 		}
-		if a.dry() {
+		if a.Dry() {
 			for _, n := range args {
 				r, links, _, err := l.Plan(n)
 				if err != nil {
@@ -125,7 +126,7 @@ func cmdOpt(a *App) error {
 		if len(args) == 0 {
 			return errors.New("usage: lpm opt unlink NAME...")
 		}
-		if a.dry() {
+		if a.Dry() {
 			for _, n := range args {
 				recs, err := l.Recorded(n)
 				if err != nil && !os.IsNotExist(err) {
@@ -147,7 +148,7 @@ func cmdOpt(a *App) error {
 			if err != nil {
 				return err
 			}
-			ShowSnapshot(res.Snapshot)
+			cli.ShowSnapshot(res.Snapshot)
 			ui.Info("%s: removed %d link(s)", n, res.Removed)
 		}
 		return nil
@@ -157,7 +158,7 @@ func cmdOpt(a *App) error {
 				return err
 			}
 			fmt.Printf("  %s %s\n", ui.Red("remove"), filepath.Join(l.Opt, args[0], args[1]))
-			if a.dry() || !ui.Confirm("Proceed?") {
+			if a.Dry() || !ui.Confirm("Proceed?") {
 				return nil
 			}
 			if err := root(); err != nil {
@@ -168,7 +169,7 @@ func cmdOpt(a *App) error {
 				return err
 			}
 			defer warnMissingLibs(l)
-			ShowSnapshot(res.Snapshot)
+			cli.ShowSnapshot(res.Snapshot)
 			ui.Info("%s: removed version %s", args[0], args[1])
 			return nil
 		}
@@ -216,7 +217,7 @@ func cmdOpt(a *App) error {
 		if err := need(2, "switch NAME VERSION"); err != nil {
 			return err
 		}
-		if a.dry() {
+		if a.Dry() {
 			links, _, err := l.PlanVersion(args[0], args[1])
 			if err != nil {
 				return err
@@ -288,7 +289,7 @@ func cmdOpt(a *App) error {
 }
 
 func reportLink(name string, res *optstore.LinkResult) {
-	ShowSnapshot(res.Snapshot)
+	cli.ShowSnapshot(res.Snapshot)
 	for _, s := range res.Skipped {
 		fmt.Println(ui.Dim("skipped (optlink.skip): " + s))
 	}
@@ -368,7 +369,7 @@ func doctorOpt() {
 }
 
 // optClean removes old versions of /opt packages (lpm opt clean).
-func (a *App) optClean(l *optstore.Layout, names []string) error {
+func (a app) optClean(l *optstore.Layout, names []string) error {
 	keep := 1
 	if v := a.Opts.Value("keep"); v != "" {
 		n, err := strconv.Atoi(v)
@@ -409,21 +410,21 @@ func (a *App) optClean(l *optstore.Layout, names []string) error {
 	for _, j := range jobs {
 		fmt.Printf("  %s %s  %s\n", j.name, j.ver, ui.Dim(fetch.HumanSize(fsx.TreeSize(j.dir))))
 	}
-	if a.dry() {
+	if a.Dry() {
 		ui.Info("would remove %d old version(s), %s", len(jobs), fetch.HumanSize(total))
 		return nil
 	}
 	if os.Geteuid() != 0 && os.Getenv("LPM_OPT_ROOT") == "" {
 		return errors.New("lpm opt clean changes /opt: run it as root")
 	}
-	if _, err := a.lockState(); err != nil {
+	if _, err := a.LockState(); err != nil {
 		return err
 	}
 	if !ui.Confirm(fmt.Sprintf("Remove %d old version(s) (%s)?", len(jobs), fetch.HumanSize(total))) {
-		return &ExitError{Code: 1}
+		return &cli.ExitError{Code: 1}
 	}
 	if l.Hooks.Snapshot != nil {
-		ShowSnapshot(l.Hooks.Snapshot("lpm-opt-clean"))
+		cli.ShowSnapshot(l.Hooks.Snapshot("lpm-opt-clean"))
 	}
 	snap := l.Hooks.Snapshot
 	l.Hooks.Snapshot = nil // one snapshot for the whole clean

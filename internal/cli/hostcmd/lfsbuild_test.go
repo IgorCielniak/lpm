@@ -1,4 +1,4 @@
-package cli
+package hostcmd
 
 import (
 	"os"
@@ -6,6 +6,8 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"github.com/IgorCielniak/lpm/internal/cli"
 )
 
 func TestOptVersion(t *testing.T) {
@@ -25,7 +27,7 @@ func TestOptVersion(t *testing.T) {
 func TestStrayFiles(t *testing.T) {
 	stage := t.TempDir()
 	for _, f := range []string{"opt/foo/1.0/bin/foo", "etc/foo.conf", "var/lib/foo/state", "usr/lib/udev/rules.d/x.rules", "opt/foo/1.0x/trick",
-		"var/tmp/x", "var/run/foo.pid", strings.TrimPrefix(buildRoot, "/") + "/recipe-foo/stage/opt/foo/1.0/lib/x"} {
+		"var/tmp/x", "var/run/foo.pid", strings.TrimPrefix(cli.BuildRoot, "/") + "/recipe-foo/stage/opt/foo/1.0/lib/x"} {
 		os.MkdirAll(filepath.Join(stage, filepath.Dir(f)), 0o755)
 		os.WriteFile(filepath.Join(stage, f), nil, 0o644)
 	}
@@ -33,7 +35,7 @@ func TestStrayFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"/opt/foo/1.0x/trick", "/usr/lib/udev/rules.d/x.rules", buildRoot + "/recipe-foo/stage/opt/foo/1.0/lib/x", "/var/run/foo.pid", "/var/tmp/x"}
+	want := []string{"/opt/foo/1.0x/trick", "/usr/lib/udev/rules.d/x.rules", cli.BuildRoot + "/recipe-foo/stage/opt/foo/1.0/lib/x", "/var/run/foo.pid", "/var/tmp/x"}
 	sort.Strings(want)
 	if strings.Join(stray, " ") != strings.Join(want, " ") {
 		t.Errorf("stray = %v", stray)

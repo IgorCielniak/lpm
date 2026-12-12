@@ -2,9 +2,11 @@ package cli
 
 import (
 	"sort"
+
+	"github.com/IgorCielniak/lpm/internal/forge"
 )
 
-// Extension points: packages with more commands (kernelcmd, lfscmd) hook
+// Extension points: packages with more commands (kernelcmd, hostcmd) hook
 // into lpm's general commands here, from their init functions. The same
 // points are what a plugin would use.
 
@@ -41,4 +43,70 @@ func RegisterUpgradeStep(s UpgradeStep) {
 func RegisterDoctorCheck(c DoctorCheck) {
 	doctorChecks = append(doctorChecks, c)
 	sort.SliceStable(doctorChecks, func(i, j int) bool { return doctorChecks[i].Order < doctorChecks[j].Order })
+}
+
+// SourceHost is a kind of build spec whose sources lpm fetches itself
+// (recipe:NAME, gentoo:CAT/PN): lpm build and lpm install use it like a
+// GitHub repository without releases.
+type SourceHost struct {
+	// Describe checks the spec and returns a one-line description of it.
+	Describe func(a *App, r *forge.Ref) (string, error)
+	// Fetch puts the verified sources into srcDir (work is the build's
+	// scratch directory).
+	Fetch func(a *App, r *forge.Ref, work, srcDir string) error
+}
+
+// NativeBuilder builds a spec natively on hosts it knows (lpm build --native
+// on Linux From Scratch: into /opt); handled false leaves the build to lpm's
+// store builds.
+type NativeBuilder func(a *App, r *forge.Ref, info *forge.Repo, rel *forge.Release) (handled bool, err error)
+
+// HostPackages is a set of packages outside lpm's stores that general
+// commands (remove, hold, upgrade NAME) also reach: /opt on Linux From
+// Scratch ("opt:NAME", and bare names there).
+type HostPackages struct {
+	Prefix string // "opt": specs PREFIX:NAME
+	// Lookup resolves a spec (PREFIX:NAME, or a bare name where the store
+	// takes those) to a package name.
+	Lookup func(a *App, spec string) (string, bool)
+	// Remove shows what goes, asks, and removes the packages.
+	Remove func(a *App, names []string) error
+	// BuildRef is the source reference a package was built from, for lpm
+	// hold ("" when nothing upgrades it).
+	BuildRef func(a *App, name string) string
+}
+
+var (
+	sourceHosts    = map[string]SourceHost{}
+	nativeBuilders []NativeBuilder
+	hostPackages   []HostPackages
+)
+
+// RegisterSourceHost adds a kind of build spec (host is recipe, gentoo …).
+func RegisterSourceHost(host string, h SourceHost) { sourceHosts[host] = h }
+
+// RegisterNativeBuilder adds a native builder.
+func RegisterNativeBuilder(b NativeBuilder) { nativeBuilders = append(nativeBuilders, b) }
+
+// RegisterHostPackages adds a set of host packages.
+func RegisterHostPackages(h HostPackages) { hostPackages = append(hostPackages, h) }
+
+// isHostPrefix reports whether pre is the prefix of a host package set (opt).
+func (a *App) isHostPrefix(pre string) bool {
+	for _, h := range hostPackages {
+		if h.Prefix == pre {
+			return true
+		}
+	}
+	return false
+}
+
+// hostPackage finds the host package set and name a spec means.
+func (a *App) hostPackage(spec string) (*HostPackages, string, bool) {
+	for i := range hostPackages {
+		if n, ok := hostPackages[i].Lookup(a, spec); ok {
+			return &hostPackages[i], n, true
+		}
+	}
+	return nil, "", false
 }

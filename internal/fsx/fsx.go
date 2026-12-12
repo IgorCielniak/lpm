@@ -58,3 +58,17 @@ func CopyFile(src, dst string) error {
 	}
 	return os.Rename(tmp, dst)
 }
+
+// NoFiles reports whether the tree below dir has no files (only directories,
+// or nothing at all).
+func NoFiles(dir string) bool {
+	n := 0
+	filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			n++
+			return filepath.SkipAll
+		}
+		return nil
+	})
+	return n == 0
+}

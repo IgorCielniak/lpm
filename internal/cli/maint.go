@@ -202,9 +202,9 @@ func cmdVerify(a *App) error {
 			ui.Warn("%s: a transaction was interrupted; run `lpm repair %s`", t.st.Src.Name, t.st.Src.Name)
 		}
 	}
-	summary := fmt.Sprintf("checked %s (%d paths) in %s", nOf(pkgs, "package"), paths, nOf(len(ts), "store"))
+	summary := fmt.Sprintf("checked %s (%d paths) in %s", ui.NOf(pkgs, "package"), paths, ui.NOf(len(ts), "store"))
 	if warnings > 0 {
-		summary += "; " + nOf(warnings, "dangling symlink")
+		summary += "; " + ui.NOf(warnings, "dangling symlink")
 		if !a.Env.Verbose {
 			summary += " (-v lists them)"
 		}
@@ -221,7 +221,7 @@ func cmdVerify(a *App) error {
 			specs = append(specs, src+":"+p)
 		}
 	}
-	ui.Info("%s: %s in %s", summary, nOf(serious, "problem"), nOf(n, "package"))
+	ui.Info("%s: %s in %s", summary, ui.NOf(serious, "problem"), ui.NOf(n, "package"))
 	if len(specs) > 8 {
 		ui.Info("restore them with `lpm repair %s`", strings.Join(sortedKeys(broken), " | "))
 	} else {
@@ -263,10 +263,10 @@ func cmdCheck(a *App) error {
 		}
 	}
 	if problems > 0 {
-		ui.Info("%s in %s; `lpm install SOURCE:PKG` adds a missing dependency, `lpm upgrade SOURCE` re-resolves the store", nOf(problems, "problem"), nOf(len(stores), "store"))
+		ui.Info("%s in %s; `lpm install SOURCE:PKG` adds a missing dependency, `lpm upgrade SOURCE` re-resolves the store", ui.NOf(problems, "problem"), ui.NOf(len(stores), "store"))
 		return &ExitError{Code: 1}
 	}
-	ui.Info("%s consistent", nOf(len(stores), "store"))
+	ui.Info("%s consistent", ui.NOf(len(stores), "store"))
 	return nil
 }
 
@@ -375,7 +375,7 @@ func cmdGC(a *App) error {
 			removeEmptyDirs(d)
 		}
 	}
-	ui.Info("%s %s: %s, %s", verb, fetch.HumanSize(genFreed+cacheFreed), nOf(genCount, "generation snapshot"), nOf(len(files), "cached file"))
+	ui.Info("%s %s: %s, %s", verb, fetch.HumanSize(genFreed+cacheFreed), ui.NOf(genCount, "generation snapshot"), ui.NOf(len(files), "cached file"))
 	return nil
 }
 
@@ -500,15 +500,9 @@ func cmdReinstall(a *App) error {
 				export.Shims(a.Global, a.Cfg.Paths, a.Cfg.Settings.ExportMode, t.st.Src.Name, p.Name, export.Commands(commandFiles(t.st, inst)), false)
 			}
 		}
-		ui.Info("%s: reinstalled %s", t.st.Src.Name, nOf(len(t.plan.Install), "package"))
+		ui.Info("%s: reinstalled %s", t.st.Src.Name, ui.NOf(len(t.plan.Install), "package"))
 	}
 	return a.saveGlobal()
 }
 
 // nOf renders a count with its noun: "1 package", "3 packages".
-func nOf(n int, noun string) string {
-	if n == 1 {
-		return "1 " + noun
-	}
-	return fmt.Sprintf("%d %ss", n, noun)
-}

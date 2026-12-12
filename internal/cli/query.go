@@ -244,7 +244,7 @@ func cmdSearch(a *App) error {
 	}
 	q := strings.ToLower(strings.Join(a.Opts.Pos, " "))
 	if a.Opts.Bool("github", "gh") {
-		res, err := a.forgeClient().Search(a.Ctx, strings.Join(a.Opts.Pos, " "), a.Opts.Int(15, "limit"))
+		res, err := a.ForgeClient().Search(a.Ctx, strings.Join(a.Opts.Pos, " "), a.Opts.Int(15, "limit"))
 		if err != nil {
 			return err
 		}

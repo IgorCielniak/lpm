@@ -10,6 +10,7 @@ import (
 
 	"github.com/IgorCielniak/lpm/internal/backend"
 	"github.com/IgorCielniak/lpm/internal/build"
+	"github.com/IgorCielniak/lpm/internal/fsx"
 	"github.com/IgorCielniak/lpm/internal/lang"
 	"github.com/IgorCielniak/lpm/internal/pkg"
 	"github.com/IgorCielniak/lpm/internal/runtime"
@@ -160,7 +161,7 @@ func (a *App) installLang(kind, name, ver, srcName string) error {
 		return err
 	}
 	id := strings.NewReplacer("/", "-", "@", "", ":", "-").Replace(key)
-	work := filepath.Join(buildRoot, id)
+	work := filepath.Join(BuildRoot, id)
 	hostWork := filepath.Join(st.Root, strings.TrimPrefix(work, "/"))
 	os.RemoveAll(hostWork)
 	if err := os.MkdirAll(filepath.Join(hostWork, "stage"), 0o755); err != nil {
@@ -187,7 +188,7 @@ func (a *App) installLang(kind, name, ver, srcName string) error {
 			kind, code, hostWork, userOverride)
 	}
 	hostStage := filepath.Join(hostWork, "stage")
-	if empty(hostStage) {
+	if fsx.NoFiles(hostStage) {
 		return fmt.Errorf("%s installed nothing (work tree kept at %s)", kind, hostWork)
 	}
 	p := &pkg.Package{Name: key, Version: ver, Origin: key, Arch: src.ArchName(), Description: info.Description,

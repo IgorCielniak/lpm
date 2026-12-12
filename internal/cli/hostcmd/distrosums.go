@@ -1,4 +1,4 @@
-package cli
+package hostcmd
 
 import (
 	"bufio"
@@ -42,7 +42,7 @@ func fedoraSources(pkg string) string {
 
 // distroFiles returns what the recipe's checksum distribution lists for it;
 // ok is false when the recipe does not use one.
-func (a *App) distroFiles(rec *recipe.Recipe) (where string, files []distFile, ok bool, err error) {
+func (a app) distroFiles(rec *recipe.Recipe) (where string, files []distFile, ok bool, err error) {
 	kind, id := rec.DistroChecksums()
 	switch kind {
 	case "gentoo":

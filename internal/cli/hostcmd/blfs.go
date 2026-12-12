@@ -1,4 +1,4 @@
-package cli
+package hostcmd
 
 import (
 	"cmp"
@@ -18,6 +18,7 @@ import (
 	"github.com/IgorCielniak/lpm/internal/archive"
 	"github.com/IgorCielniak/lpm/internal/blfs"
 	"github.com/IgorCielniak/lpm/internal/build"
+	"github.com/IgorCielniak/lpm/internal/cli"
 	"github.com/IgorCielniak/lpm/internal/fetch"
 	"github.com/IgorCielniak/lpm/internal/fsx"
 	"github.com/IgorCielniak/lpm/internal/kconfig"
@@ -30,9 +31,9 @@ import (
 // outside the build tree is caught and ends up in /opt.
 
 func init() {
-	valueFlags["skip"] = true
-	valueFlags["release"] = true
-	register(&command{Name: "blfs", Dry: readOnly, DrySub: map[string]dryMode{"sync": dryRefused, "install": dryRun}, Args: "sync | search TERM... | info PKG | install PKG [--skip N,…] [--test] [-n]",
+	cli.RegisterValueFlags("skip")
+	cli.RegisterValueFlags("release")
+	cli.Register(&cli.Command{Name: "blfs", Dry: cli.ReadOnly, DrySub: map[string]cli.DryMode{"sync": cli.DryRefused, "install": cli.DryRun}, Args: "sync | search TERM... | info PKG | install PKG [--skip N,…] [--test] [-n]",
 		Help: "Beyond Linux From Scratch packages, built from the book's instructions into /opt\n\n" +
 			"  sync [--release R]   fetch the single-page book (13.1, 13.1-systemd, …; default: the\n" +
 			"                       release in /etc/os-release, the plain then the systemd edition)\n" +
@@ -52,15 +53,15 @@ func init() {
 			"    -n, --dry-run      show what would run\n\n" +
 			"The book has no signature: it comes over HTTPS from linuxfromscratch.org, and the\n" +
 			"downloads are checked against its MD5 sums. Configuration sections are not run.",
-		Run: cmdBLFS})
+		Run: func(c *cli.App) error { return cmdBLFS(app{c}) }})
 }
 
-func (a *App) blfsDir() string { return filepath.Join(a.Cfg.Paths.Cache, "blfs") }
+func (a app) blfsDir() string { return filepath.Join(a.Cfg.Paths.Cache, "blfs") }
 
-func (a *App) blfsSync() (*blfs.Book, error) {
+func (a app) blfsSync() (*blfs.Book, error) {
 	rels := []string{a.Opts.Value("release")}
 	if rels[0] == "" {
-		v := osRelease("/")["VERSION_ID"]
+		v := cli.OSRelease("/")["VERSION_ID"]
 		if v == "" {
 			return nil, errors.New("no VERSION_ID in /etc/os-release: name the book with --release 13.1")
 		}
@@ -118,7 +119,7 @@ func parseBookFile(xz, rel string) (*blfs.Book, error) {
 // again from the book downloaded with it (no download) and saved, so
 // packages the old parser missed are found; when that fails the old index is
 // used, with a warning.
-func (a *App) blfsIndex() (*blfs.Book, error) {
+func (a app) blfsIndex() (*blfs.Book, error) {
 	idx := filepath.Join(a.blfsDir(), "index.gob.gz")
 	b, err := blfs.Load(idx)
 	if err != nil || !b.Stale() {
@@ -138,7 +139,7 @@ func (a *App) blfsIndex() (*blfs.Book, error) {
 	return nb, nil
 }
 
-func (a *App) blfsBook() (*blfs.Book, error) {
+func (a app) blfsBook() (*blfs.Book, error) {
 	b, err := a.blfsIndex()
 	if err == nil {
 		return b, nil
@@ -188,7 +189,7 @@ func blfsHave(p *blfs.Package, pcPath string) (bool, string) {
 	return false, ""
 }
 
-func (a *App) blfsDeps(b *blfs.Book, kind string, ids []string, pcPath string) (missing []string) {
+func (a app) blfsDeps(b *blfs.Book, kind string, ids []string, pcPath string) (missing []string) {
 	if len(ids) == 0 {
 		return nil
 	}
@@ -237,7 +238,7 @@ func kernelMarks(p *blfs.Package) (lines []string, missing []string) {
 
 // blfsSteps picks the steps to run (tests only with --test, --skip leaves
 // steps out) and relocates them into prefix.
-func (a *App) blfsSteps(p *blfs.Package, prefix string) ([]int, error) {
+func (a app) blfsSteps(p *blfs.Package, prefix string) ([]int, error) {
 	skip := map[int]bool{}
 	for _, f := range strings.FieldsFunc(a.Opts.Value("skip"), func(r rune) bool { return r == ',' || r == ' ' }) {
 		n, err := strconv.Atoi(f)
@@ -268,7 +269,7 @@ func (a *App) blfsSteps(p *blfs.Package, prefix string) ([]int, error) {
 
 func indent(s string) string { return "    " + strings.ReplaceAll(s, "\n", "\n    ") }
 
-func (a *App) blfsInfo(b *blfs.Book, p *blfs.Package, prefix string, run []int) {
+func (a app) blfsInfo(b *blfs.Book, p *blfs.Package, prefix string, run []int) {
 	pcPath, _ := lfsSearchPaths()
 	fmt.Printf("%s  %s\n  %s\n", ui.Bold(p.Title), ui.Dim("("+p.ID+", BLFS "+b.Release+")"), p.Chapter)
 	if p.URL != "" {
@@ -328,7 +329,7 @@ func (a *App) blfsInfo(b *blfs.Book, p *blfs.Package, prefix string, run []int) 
 	}
 }
 
-func cmdBLFS(a *App) error {
+func cmdBLFS(a app) error {
 	if len(a.Opts.Pos) == 0 {
 		return errors.New("usage: lpm blfs sync | search TERM... | info PKG | install PKG")
 	}
@@ -374,8 +375,8 @@ func cmdBLFS(a *App) error {
 	return fmt.Errorf("unknown subcommand %q (lpm help blfs)", sub)
 }
 
-func (a *App) blfsInstall(b *blfs.Book, p *blfs.Package) error {
-	dry := a.dry()
+func (a app) blfsInstall(b *blfs.Book, p *blfs.Package) error {
+	dry := a.Dry()
 	if !a.Native().LFS {
 		return errors.New("BLFS instructions are for Linux From Scratch (this system is not)")
 	}
@@ -386,7 +387,7 @@ func (a *App) blfsInstall(b *blfs.Book, p *blfs.Package) error {
 	if !optstore.ValidName(name) {
 		return fmt.Errorf("%q cannot be a name in /opt", name)
 	}
-	l := a.optLayout()
+	l := a.OptLayout()
 	prefix := filepath.Join(l.Opt, name, ver)
 	if _, err := os.Lstat(prefix); err == nil {
 		return fmt.Errorf("%s is already installed (lpm opt switch %s %s makes it current)", prefix, name, ver)
@@ -423,7 +424,7 @@ func (a *App) blfsInstall(b *blfs.Book, p *blfs.Package) error {
 		ui.Warn("no sudo, doas or pkexec user: the build steps run as root")
 	}
 	if !ui.Confirm(fmt.Sprintf("Run %d step(s) and install into %s?", len(run), prefix)) {
-		return &ExitError{Code: 1}
+		return &cli.ExitError{Code: 1}
 	}
 	start := time.Now()
 	// 1. sources
@@ -452,7 +453,7 @@ func (a *App) blfsInstall(b *blfs.Book, p *blfs.Package) error {
 		return err
 	}
 	defer nl.Release()
-	work := filepath.Join(buildRoot, "blfs-"+name)
+	work := filepath.Join(cli.BuildRoot, "blfs-"+name)
 	srcDir := filepath.Join(work, "src")
 	os.RemoveAll(work)
 	if err := os.MkdirAll(work, 0o755); err != nil {
@@ -464,7 +465,7 @@ func (a *App) blfsInstall(b *blfs.Book, p *blfs.Package) error {
 			os.RemoveAll(work)
 		}
 	}()
-	if err := unpackAsset(main, filepath.Base(p.URL), srcDir, name); err != nil {
+	if err := cli.UnpackAsset(main, filepath.Base(p.URL), srcDir, name); err != nil {
 		return err
 	}
 	for _, e := range p.Extra { // the book's commands find them in the parent directory
@@ -566,12 +567,12 @@ mount --bind "$W" "$T/m$W"
 		a.Env.Logf("moved %s into %s", s, prefix)
 	}
 	if len(rep.moved) > 0 {
-		ui.Info("%s written under /usr moved into %s", nOf(len(rep.moved), "file"), prefix)
+		ui.Info("%s written under /usr moved into %s", ui.NOf(len(rep.moved), "file"), prefix)
 	}
 	for _, s := range rep.untouched {
 		ui.Info("left alone: %s", s)
 	}
-	if empty(staged) {
+	if fsx.NoFiles(staged) {
 		keep = true
 		return fmt.Errorf("the steps installed nothing (tree kept at %s)", work)
 	}
@@ -585,7 +586,7 @@ mount --bind "$W" "$T/m$W"
 		return err
 	}
 	// 4. install, holding lpm's state lock
-	release, err := a.lockState()
+	release, err := a.LockState()
 	if err != nil {
 		keep = true
 		return fmt.Errorf("%w\n(nothing was installed; the tree is kept at %s)", err, work)

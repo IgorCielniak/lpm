@@ -30,6 +30,11 @@ func TestHelpers(t *testing.T) {
 	if err := CopyFile(filepath.Join(d, "none"), filepath.Join(d, "x")); err == nil {
 		t.Error("copied a missing file")
 	}
+	e := filepath.Join(d, "empty", "deeper")
+	os.MkdirAll(e, 0o755)
+	if !NoFiles(filepath.Join(d, "empty")) || NoFiles(d) {
+		t.Error("NoFiles")
+	}
 	if _, err := os.Stat(filepath.Join(d, "x.tmp")); err == nil {
 		t.Error("left a temporary file")
 	}

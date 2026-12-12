@@ -33,8 +33,8 @@ func init() {
 	valueFlags["output"] = true
 }
 
-// osRelease reads a store's os-release into a map.
-func osRelease(root string) map[string]string {
+// OSRelease reads a store's os-release into a map.
+func OSRelease(root string) map[string]string {
 	m := map[string]string{}
 	for _, p := range []string{"etc/os-release", "usr/lib/os-release"} {
 		f, err := openInRoot(root, p)
@@ -126,7 +126,7 @@ func cmdSBOM(a *App) error {
 		doc.Name = "lpm-" + stores[0].Src.Name
 	}
 	for _, st := range stores {
-		osr := osRelease(st.Root)
+		osr := OSRelease(st.Root)
 		distro := purlDistro(st.Src.Backend, osr)
 		for _, n := range st.Names() {
 			i := st.State.Packages[n]
@@ -313,7 +313,7 @@ func cmdAudit(a *App) error {
 	var report []auditStore
 	total, fixable := 0, 0
 	for _, st := range stores {
-		osr := osRelease(st.Root)
+		osr := OSRelease(st.Root)
 		eco := osv.Ecosystem(st.Src.Flavor, osr["VERSION_ID"], osr["VERSION"])
 		rep := auditStore{Source: st.Src.Name, Ecosystem: eco, Covered: eco != "", Affected: []auditPkg{}}
 		if eco == "" {

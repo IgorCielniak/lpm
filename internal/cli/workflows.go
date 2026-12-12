@@ -690,7 +690,7 @@ func cmdExtract(a *App) error {
 
 // locked runs fn holding lpm's global lock (unless the command already does).
 func (a *App) locked(fn func() error) error {
-	release, err := a.lockState()
+	release, err := a.LockState()
 	if err != nil {
 		return err
 	}

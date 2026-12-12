@@ -106,7 +106,7 @@ func cmdSelfUpdate(a *App) error {
 	}
 	owner, repo, _ := strings.Cut(UpdateRepo, "/")
 	r := &forge.Ref{Host: "github", Owner: owner, Repo: repo}
-	c := a.forgeClient()
+	c := a.ForgeClient()
 	if !a.Opts.Bool("source") {
 		rel, err := c.LatestRelease(a.Ctx, r, a.Opts.Value("version"))
 		if err != nil {
@@ -200,7 +200,7 @@ func sumFor(listing []byte, name string) string {
 }
 
 func (a *App) selfUpdateSource(exe string, r *forge.Ref) error {
-	c := a.forgeClient()
+	c := a.ForgeClient()
 	info, err := c.Info(a.Ctx, r)
 	if err != nil {
 		return err
@@ -254,7 +254,7 @@ func (a *App) selfUpdateSource(exe string, r *forge.Ref) error {
 	if _, err := a.Env.Fetch.Fetch(a.Ctx, []string{r.Tarball(sha)}, tgz, fetch.Opts{Label: "lpm source"}); err != nil {
 		return err
 	}
-	if err := unpackAsset(tgz, "src.tar.gz", filepath.Join(host, "src"), "lpm"); err != nil {
+	if err := UnpackAsset(tgz, "src.tar.gz", filepath.Join(host, "src"), "lpm"); err != nil {
 		return err
 	}
 	script := fmt.Sprintf(`set -e
@@ -278,7 +278,7 @@ func (a *App) selfBuildHost(exe, goBin string, r *forge.Ref, sha, ver string) er
 	if _, err := a.Env.Fetch.Fetch(a.Ctx, []string{r.Tarball(sha)}, tgz, fetch.Opts{Label: "lpm source"}); err != nil {
 		return err
 	}
-	if err := unpackAsset(tgz, "src.tar.gz", filepath.Join(dir, "src"), "lpm"); err != nil {
+	if err := UnpackAsset(tgz, "src.tar.gz", filepath.Join(dir, "src"), "lpm"); err != nil {
 		return err
 	}
 	ui.Info("building lpm %s with %s", ver, goBin)

@@ -67,17 +67,17 @@ func TestOSReleaseCodename(t *testing.T) {
 
 func TestNativePackageName(t *testing.T) {
 	r, _ := forge.Parse("codeberg:fairyglade/ly")
-	if n, err := nativePackageName(r, &build.Override{}); err != nil || n != "ly" {
+	if n, err := NativePackageName(r, &build.Override{}); err != nil || n != "ly" {
 		t.Errorf("got %q %v", n, err)
 	}
 	r, _ = forge.Parse("github:someone/My_Tool")
-	if n, _ := nativePackageName(r, nil); n != "my-tool" {
+	if n, _ := NativePackageName(r, nil); n != "my-tool" {
 		t.Errorf("got %q", n)
 	}
-	if n, _ := nativePackageName(r, &build.Override{Package: "mytool"}); n != "mytool" {
+	if n, _ := NativePackageName(r, &build.Override{Package: "mytool"}); n != "mytool" {
 		t.Errorf("override package: got %q", n)
 	}
-	if _, err := nativePackageName(r, &build.Override{Package: "Bad Name"}); err == nil {
+	if _, err := NativePackageName(r, &build.Override{Package: "Bad Name"}); err == nil {
 		t.Error("accepted an invalid override package name")
 	}
 }
