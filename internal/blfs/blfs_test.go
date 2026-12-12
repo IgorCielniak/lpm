@@ -221,7 +221,7 @@ const lfsPage = `<html><p>Version 13.1-systemd</p><body>
 <dl><dt>Gzip Fix</dt><dd><p>Download: <a class="ulink" href="https://x/patches/gzip-1.14-fix-1.patch">x</a></p>
 <p>MD5 sum: <code class="literal">00000000000000000000000000000000</code></p></dd></dl>
 <h1 class="title"><a id="chapter-building-system" name="x"></a>Chapter 8. Installing Basic System Software</h1>
-<h2 class="title"><a id="ch-system-gzip" name="x"></a>8.30. Gzip-1.14</h2>
+<h2 class="title"><a id="ch-system-gzip" name="x"></a>8.30.&#160;Gzip-1.14</h2>
 <div class="package"><p>The Gzip package contains programs for compressing files.</p></div>
 <div class="installation">
 <pre class="userinput"><kbd class="command">patch -Np1 -i ../gzip-1.14-fix-1.patch</kbd></pre>
@@ -253,6 +253,12 @@ func TestParseLFS(t *testing.T) {
 	p := b.Pkgs["gzip"]
 	if p == nil || p.Version != "1.14" || p.URL != "https://ftp.gnu.org/gnu/gzip/gzip-1.14.tar.xz" || p.MD5 != "0123456789abcdef0123456789abcdef" {
 		t.Fatalf("gzip: %+v", p)
+	}
+	if p.Name != "Gzip" {
+		t.Errorf("name %q (without the section number)", p.Name)
+	}
+	if f, err := b.Find("gzip"); err != nil || f != p {
+		t.Errorf("Find by name: %v", err)
 	}
 	if len(p.Extra) != 1 || !strings.HasSuffix(p.Extra[0], "gzip-1.14-fix-1.patch") {
 		t.Errorf("patches %v", p.Extra)

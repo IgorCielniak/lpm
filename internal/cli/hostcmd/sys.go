@@ -22,7 +22,7 @@ func init() {
 	cli.Register(&cli.Command{Name: "sys", Lock: false,
 		Dry: cli.ReadOnly, DrySub: map[string]cli.DryMode{"install": cli.DryRun, "adopt": cli.DryRun, "remove": cli.DryRun,
 			"rm": cli.DryRun, "undo": cli.DryRun},
-		Args: "[list] | info NAME | files NAME | owner PATH... | check [NAME...] | unowned [DIR...] | install NAME | adopt NAME | remove NAME... | history | undo [ID]",
+		Args: "[list] | info NAME | files NAME | owner PATH... | check [NAME...] | unowned [DIR...] | install NAME | adopt NAME | adopt --from book NAME... | remove NAME... | history | undo [ID]",
 		Help: "System packages: software in /usr, /etc and /var of a host without a distribution package manager\n\n" +
 			"A recipe with target = \"system\" builds with PREFIX=/usr; lpm records every file it installs\n" +
 			"(a manifest per package) and changes the system so that each change can be undone.\n\n" +
@@ -41,6 +41,14 @@ func init() {
 			"                        the recipe at the installed version and record the files of it that are\n" +
 			"                        on disk as package NAME, changing nothing; later upgrades replace exactly\n" +
 			"                        those files and remove the ones a new version drops\n" +
+			"  adopt --from book NAME...  the same without building: the files the LFS or BLFS book lists\n" +
+			"                        (programs, libraries, directories, their man and info pages, .pc files,\n" +
+			"                        translations), less those another installed book package lists too; the\n" +
+			"                        recipe is written from the book when there is none (--version V: the\n" +
+			"                        installed version of one package). A list from the book may miss files\n" +
+			"                        (they stay unowned), so an upgrade asks before removing what only the\n" +
+			"                        list names. Packages adopted already are skipped: run it again after a\n" +
+			"                        failure\n" +
 			"  remove NAME...        remove packages (configuration you changed stays)\n" +
 			"  history               the changes, newest last\n" +
 			"  undo [ID]             revert a change (default: the newest not undone): what it installed goes,\n" +
@@ -481,6 +489,19 @@ func cmdSys(a app) error {
 		ui.Info("%s no system package owns", ui.NOf(len(files), "file"))
 		return nil
 	case "install", "adopt":
+		if from := a.Opts.Value("from"); sub == "adopt" && from != "" {
+			if len(pos) == 0 {
+				return errors.New("usage: lpm sys adopt --from book NAME...")
+			}
+			if err := needRoot(); err != nil {
+				return err
+			}
+			switch from {
+			case "book":
+				return a.sysAdoptBook(pos)
+			}
+			return fmt.Errorf("--from %q: book (the LFS and BLFS books' lists)", from)
+		}
 		n, err := one(sub + " NAME")
 		if err != nil {
 			return err

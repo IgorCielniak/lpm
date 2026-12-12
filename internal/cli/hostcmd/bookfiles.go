@@ -1,0 +1,326 @@
+package hostcmd
+
+import (
+	"bufio"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	"github.com/IgorCielniak/lpm/internal/blfs"
+)
+
+// sysIndex is what the system has in the places a book package's files are
+// looked up by name: man and info pages, translations, library directories
+// and pkg-config files, each read once.
+type sysIndex struct {
+	root   string
+	man    map[string][]string // program name → its man pages
+	info   map[string][]string // manual name → its info files
+	locale map[string][]string // text domain → its .mo files
+	libs   []string            // the files in the library directories (system paths)
+	pc     map[string][]string // libX → the .pc files that link -lX
+}
+
+var (
+	binDirs = []string{"/usr/bin", "/usr/sbin", "/usr/libexec"}
+	libDirs = []string{"/usr/lib", "/usr/lib64"}
+	compExt = []string{".gz", ".xz", ".bz2", ".zst"}
+)
+
+func newSysIndex(root string) *sysIndex {
+	x := &sysIndex{root: root, man: map[string][]string{}, info: map[string][]string{}, locale: map[string][]string{}, pc: map[string][]string{}}
+	sys := func(p string) string {
+		rel, _ := filepath.Rel(root, p)
+		return filepath.Join("/", rel)
+	}
+	// man pages: /usr/share/man[/LANG]/manS/NAME.S[.gz]
+	filepath.WalkDir(filepath.Join(root, "/usr/share/man"), func(p string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return nil
+		}
+		sect := strings.TrimPrefix(filepath.Base(filepath.Dir(p)), "man")
+		if sect == "" || sect[0] < '0' || sect[0] > '9' {
+			return nil
+		}
+		name := filepath.Base(p)
+		for _, c := range compExt {
+			name = strings.TrimSuffix(name, c)
+		}
+		if i := strings.LastIndex(name, "."); i > 0 && strings.HasPrefix(name[i+1:], sect[:1]) {
+			x.man[name[:i]] = append(x.man[name[:i]], sys(p))
+		}
+		return nil
+	})
+	if ents, err := os.ReadDir(filepath.Join(root, "/usr/share/info")); err == nil {
+		for _, e := range ents {
+			if n, _, ok := strings.Cut(e.Name(), ".info"); ok {
+				x.info[n] = append(x.info[n], filepath.Join("/usr/share/info", e.Name()))
+			}
+		}
+	}
+	if langs, err := os.ReadDir(filepath.Join(root, "/usr/share/locale")); err == nil {
+		for _, l := range langs {
+			dir := filepath.Join("/usr/share/locale", l.Name(), "LC_MESSAGES")
+			ents, _ := os.ReadDir(filepath.Join(root, dir))
+			for _, e := range ents {
+				if d, ok := strings.CutSuffix(e.Name(), ".mo"); ok {
+					x.locale[d] = append(x.locale[d], filepath.Join(dir, e.Name()))
+				}
+			}
+		}
+	}
+	seen := map[string]bool{}
+	for _, d := range libDirs {
+		real, err := filepath.EvalSymlinks(filepath.Join(root, d))
+		if err != nil || seen[real] {
+			continue
+		}
+		seen[real] = true
+		ents, _ := os.ReadDir(real)
+		for _, e := range ents {
+			if !e.IsDir() {
+				x.libs = append(x.libs, filepath.Join(d, e.Name()))
+			}
+		}
+	}
+	for _, d := range []string{"/usr/lib/pkgconfig", "/usr/lib64/pkgconfig", "/usr/share/pkgconfig"} {
+		ents, _ := os.ReadDir(filepath.Join(root, d))
+		for _, e := range ents {
+			if !strings.HasSuffix(e.Name(), ".pc") {
+				continue
+			}
+			pc := filepath.Join(d, e.Name())
+			for _, l := range pcLibs(filepath.Join(root, pc)) {
+				x.pc["lib"+l] = append(x.pc["lib"+l], pc)
+			}
+		}
+	}
+	return x
+}
+
+// pcLibs lists the library a .pc file describes: the first -lNAME of its
+// Libs line (the others are what it links against: libmpdec.pc has -lm,
+// and is not glibc's).
+func pcLibs(file string) []string {
+	f, err := os.Open(file)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	var out []string
+	sc := bufio.NewScanner(f)
+	for sc.Scan() {
+		line := sc.Text()
+		if !strings.HasPrefix(line, "Libs:") {
+			continue
+		}
+		for _, w := range strings.Fields(strings.TrimPrefix(line, "Libs:")) {
+			if l, ok := strings.CutPrefix(w, "-l"); ok && l != "" {
+				return []string{l}
+			}
+		}
+	}
+	return out
+}
+
+func (x *sysIndex) exists(p string) bool {
+	_, err := os.Lstat(filepath.Join(x.root, p))
+	return err == nil
+}
+
+// bookFiles lists the paths on the system that book package p, installed
+// at version ver, has by the book's lists: its programs (and the files
+// their symlinks point to next to them), their man pages, its libraries
+// (with their versioned names, .la files and the pkg-config files that link
+// them), its directories (the book's version in their names replaced by
+// ver), the paths the lists name, its info manual, translations and
+// documentation directory. Only what exists is listed.
+func (x *sysIndex) bookFiles(p *blfs.Package, ver string) []string {
+	set := map[string]bool{}
+	add := func(path string) {
+		if x.exists(path) {
+			set[path] = true
+		}
+	}
+	for _, prog := range p.Programs {
+		for _, d := range binDirs {
+			path := filepath.Join(d, prog)
+			if !x.exists(path) {
+				continue
+			}
+			set[path] = true
+			// a symlink to a file beside it (python3 → python3.14)
+			if t, err := os.Readlink(filepath.Join(x.root, path)); err == nil && !strings.Contains(t, "/") {
+				add(filepath.Join(d, t))
+			}
+		}
+		for _, m := range x.man[prog] {
+			set[m] = true
+		}
+	}
+	for _, lib := range p.Libraries {
+		stem := strings.TrimSuffix(lib, ".a")
+		so := strings.HasSuffix(lib, ".so") || strings.Contains(lib, ".so.")
+		for _, f := range x.libs {
+			b := filepath.Base(f)
+			if b == lib || so && strings.HasPrefix(b, lib+".") {
+				set[f] = true
+			}
+		}
+		if so {
+			base, _, _ := strings.Cut(lib, ".so")
+			for _, d := range libDirs {
+				add(filepath.Join(d, base+".la"))
+			}
+			for _, pc := range x.pc[base] {
+				set[pc] = true
+			}
+		} else {
+			for _, pc := range x.pc[stem] {
+				set[pc] = true
+			}
+		}
+	}
+	for _, d := range p.Directories {
+		if ver != "" && p.Version != "" && ver != p.Version {
+			d = strings.ReplaceAll(d, p.Version, ver)
+		}
+		if !x.exists(d) { // the book's /usr/lib/python3 is /usr/lib/python3.14
+			d = x.versionedSibling(d)
+		}
+		add(d)
+	}
+	for _, path := range p.Paths {
+		add(path)
+	}
+	names := map[string]bool{strings.ToLower(p.ID): true}
+	if p.Name != "" {
+		names[strings.ToLower(p.Name)] = true
+	}
+	for n := range names {
+		for _, f := range x.info[n] {
+			set[f] = true
+		}
+		for _, f := range x.locale[n] {
+			set[f] = true
+		}
+		add(filepath.Join("/usr/share/doc", n+"-"+ver))
+	}
+	out := make([]string, 0, len(set))
+	for p := range set {
+		out = append(out, p)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// softwareKey names the software a book package builds, so that the same
+// software in the LFS and the BLFS book (Python in LFS, python3 in BLFS)
+// counts as one claimant: its source archive's name without the version,
+// else its ID.
+func softwareKey(p *blfs.Package) string {
+	if p.URL == "" {
+		return "id:" + p.ID
+	}
+	s := strings.ToLower(filepath.Base(p.URL))
+	if i := strings.IndexAny(s, "0123456789"); i > 1 {
+		s = strings.TrimRight(s[:i], "-_.v")
+	}
+	return "src:" + s
+}
+
+// bookClaims maps each path to the software (softwareKey) whose book lists
+// claim it, over the book packages present on the system (and the IDs in
+// extra). A path below a claimed directory is claimed by it too. vers gives
+// the installed version of a package by ID ("" is the book's).
+func (x *sysIndex) bookClaims(books []*blfs.Book, extra map[string]bool, vers func(id string) string) map[string][]string {
+	claims := map[string][]string{}
+	for _, b := range books {
+		if b == nil {
+			continue
+		}
+		for id, p := range b.Pkgs {
+			if !extra[id] && bookPresent(p, x.root) == "" {
+				continue
+			}
+			key := softwareKey(p)
+			ver := cmpOr(vers(id), p.Version)
+			for _, f := range x.bookFiles(p, ver) {
+				for _, path := range x.expand(f) {
+					if !containsStr(claims[path], key) {
+						claims[path] = append(claims[path], key)
+					}
+				}
+			}
+		}
+	}
+	return claims
+}
+
+// versionedSibling finds the one directory next to d whose name is d's
+// followed by a version (python3 → python3.14); d itself when there is
+// not exactly one.
+func (x *sysIndex) versionedSibling(d string) string {
+	ents, err := os.ReadDir(filepath.Join(x.root, filepath.Dir(d)))
+	if err != nil {
+		return d
+	}
+	base, hit := filepath.Base(d), ""
+	for _, e := range ents {
+		n := e.Name()
+		if !e.IsDir() || !strings.HasPrefix(n, base) || len(n) < len(base)+2 {
+			continue
+		}
+		if sep := n[len(base)]; (sep == '.' || sep == '-') && n[len(base)+1] >= '0' && n[len(base)+1] <= '9' {
+			if hit != "" {
+				return d
+			}
+			hit = filepath.Join(filepath.Dir(d), n)
+		}
+	}
+	return cmpOr(hit, d)
+}
+
+// sharedDirs are where other software installs modules into a language's
+// tree: a book package that lists the tree does not get what is in them
+// (each module's own record says whose a file is).
+var sharedDirs = map[string]bool{"site-packages": true, "dist-packages": true, "site_perl": true, "vendor_perl": true}
+
+// expand lists a path and, for a directory, everything below it except
+// what is in the shared module directories.
+func (x *sysIndex) expand(path string) []string {
+	out := []string{path}
+	full := filepath.Join(x.root, path)
+	if fi, err := os.Lstat(full); err != nil || !fi.IsDir() {
+		return out
+	}
+	filepath.WalkDir(full, func(p string, d os.DirEntry, err error) error {
+		if err != nil || p == full {
+			return nil
+		}
+		rel, _ := filepath.Rel(x.root, p)
+		out = append(out, filepath.Join("/", rel))
+		if d.IsDir() && sharedDirs[d.Name()] {
+			return filepath.SkipDir // the directory, not its contents
+		}
+		return nil
+	})
+	return out
+}
+
+func containsStr(l []string, s string) bool {
+	for _, x := range l {
+		if x == s {
+			return true
+		}
+	}
+	return false
+}
+
+func cmpOr(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
+}

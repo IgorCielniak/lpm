@@ -48,8 +48,35 @@ func (s *Store) Adopt(pkg *Package, stage string) (*AdoptReport, *Tx, error) {
 // directory brings everything below it. Paths that are not on disk, or that
 // another package owns, are left out (and reported); nothing on disk changes.
 func (s *Store) AdoptPaths(pkg *Package, paths []string) (*AdoptReport, *Tx, error) {
+	var all []string
+	for _, p := range paths {
+		all = append(all, p)
+		c, err := s.Canonical(p)
+		if err != nil {
+			return nil, nil, err
+		}
+		if fi, err := os.Lstat(s.real(c)); err == nil && fi.IsDir() {
+			err := filepath.WalkDir(s.real(c), func(q string, d fs.DirEntry, err error) error {
+				if err != nil {
+					return err
+				}
+				rel, _ := filepath.Rel(s.Root, q)
+				all = append(all, filepath.Join("/", rel))
+				return nil
+			})
+			if err != nil {
+				return nil, nil, err
+			}
+		}
+	}
+	return s.AdoptList(pkg, all)
+}
+
+// AdoptList is AdoptPaths without expanding directories: exactly the
+// listed paths (a directory is recorded as one, not what is in it).
+func (s *Store) AdoptList(pkg *Package, paths []string) (*AdoptReport, *Tx, error) {
 	if pkg.Source == "" || pkg.Source == SourceBuild {
-		return nil, nil, errors.New("AdoptPaths needs the Source of the list")
+		return nil, nil, errors.New("adopting from a list needs the Source of the list")
 	}
 	if err := s.canAdopt(pkg); err != nil {
 		return nil, nil, err
@@ -57,43 +84,24 @@ func (s *Store) AdoptPaths(pkg *Package, paths []string) (*AdoptReport, *Tx, err
 	seen := map[string]bool{}
 	var listed []Entry
 	var missing []string
-	add := func(p string) error {
+	for _, p := range paths {
 		c, err := s.Canonical(p)
 		if err != nil {
-			return err
+			return nil, nil, err
 		}
 		if seen[c] {
-			return nil
+			continue
 		}
 		seen[c] = true
 		e, there, err := s.onDisk(c)
 		if err != nil {
-			return err
+			return nil, nil, err
 		}
 		if !there {
 			missing = append(missing, c)
-			return nil
+			continue
 		}
 		listed = append(listed, e)
-		return nil
-	}
-	for _, p := range paths {
-		if err := add(p); err != nil {
-			return nil, nil, err
-		}
-		c, _ := s.Canonical(p)
-		if fi, err := os.Lstat(s.real(c)); err == nil && fi.IsDir() {
-			err := filepath.WalkDir(s.real(c), func(q string, d fs.DirEntry, err error) error {
-				if err != nil {
-					return err
-				}
-				rel, _ := filepath.Rel(s.Root, q)
-				return add(filepath.Join("/", rel))
-			})
-			if err != nil {
-				return nil, nil, err
-			}
-		}
 	}
 	rep, tx, err := s.record(pkg, listed, false)
 	if rep != nil {

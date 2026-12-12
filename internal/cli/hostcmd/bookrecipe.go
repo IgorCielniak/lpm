@@ -24,7 +24,7 @@ import (
 // its build steps as `steps` (run as the user) and its install steps as
 // `install` (run as root over an overlay of /, so the commands stay as the
 // book has them). Tests are left out.
-func (a app) recipeFromBook(name, from string) error {
+func (a app) recipeFromBook(name, from string, show bool) error {
 	kind, id, _ := strings.Cut(from, ":")
 	var (
 		book  *blfs.Book
@@ -147,7 +147,9 @@ install = '''
 %s
 '''
 `, title, p.Title, steps, inst)
-	fmt.Print(rec + "\n" + bt)
+	if show {
+		fmt.Print(rec + "\n" + bt)
+	}
 	if a.Dry() {
 		return nil
 	}
@@ -170,7 +172,11 @@ install = '''
 	if err := os.WriteFile(filepath.Join(dir, "build.toml"), []byte(bt), 0o644); err != nil {
 		return err
 	}
-	ui.Info("wrote %s (adopt the installed copy: sudo lpm sys adopt %s; or install it: sudo lpm sys install %s)", dir, name, name)
+	if show {
+		ui.Info("wrote %s (adopt the installed copy: sudo lpm sys adopt %s; or install it: sudo lpm sys install %s)", dir, name, name)
+	} else {
+		ui.Info("wrote the recipe %s (%s)", name, verified)
+	}
 	if recipe.Changed != nil {
 		recipe.Changed(dir, name, "new system recipe from the "+title+" "+book.Release+" book, version "+p.Version)
 	}

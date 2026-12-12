@@ -68,7 +68,8 @@ type Package struct {
 // 6: brace forms in the lists (libc.{a,so}: glibc and gcc lost most of their
 // libraries), static and versioned library names, the "Installed
 // Directories" list, absolute paths in the lists.
-const ParserVersion = 6
+// 7: no section number in an LFS package's name ("8.80. Procps-ng").
+const ParserVersion = 7
 
 // testParaRE: a paragraph that introduces a test block ("To test the
 // results", "the test suite", "shut down the server during the tests",
@@ -111,6 +112,7 @@ var (
 	kOptRE    = regexp.MustCompile(`(<\*/M>|<\*>|<M>|<M/\*>|\[\*\]|<\*/M/ >)[^\n]*?\[([A-Z0-9_]+)\]\s*$`)
 	progRE    = regexp.MustCompile(`(?si)Installed Programs?:</strong>\s*<span class="segbody">(.*?)</span>`)
 	libsRE    = regexp.MustCompile(`(?si)Installed Librar(?:y|ies):</strong>\s*<span class="segbody">(.*?)</span>`)
+	sectNumRE = regexp.MustCompile(`^[0-9.]+[\s\x{00a0}]+`)
 	dirsRE    = regexp.MustCompile(`(?si)Installed Director(?:y|ies):</strong>\s*<span class="segbody">(.*?)</span>`)
 	libNameRE = regexp.MustCompile(`^(?:lib|ld-)[\w+.-]*?\.(?:a|so)(?:\.[\w.]+)?$`)
 	soRE      = regexp.MustCompile(`\blib[\w+.-]*?\.so\b`)
@@ -267,6 +269,7 @@ func Parse(page string) (*Book, error) {
 		if m := verRE.FindStringSubmatch(p.Title); m != nil {
 			p.Name, p.Version = m[1], m[2]
 		}
+		p.Name = sectNumRE.ReplaceAllString(p.Name, "") // the LFS book's "8.80. Procps-ng"
 		info := strings.Join(divs(sec, "package"), "")
 		main, extra, _ := strings.Cut(info, "Additional Downloads")
 		if m := dlRE.FindStringSubmatch(main); m != nil {

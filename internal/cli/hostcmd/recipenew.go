@@ -167,7 +167,7 @@ func (a app) recipeNew(args []string) error {
 		if err := checkRecipeName(args[0]); err != nil {
 			return err
 		}
-		return a.recipeFromBook(args[0], from)
+		return a.recipeFromBook(args[0], from, true)
 	}
 	if len(args) != 2 {
 		return errors.New("usage: lpm recipes new NAME URL [--version V] [--unverified] [-n] | NAME --from lfs:PACKAGE|blfs:PACKAGE")
