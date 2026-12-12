@@ -447,3 +447,13 @@ func TestArchChecksums(t *testing.T) {
 		t.Error("accepted an Arch name with capitals")
 	}
 }
+
+func TestKernelOrgChecksumsParse(t *testing.T) {
+	base := `version = "7.1.8"` + "\n" + `source = "https://x/linux-7.1.8.tar.xz"` + "\n" + `sha256 = "` + h + `"` + "\n"
+	if _, err := Parse("linux-api-headers", base+`checksums = "kernel.org:linux"`); err != nil {
+		t.Error(err)
+	}
+	if _, err := Parse("linux-api-headers", base+`checksums = "kernel.org:other"`); err == nil {
+		t.Error("accepted kernel.org:other")
+	}
+}

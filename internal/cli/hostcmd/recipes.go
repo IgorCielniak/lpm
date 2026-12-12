@@ -107,6 +107,8 @@ func init() {
 			"                        lists a release, lpm upgrade waits and downloads nothing\n" +
 			"  checksums   = \"fedora:PACKAGE\"   the same against Fedora's sources file of the\n" +
 			"                        package (rawhide, then the newest release branches, SHA512)\n" +
+			"  checksums   = \"kernel.org:linux\"   the same against kernel.org's sha256sums.asc of the\n" +
+			"                        release's series, signed by its checksum autosigner (pinned key)\n" +
 			"  checksums   = \"arch:PACKAGE\"   the same against the sha256sums/sha512sums of Arch's\n" +
 			"                        PKGBUILD of that release (its tag VERSION-1..3 in Arch's packaging)\n" +
 			"  checksums   = \"blfs:ID\"   the same against the BLFS book's MD5 (a weak hash; the\n" +

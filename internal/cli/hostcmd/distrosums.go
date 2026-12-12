@@ -17,8 +17,11 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/IgorCielniak/lpm/internal/config"
 	"github.com/IgorCielniak/lpm/internal/fetch"
+	"github.com/IgorCielniak/lpm/internal/kernel"
 	"github.com/IgorCielniak/lpm/internal/recipe"
+	"github.com/ProtonMail/go-crypto/openpgp"
 )
 
 // Distributions that publish the checksums of the upstream files they
@@ -106,6 +109,30 @@ func (a app) fedoraBranchMatch(pkg, file string) (string, *distFile) {
 func (a app) distroFiles(rec *recipe.Recipe, version string) (where string, files []distFile, ok bool, err error) {
 	kind, id := rec.DistroChecksums()
 	switch kind {
+	case "kernel.org":
+		where = "kernel.org's signed sha256sums.asc"
+		major, _, _ := strings.Cut(version, ".")
+		if major == "" {
+			return where, nil, true, errors.New("no version to look up")
+		}
+		u := strings.TrimSuffix(cmp.Or(os.Getenv("LPM_KERNEL_CDN"), kernel.CDN), "/") + "/v" + major + ".x/sha256sums.asc"
+		asc, err := a.Env.Fetch.Get(a.Ctx, u, nil)
+		if err != nil {
+			return where, nil, true, err
+		}
+		ring, err := a.kernelOrgKey()
+		if err != nil {
+			return where, nil, true, err
+		}
+		sums, err := kernel.VerifiedSums(ring, asc)
+		if err != nil {
+			return where, nil, true, err
+		}
+		for name, h := range sums {
+			files = append(files, distFile{Name: name, Algo: "SHA256", Hex: strings.ToLower(h)})
+		}
+		sort.Slice(files, func(i, j int) bool { return files[i].Name < files[j].Name })
+		return where, files, true, nil
 	case "arch":
 		where = "Arch's PKGBUILD of " + id
 		if version == "" {
@@ -272,4 +299,20 @@ func distFileNames(files []distFile) string {
 		n = append(n, d.Name)
 	}
 	return strings.Join(n, ", ")
+}
+
+// kernelOrgKey is kernel.org's checksum autosigner key (pinned to its
+// fingerprint): lpm kernel's copy, else from its Web Key Directory.
+func (a app) kernelOrgKey() (openpgp.EntityList, error) {
+	s := kernel.Autosigner
+	if b, err := os.ReadFile(filepath.Join(config.SystemPaths().Data, "kernel", "keys", s.Local()+".pgp")); err == nil {
+		if ring, err := kernel.PinnedKey(b, s.Fingerprint); err == nil {
+			return ring, nil
+		}
+	}
+	b, err := a.Env.Fetch.GetBytes(a.Ctx, kernel.WKDURLs(s.Email))
+	if err != nil {
+		return nil, fmt.Errorf("key of %s: %w", s.Email, err)
+	}
+	return kernel.PinnedKey(b, s.Fingerprint)
 }
