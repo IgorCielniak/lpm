@@ -1,7 +1,9 @@
 package hostcmd
 
 import (
+	"crypto/md5"
 	"fmt"
+	"path/filepath"
 	"strings"
 
 	"github.com/IgorCielniak/lpm/internal/blfs"
@@ -101,6 +103,14 @@ func (a app) sysAdopt(from string, names []string) error {
 				continue
 			}
 			extra[j.id] = true
+		case "archive":
+			if j.ver == "" && j.p == nil {
+				out = append(out, adoptOutcome{n, "neither a recipe nor a book page: its archive is not known", true})
+				continue
+			}
+			if j.ver == "" {
+				j.ver = j.p.Version
+			}
 		case "records":
 			r, ok := x.findRecord(n)
 			if !ok && j.p != nil {
@@ -181,6 +191,42 @@ func (a app) sysAdopt(from string, names []string) error {
 				note = fmt.Sprintf("; %s the lists of other installed software name too, left out", ui.NOf(len(sharedPaths), "path"))
 			}
 			how, source = "the "+strings.ToUpper(j.kind)+" book's lists", sysstore.SourceBook
+		case "archive":
+			file, err := a.adoptArchive(j)
+			if err != nil {
+				out = append(out, adoptOutcome{label, err.Error(), true})
+				continue
+			}
+			if file == "" { // -n: the recipe is to be written first
+				ui.Info("would write the recipe %s from the %s book (%s:%s); its archive then tells its files", j.name, strings.ToUpper(j.kind), j.kind, j.id)
+				out = append(out, adoptOutcome{label, "would write its recipe, then record the files of its archive found on the system", false})
+				continue
+			}
+			matches, total, err := x.archiveFiles(file)
+			if err != nil {
+				out = append(out, adoptOutcome{label, filepath.Base(file) + ": " + err.Error(), true})
+				continue
+			}
+			if len(matches) == 0 {
+				out = append(out, adoptOutcome{label, fmt.Sprintf("none of the %d files of %s are on this system (another version installed?)", total, filepath.Base(file)), true})
+				continue
+			}
+			stamped := 0
+			for _, m := range matches {
+				mine = append(mine, m.path)
+				if m.changed > 0 {
+					stamped++
+				}
+				if verbose && a.Dry() {
+					extra := ""
+					if m.changed > 0 {
+						extra = ui.Dim(fmt.Sprintf(" (%d line(s) changed at install)", m.changed))
+					}
+					fmt.Printf("    %s %s %s%s\n", m.member, ui.Dim("is"), m.path, extra)
+				}
+			}
+			how = fmt.Sprintf("its archive (%d of its %d files: %d the same, %d with a few lines changed at install)", len(matches), total, len(matches)-stamped, stamped)
+			source = sysstore.SourceArchive
 		case "records":
 			mine = j.rec.paths
 			what := "RECORD"
@@ -194,7 +240,7 @@ func (a app) sysAdopt(from string, names []string) error {
 				ui.Info("would write the recipe %s from the %s book (%s:%s)", j.name, strings.ToUpper(j.kind), j.kind, j.id)
 			}
 			out = append(out, adoptOutcome{label, fmt.Sprintf("would record %s from %s%s", ui.NOf(len(mine), "path"), how, note), false})
-			if verbose {
+			if verbose && from != "archive" {
 				for _, m := range mine {
 					fmt.Println("    " + m)
 				}
@@ -258,4 +304,33 @@ func reportAdopt(out []adoptOutcome, dry bool) error {
 		return &cli.ExitError{Code: 1}
 	}
 	return nil
+}
+
+// adoptArchive returns a verified copy of the source archive of a package
+// adopted --from archive: its recipe's (written from the book first when
+// there is none), or with -n and no recipe the copy of the book's archive
+// in /sources when its MD5 is the book's ("" when there is none: the
+// recipe would have to be written to know).
+func (a app) adoptArchive(j adoptJob) (string, error) {
+	rec, err := a.findRecipe(j.name)
+	if err != nil && j.p != nil {
+		if a.Dry() {
+			local := filepath.Join("/sources", filepath.Base(j.p.URL))
+			if s, err := fileHash(local, md5.New()); err == nil && j.p.MD5 != "" && s == j.p.MD5 {
+				return local, nil
+			}
+			return "", nil
+		}
+		if err := a.recipeFromBook(j.name, j.kind+":"+j.id, false); err != nil {
+			return "", fmt.Errorf("writing its recipe: %w", err)
+		}
+		rec, err = a.findRecipe(j.name)
+	}
+	if err != nil {
+		return "", err
+	}
+	if rec.Archive.SHA256 == "" {
+		return "", fmt.Errorf("its recipe has no source archive")
+	}
+	return a.recipeArchive(rec.Archive)
 }

@@ -22,7 +22,7 @@ func init() {
 	cli.Register(&cli.Command{Name: "sys", Lock: false,
 		Dry: cli.ReadOnly, DrySub: map[string]cli.DryMode{"install": cli.DryRun, "adopt": cli.DryRun, "remove": cli.DryRun,
 			"rm": cli.DryRun, "undo": cli.DryRun},
-		Args: "[list] | info NAME | files NAME | owner PATH... | check [NAME...] | unowned [DIR...] | install NAME | adopt NAME | adopt --from book|records NAME... | remove NAME... | history | undo [ID]",
+		Args: "[list] | info NAME | files NAME | owner PATH... | check [NAME...] | unowned [DIR...] | install NAME | adopt NAME | adopt --from book|records|archive NAME... | remove NAME... | history | undo [ID]",
 		Help: "System packages: software in /usr, /etc and /var of a host without a distribution package manager\n\n" +
 			"A recipe with target = \"system\" builds with PREFIX=/usr; lpm records every file it installs\n" +
 			"(a manifest per package) and changes the system so that each change can be undone.\n\n" +
@@ -52,6 +52,10 @@ func init() {
 			"  adopt --from records NAME...  the files Python or Perl software recorded installing (a\n" +
 			"                        dist-info RECORD, a .packlist; Perl's own for perl): exact, and the\n" +
 			"                        version is the record's\n" +
+			"  adopt --from archive NAME...  software that only copies files (man-pages, fonts, data):\n" +
+			"                        the files of its recipe's verified source archive that the system has\n" +
+			"                        with the same content (a file whose content more than one system file\n" +
+			"                        has is left out)\n" +
 			"  remove NAME...        remove packages (configuration you changed stays)\n" +
 			"  history               the changes, newest last\n" +
 			"  undo [ID]             revert a change (default: the newest not undone): what it installed goes,\n" +
@@ -494,16 +498,16 @@ func cmdSys(a app) error {
 	case "install", "adopt":
 		if from := a.Opts.Value("from"); sub == "adopt" && from != "" {
 			if len(pos) == 0 {
-				return errors.New("usage: lpm sys adopt --from book|records NAME...")
+				return errors.New("usage: lpm sys adopt --from book|records|archive NAME...")
 			}
 			if err := needRoot(); err != nil {
 				return err
 			}
 			switch from {
-			case "book", "records":
+			case "book", "records", "archive":
 				return a.sysAdopt(from, pos)
 			}
-			return fmt.Errorf("--from %q: book (the LFS and BLFS books' lists) or records (what Python and Perl software recorded installing)", from)
+			return fmt.Errorf("--from %q: book (the LFS and BLFS books' lists), records (what Python and Perl software recorded installing) or archive (the files of its source archive found on the system)", from)
 		}
 		n, err := one(sub + " NAME")
 		if err != nil {

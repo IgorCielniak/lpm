@@ -1,6 +1,11 @@
 package e2e
 
 import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
+	"crypto/sha256"
+	"encoding/hex"
 	"os"
 	"path/filepath"
 	"strings"
@@ -171,6 +176,10 @@ func TestSysAdoptRecords(t *testing.T) {
 	if err := lfs.Save(filepath.Join(e.Root, "cache", "lfs", "index.gob.gz")); err != nil {
 		t.Fatal(err)
 	}
+	os.MkdirAll(filepath.Join(e.Root, "cache", "blfs"), 0o755)
+	if err := (&blfs.Book{Release: "1", Kind: "blfs", Parser: blfs.ParserVersion, Pkgs: map[string]*blfs.Package{}}).Save(filepath.Join(e.Root, "cache", "blfs", "index.gob.gz")); err != nil {
+		t.Fatal(err)
+	}
 	rdir := filepath.Join(e.Root, "etc", "recipes")
 	for name, ver := range map[string]string{"pip": "26.0", "python": "3.14.7", "perl": "5.44.0", "xml-parser": "2.60"} {
 		os.MkdirAll(filepath.Join(rdir, name), 0o755)
@@ -226,4 +235,95 @@ verified = "test"
 	mustContain(t, xp, "/usr/lib/perl5/5.44/site_perl/XML/Parser/\n")
 	mustLack(t, xp, "/usr/lib/perl5/5.44/site_perl/\n") // the tree's root is perl's
 
+}
+
+// TestSysAdoptArchive: lpm sys adopt --from archive records the files of a
+// recipe's verified source archive that the system has: the same content
+// (a/man1/x.1 is /usr/share/man/man1/x.1), or the same lines but a version
+// stamped in at install; not a file whose content two system files have,
+// not a generic name (COPYING) matched on its name alone, not a file whose
+// content differs more.
+func TestSysAdoptArchive(t *testing.T) {
+	e := newEnv(t, "LPM_NATIVE=lfs")
+	root := t.TempDir()
+	e.vars = append(e.vars, "LPM_SYS_ROOT="+root)
+	page := func(name, rel string) string {
+		return ".TH " + name + " 1 2026-02-08 \"Linux man-pages " + rel + "\"\n.SH NAME\n" + name + " \\- does things\n.SH DESCRIPTION\nLine one.\nLine two.\n"
+	}
+	members := map[string]string{
+		"mp-1.0/man/man1/same.1":    page("same", "1.0"),
+		"mp-1.0/man/man1/stamped.1": page("stamped", "(unreleased)"),
+		"mp-1.0/man/man1/other.1":   page("other", "(unreleased)"),
+		"mp-1.0/man/man7/twice.7":   "twice\n",
+		"mp-1.0/COPYING":            "GPL\n",
+		"mp-1.0/Makefile":           "all:\n",
+	}
+	system := map[string]string{
+		"/usr/share/man/man1/same.1":      page("same", "1.0"),
+		"/usr/share/man/man1/stamped.1":   page("stamped", "1.0"),
+		"/usr/share/man/man1/other.1":     "entirely\nother\ncontent\nof\nthe\nsame\nlength\nmaybe\nnot\n",
+		"/usr/share/man/man7/twice.7":     "twice\n",
+		"/usr/share/doc/man/man7/twice.7": "twice\n", // as much path in common: which?
+		"/usr/share/licenses/COPYING":     "GPL\n",
+	}
+	for p, c := range system {
+		full := filepath.Join(root, p)
+		os.MkdirAll(filepath.Dir(full), 0o755)
+		os.WriteFile(full, []byte(c), 0o644)
+	}
+	var buf bytes.Buffer
+	zw := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(zw)
+	for n, c := range members {
+		tw.WriteHeader(&tar.Header{Name: n, Mode: 0o644, Size: int64(len(c)), Typeflag: tar.TypeReg})
+		tw.Write([]byte(c))
+	}
+	tw.Close()
+	zw.Close()
+	arc := filepath.Join(t.TempDir(), "mp-1.0.tar.gz")
+	os.WriteFile(arc, buf.Bytes(), 0o644)
+	sum := sha256.Sum256(buf.Bytes())
+	rdir := filepath.Join(e.Root, "etc", "recipes", "mp")
+	os.MkdirAll(rdir, 0o755)
+	os.WriteFile(filepath.Join(rdir, "recipe.toml"), []byte(`version = "1.0"
+cache = "`+arc+`"
+sha256 = "`+hex.EncodeToString(sum[:])+`"
+target = "system"
+verified = "test"
+`), 0o644)
+	for _, kind := range []string{"lfs", "blfs"} { // no book has it
+		os.MkdirAll(filepath.Join(e.Root, "cache", kind), 0o755)
+		b := &blfs.Book{Release: "1", Kind: kind, Parser: blfs.ParserVersion, Pkgs: map[string]*blfs.Package{}}
+		if err := b.Save(filepath.Join(e.Root, "cache", kind, "index.gob.gz")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	os.MkdirAll(filepath.Join(root, "var/lib"), 0o755)
+	before := treeOf(t, root)
+
+	out := e.run("sys", "adopt", "--from", "archive", "mp")
+	mustContain(t, out, "recorded 2 paths from its archive (2 of its 6 files: 1 the same, 1 with a few lines changed at install)")
+	if treeOf(t, root) != before {
+		t.Fatal("adopting changed the system")
+	}
+	files := e.run("sys", "files", "mp")
+	mustContain(t, files, "/usr/share/man/man1/same.1")
+	mustContain(t, files, "/usr/share/man/man1/stamped.1")
+	for _, no := range []string{"other.1", "twice.7", "COPYING"} {
+		mustLack(t, files, no)
+	}
+	mustContain(t, e.run("sys", "info", "mp"), "listed from")
+
+	// a recipe whose archive copy does not match its sha256
+	rdir = filepath.Join(e.Root, "etc", "recipes", "mp-bad")
+	os.MkdirAll(rdir, 0o755)
+	os.WriteFile(filepath.Join(rdir, "recipe.toml"), []byte(`version = "1.0"
+cache = "`+arc+`"
+sha256 = "`+strings.Repeat("1", 64)+`"
+target = "system"
+verified = "test"
+`), 0o644)
+	if out, err := e.try("sys", "adopt", "--from", "archive", "mp-bad"); err == nil {
+		t.Errorf("an archive that does not match its sha256 was used:\n%s", out)
+	}
 }

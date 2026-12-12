@@ -21,6 +21,7 @@ type sysIndex struct {
 	libs   []string            // the files in the library directories (system paths)
 	pc     map[string][]string // libX → the .pc files that describe it
 	recs   *[]swRecord         // the install records (records)
+	names  map[string][]sysFile
 }
 
 var (
