@@ -254,7 +254,7 @@ func (a app) verifyRelease(rec *recipe.Recipe, version, srcURL, file string) (st
 			return "", err
 		}
 		fpr := rec.Fingerprint()
-		if err := a.checkSignature(fpr, rec.SigningKeyURL, sig, signed); err != nil {
+		if err := a.checkSignature(fpr, rec.SigningKeyURL, rec.SignaturePolicy, sig, signed); err != nil {
 			return "", err
 		}
 		did = append(did, "OpenPGP signature by "+fpr)
@@ -277,7 +277,7 @@ func (a app) verifyRelease(rec *recipe.Recipe, version, srcURL, file string) (st
 // the key with fingerprint fpr. The key comes from the keyserver by that
 // fingerprint (cached); a fingerprint is a hash of the key, so a wrong key
 // cannot pass.
-func (a app) checkSignature(fpr, keyURL, sig, file string) error {
+func (a app) checkSignature(fpr, keyURL, policy, sig, file string) error {
 	sqv, err := exec.LookPath("sqv")
 	if err != nil {
 		return errors.New("checking OpenPGP signatures needs sqv (Sequoia's verifier) on PATH")
@@ -303,8 +303,20 @@ func (a app) checkSignature(fpr, keyURL, sig, file string) error {
 			return err
 		}
 	}
+	var env []string
+	if policy == "sha1-bindings" {
+		// SHA-1 where only second pre-image resistance matters (the key's own
+		// binding signatures); signatures over data still need collision resistance
+		pf := filepath.Join(filepath.Dir(keyring), "policy-sha1-bindings.toml")
+		if err := os.WriteFile(pf, []byte("[hash_algorithms]\nsha1.second_preimage_resistance = \"always\"\n"), 0o644); err != nil {
+			return err
+		}
+		env = append(os.Environ(), "SEQUOIA_CRYPTO_POLICY="+pf)
+	}
 	verify := func() error {
-		out, err := exec.Command(sqv, "--keyring", keyring, sig, file).Output()
+		cmd := exec.Command(sqv, "--keyring", keyring, sig, file)
+		cmd.Env = env // nil: lpm's environment
+		out, err := cmd.Output()
 		if err != nil {
 			msg := ""
 			if ee, ok := err.(*exec.ExitError); ok {
