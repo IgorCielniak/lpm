@@ -23,7 +23,9 @@ import (
 // that lpm build recipe:NAME rebuilds it after the source tree is gone.
 
 func init() {
-	cli.Register(&cli.Command{Name: "recipes", Dry: cli.ReadOnly, DrySub: map[string]cli.DryMode{"bump": cli.DryRun, "new": cli.DryRun, "audit": cli.DryRun, "depends": cli.DryRun}, Args: "[list] | show NAME | check [NAME...] | bump NAME [VERSION] [--unverified] [-n] | new NAME URL | audit [NAME...] [--apply]",
+	cli.Register(&cli.Command{Name: "recipes", Dry: cli.ReadOnly, DrySub: map[string]cli.DryMode{"bump": cli.DryRun, "new": cli.DryRun, "audit": cli.DryRun, "depends": cli.DryRun,
+		"repo": cli.ReadOnly, "repo init": cli.DryRefused, "repo remote": cli.DryRefused, "repo sync": cli.DryRefused,
+		"repo undo": cli.DryRun}, Args: "[list] | show NAME | check [NAME...] | bump NAME [VERSION] [--unverified] [-n] | new NAME URL | audit [NAME...] [--apply]",
 		Help: "Machine recipes: how this machine builds a package, kept for rebuilding it later\n\n" +
 			"A recipe lives in <config>/recipes/NAME (/etc/lpm/recipes/NAME for root): recipe.toml\n" +
 			"says where the source comes from (an archive with its sha256 and an optional local\n" +
@@ -46,7 +48,12 @@ func init() {
 			"               the distributions offer for them; --apply adds those lines\n" +
 			"  depends [NAME...] [--apply]  what the installed builds link (libraries of other\n" +
 			"               recipes' builds) against their depends; --apply adds the missing ones\n" +
-			"               (every build from a recipe adds them by itself)\n\n" +
+			"               (every build from a recipe adds them by itself)\n" +
+			"  repo init | status | log [NAME] | undo [COMMIT] | remote URL [--key SSH-KEY] | sync\n" +
+			"               the recipes as a git repository: after init, every change lpm makes\n" +
+			"               to a recipe is a commit (upgrades, bumps, audit, depends, new recipes);\n" +
+			"               undo reverts one; remote and sync keep a copy on a forge (--key: the\n" +
+			"               SSH key root pushes with)\n\n" +
 			"Run as a user, list, show, check and the lpm upgrade report also read the machine's\n" +
 			"recipes in /etc/lpm/recipes (your own ~/.config/lpm/recipes come first).\n\n" +
 			"recipe.toml keys: version, source, sha256, cache, git, commit, patches, files,\n" +
@@ -342,6 +349,8 @@ func cmdRecipes(a app) error {
 		return a.recipeAudit(args)
 	case "depends":
 		return a.recipeDepends(args)
+	case "repo":
+		return a.recipeRepoCmd(args)
 	case "check":
 		recs, errs := a.listRecipes()
 		bad := len(errs)

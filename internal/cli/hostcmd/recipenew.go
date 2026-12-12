@@ -30,7 +30,7 @@ import (
 // recipe its checksums (and a release source when the URL has none).
 
 func init() {
-	cli.RegisterValueFlags("version") // lpm recipes new --version V (and self-update --version TAG)
+	cli.RegisterValueFlags("version", "key") // lpm recipes new --version V (and self-update --version TAG)
 }
 
 // distroMatch is a distribution that lists a file.
@@ -260,6 +260,9 @@ func (a app) recipeNew(args []string) error {
 	}
 	keep = true
 	ui.Info("wrote %s and an empty build.toml (build it: sudo lpm build --native recipe:%s)", filepath.Join(dir, "recipe.toml"), name)
+	if recipe.Changed != nil {
+		recipe.Changed(dir, name, "new recipe, version "+ver)
+	}
 	return nil
 }
 

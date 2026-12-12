@@ -470,7 +470,9 @@ func (r *Recipe) SetCommit(commit, version string) error {
 		os.Remove(tmp)
 		return err
 	}
+	prev := r.Version
 	r.Version, r.Commit = version, commit
+	r.changed(fmt.Sprintf("%s → %s (commit %s)", prev, version, commit))
 	return nil
 }
 
@@ -578,17 +580,27 @@ func (r *Recipe) SetRelease(version, source, sha256, cache, verified string) err
 		os.Remove(tmp)
 		return err
 	}
+	prev := r.Version
 	r.Version, r.Archive.URL, r.Archive.SHA256, r.Verified = version, source, sha256, verified
 	if r.Archive.Cache != "" {
 		r.Archive.Cache = cache
 	}
+	what := prev + " → " + version
+	if verified != "" {
+		what += "\n\nverified: " + verified
+	}
+	r.changed(what)
 	return nil
 }
 
 // RestorePrev puts recipe.toml.prev back (after a failed upgrade build).
 func (r *Recipe) RestorePrev() error {
 	p := filepath.Join(r.Dir, "recipe.toml")
-	return os.Rename(p+".prev", p)
+	if err := os.Rename(p+".prev", p); err != nil {
+		return err
+	}
+	r.changed("back to the previous version (the build of the new one failed)")
+	return nil
 }
 
 // tomlString quotes s as a TOML basic string.
@@ -651,6 +663,11 @@ func (r *Recipe) AddKeys(kv [][2]string) error {
 		os.Remove(tmp)
 		return err
 	}
+	var keys []string
+	for _, x := range kv {
+		keys = append(keys, x[0]+" = "+x[1])
+	}
+	r.changed("added " + strings.Join(keys, ", "))
 	return nil
 }
 
@@ -711,5 +728,17 @@ func (r *Recipe) SetDepends(deps []string) error {
 		return err
 	}
 	r.Depends = deps
+	r.changed("depends = [" + strings.Join(deps, ", ") + "]")
 	return nil
+}
+
+// Changed, when set, is called after lpm changed the files of a recipe
+// (dir is its directory, what a description: the first line is a summary):
+// lpm commits the change when the recipes are a git repository.
+var Changed func(dir, name, what string)
+
+func (r *Recipe) changed(what string) {
+	if Changed != nil && r.Dir != "" {
+		Changed(r.Dir, r.Name, what)
+	}
 }

@@ -180,8 +180,9 @@ type Command struct {
 	Switches []string
 	Run      func(a *App) error
 	// Dry says what -n/--dry-run means for the command; DrySub per
-	// subcommand (the first positional argument; "" is none, and one it does
-	// not name gets Dry); DryFor, when set, decides per invocation instead.
+	// subcommand (the first positional argument, or the first two: "repo
+	// sync"; "" is none, and one it does not name gets Dry); DryFor, when
+	// set, decides per invocation instead.
 	// A command that declares nothing refuses -n: none ignores it by accident.
 	Dry    DryMode
 	DrySub map[string]DryMode
@@ -227,6 +228,11 @@ func (c *command) dryModeFor(f *Flags) dryMode {
 		sub := ""
 		if len(f.Pos) > 0 {
 			sub = f.Pos[0]
+		}
+		if len(f.Pos) > 1 { // two levels: "repo sync"
+			if m, ok := c.DrySub[sub+" "+f.Pos[1]]; ok {
+				return m
+			}
 		}
 		if m, ok := c.DrySub[sub]; ok {
 			return m
@@ -327,6 +333,9 @@ func Main(args []string) int {
 		what := c.Name
 		if len(fl.Pos) > 0 && (c.DryFor != nil || c.DrySub != nil) {
 			what += " " + fl.Pos[0]
+			if _, two := c.DrySub[strings.Join(fl.Pos[:min(2, len(fl.Pos))], " ")]; two && len(fl.Pos) > 1 {
+				what += " " + fl.Pos[1]
+			}
 		}
 		ui.Error("lpm %s has no dry run (-n): it would change things, so nothing was done", what)
 		return 2
