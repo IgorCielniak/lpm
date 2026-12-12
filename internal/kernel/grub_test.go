@@ -1,7 +1,9 @@
 package kernel
 
 import (
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -207,5 +209,42 @@ func TestSplitWords(t *testing.T) {
 	}
 	if braces(`source ${prefix}/x.cfg`) != 0 || braces(`menuentry 'x {' {`) != 1 || braces("}") != -1 {
 		t.Error("braces")
+	}
+}
+
+// TestEnvSet: lpm writes grubenv as grub-editenv does (1024 bytes, '#'
+// padding); grub-editenv reads what lpm wrote and lpm reads what it wrote.
+func TestEnvSet(t *testing.T) {
+	env, err := EnvSet("", "lpm_next", "lpm-7.3.8-luks-next")
+	if err != nil || len(env) != EnvSize || EnvGet(env, "lpm_next") != "lpm-7.3.8-luks-next" {
+		t.Fatalf("%q %v", env, err)
+	}
+	env2, _ := EnvSet(env, "saved_entry", "0")
+	env2, _ = EnvSet(env2, "lpm_next", "")
+	if EnvGet(env2, "lpm_next") != "" || EnvGet(env2, "saved_entry") != "0" || len(env2) != EnvSize {
+		t.Fatalf("%q", env2)
+	}
+	if _, err := EnvSet("", "lpm_next", "a\nb"); err == nil {
+		t.Error("newline accepted")
+	}
+	if _, err := EnvSet("", "x", strings.Repeat("v", EnvSize)); err == nil {
+		t.Error("oversized accepted")
+	}
+	editenv, err := exec.LookPath("grub-editenv")
+	if err != nil {
+		t.Skip("no grub-editenv to compare with")
+	}
+	p := filepath.Join(t.TempDir(), "grubenv")
+	os.WriteFile(p, []byte(env), 0o644)
+	out, err := exec.Command(editenv, p, "list").CombinedOutput()
+	if err != nil || strings.TrimSpace(string(out)) != "lpm_next=lpm-7.3.8-luks-next" {
+		t.Fatalf("grub-editenv list: %v %q", err, out)
+	}
+	if out, err := exec.Command(editenv, p, "set", "other=1").CombinedOutput(); err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+	b, _ := os.ReadFile(p)
+	if EnvGet(string(b), "other") != "1" || EnvGet(string(b), "lpm_next") != "lpm-7.3.8-luks-next" {
+		t.Fatalf("reading grub-editenv's file: %q", b)
 	}
 }

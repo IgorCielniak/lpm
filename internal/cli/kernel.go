@@ -10,7 +10,7 @@ import (
 )
 
 func init() {
-	register(&command{name: "kernel", args: "check [FEATURE|OPTION...] [--config FILE] | features | available | list | install [VERSION] | upgrade | remove REL... | default [REL] | clean | grub | settings",
+	register(&command{name: "kernel", args: "check [FEATURE|OPTION...] [--config FILE] | features | available | list | install [VERSION] | upgrade | remove REL... | default [REL] | try [REL] [--cancel] | clean | grub | settings",
 		help: "Kernels: check the configuration; build and install kernel.org releases (Linux From Scratch)\n\n" +
 			"  check                 every feature lpm knows (see `lpm kernel features`)\n" +
 			"  check FEATURE...      e.g. sandbox, flatpak, appimage, snapshots, staging\n" +
@@ -45,6 +45,10 @@ func init() {
 			"                        kernel.toml) besides the running and the default one\n" +
 			"  default [REL]         show or set GRUB's default entry (one `set default=` line in grub.cfg,\n" +
 			"                        after a backup)\n" +
+			"  try [REL] [--cancel]  boot REL once, at the next boot: GRUB clears it before booting it, so a\n" +
+			"                        kernel that does not come up is not booted again (grubenv lpm_next; the\n" +
+			"                        code is in lpm's GRUB file). Then lpm kernel default REL keeps it.\n" +
+			"                        Without REL: what the next boot will be\n" +
 			"  grub [--hook] [--write]   lpm's GRUB file and whether grub.cfg reads it; --hook adds the one\n" +
 			"                        line that does (backup first), --write rewrites the file\n" +
 			"  settings              the settings in effect, and a kernel.toml template\n\n" +
@@ -90,7 +94,7 @@ func cmdKernel(a *App) error {
 		}
 		return w.Flush()
 	case "check":
-	case "available", "list", "installed", "install", "upgrade", "remove", "default", "clean", "grub", "settings":
+	case "available", "list", "installed", "install", "upgrade", "remove", "default", "try", "clean", "grub", "settings":
 		k, err := a.kernelCtx()
 		if err != nil {
 			return err
@@ -108,6 +112,8 @@ func cmdKernel(a *App) error {
 			return k.cmdRemove(args)
 		case "default":
 			return k.cmdDefault(args)
+		case "try":
+			return k.cmdTry(args)
 		case "clean":
 			return k.cmdClean()
 		case "grub":
