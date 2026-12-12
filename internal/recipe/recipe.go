@@ -62,6 +62,9 @@ type Recipe struct {
 	Upstream    string  // git recipes: the repository new commits are fetched from; archive recipes: where releases are published (ReleaseSource)
 	Track       string  // the upstream branch lpm upgrade follows
 	Upgrade     string  // "" (auto) or "manual": rebuilt by lpm upgrade --builds only when named
+	// Target: "" builds into /opt/NAME/VERSION; "system" installs into /usr,
+	// /etc and /var as a system package (lpm sys), PREFIX=/usr
+	Target string
 	// lpm recipes bump: how a new release is verified ({version} in the URLs)
 	Checksums  string // URL of a checksum list (sha256/sha512 lines naming the source file), or gentoo:CAT/PN, fedora:PKG, blfs:ID
 	Signature  string // URL of a detached OpenPGP signature over Checksums (or over the source)
@@ -132,7 +135,7 @@ func Parse(name, src string) (*Recipe, error) {
 	}
 	strs := map[string]*string{"version": &r.Version, "source": &r.Archive.URL, "sha256": &r.Archive.SHA256,
 		"cache": &r.Archive.Cache, "git": &r.Git, "commit": &r.Commit, "installed": &r.Installed, "notes": &r.Notes,
-		"upstream": &r.Upstream, "track": &r.Track, "upgrade": &r.Upgrade,
+		"upstream": &r.Upstream, "track": &r.Track, "upgrade": &r.Upgrade, "target": &r.Target,
 		"checksums": &r.Checksums, "signature": &r.Signature, "signing_key": &r.SigningKey, "verified": &r.Verified}
 	lists := map[string]*[]string{"patches": &r.Patches, "files": &r.Files, "depends": &r.Depends}
 	for k, v := range tabs[""] {
@@ -184,6 +187,8 @@ func Parse(name, src string) (*Recipe, error) {
 		return nil, fmt.Errorf("track: %q is not a branch name", r.Track)
 	case r.Upgrade != "" && r.Upgrade != "manual":
 		return nil, fmt.Errorf("upgrade: %q (want \"manual\" or nothing)", r.Upgrade)
+	case r.Target != "" && r.Target != "system":
+		return nil, fmt.Errorf("target: %q (want \"system\", or nothing for /opt)", r.Target)
 	case (r.Checksums != "" || r.Signature != "" || r.SigningKey != "") && r.Git != "":
 		return nil, errors.New("checksums, signature and signing_key are for archive recipes")
 	case strings.HasPrefix(r.Checksums, "gentoo:") && !gentooAtomRE.MatchString(r.Checksums):

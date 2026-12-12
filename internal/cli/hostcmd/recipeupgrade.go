@@ -75,7 +75,7 @@ func upstreamCommit(ctx context.Context, upstream, branch string) (string, error
 // upgradeTrackedRecipe reports or (rebuild) builds a newer upstream commit of
 // a tracked git recipe whose current version is installed as /opt/NAME/cur.
 func (a app) upgradeTrackedRecipe(name, cur string, rec *recipe.Recipe, rebuild bool) {
-	if _, held := a.Global.Holds["opt:"+name]; held {
+	if _, held := a.Global.Holds[kindOf(rec).prefix+":"+name]; held {
 		ui.Info("%s: held at %s", name, cur)
 		return
 	}
@@ -88,13 +88,13 @@ func (a app) upgradeTrackedRecipe(name, cur string, rec *recipe.Recipe, rebuild 
 		a.Env.Logf("%s: %s is the newest commit on %s", name, rec.Commit[:8], rec.Track)
 		return
 	}
-	named := slices.Contains(a.Opts.Pos, name) || slices.Contains(a.Opts.Pos, "opt:"+name)
+	named := slices.Contains(a.Opts.Pos, name) || slices.Contains(a.Opts.Pos, kindOf(rec).prefix+":"+name)
 	if !rebuild || (rec.Upgrade == "manual" && !named) {
 		how := "sudo lpm upgrade --builds " + name
 		if rec.Upgrade == "manual" {
 			how += "; recipe upgrade = \"manual\": rebuilt only when named"
 		}
-		ui.Info("%s (/opt build from a recipe, follows %s): %s → %s (%s)", name, rec.Track, rec.Commit[:8], next[:8], how)
+		ui.Info("%s (%s, follows %s): %s → %s (%s)", name, kindOf(rec).label, rec.Track, rec.Commit[:8], next[:8], how)
 		return
 	}
 	if err := a.buildTrackedRecipe(name, cur, rec, next); err != nil {
@@ -104,7 +104,7 @@ func (a app) upgradeTrackedRecipe(name, cur string, rec *recipe.Recipe, rebuild 
 
 func (a app) buildTrackedRecipe(name, cur string, rec *recipe.Recipe, next string) error {
 	if os.Geteuid() != 0 && os.Getenv("LPM_OPT_ROOT") == "" {
-		return errors.New("building into /opt needs root (sudo lpm upgrade --builds …)")
+		return errors.New("installing a build needs root (sudo lpm upgrade --builds …)")
 	}
 	ctx, cancel := context.WithTimeout(a.Ctx, 2*time.Hour)
 	defer cancel()
@@ -150,8 +150,7 @@ func (a app) buildTrackedRecipe(name, cur string, rec *recipe.Recipe, next strin
 		}
 		return err
 	}
-	ui.Info("%s: the previous version stays in /opt/%s/%s (`lpm opt switch %s %s` goes back, `lpm opt remove %s %s` deletes it)",
-		name, name, cur, name, cur, name, cur)
+	previousNote(name, cur, rec)
 	a.rebuildBroken(name)
 	return nil
 }
@@ -208,7 +207,7 @@ func (a app) latestRecipeRelease(name string, rec *recipe.Recipe) (string, strin
 // than 1.6.12). Building needs a verifiable recipe; upgrade = "manual" builds
 // only when the recipe is named.
 func (a app) upgradeArchiveRecipe(name, cur string, rec *recipe.Recipe, rebuild bool) {
-	if _, held := a.Global.Holds["opt:"+name]; held {
+	if _, held := a.Global.Holds[kindOf(rec).prefix+":"+name]; held {
 		return
 	}
 	latest, src, err := a.latestRecipeRelease(name, rec)
@@ -222,15 +221,15 @@ func (a app) upgradeArchiveRecipe(name, cur string, rec *recipe.Recipe, rebuild 
 		return
 	}
 	verifiable := rec.Checksums != "" || rec.Signature != ""
-	named := slices.Contains(a.Opts.Pos, name) || slices.Contains(a.Opts.Pos, "opt:"+name)
+	named := slices.Contains(a.Opts.Pos, name) || slices.Contains(a.Opts.Pos, kindOf(rec).prefix+":"+name)
 	if where, files, ok, err := a.distroFiles(rec); ok {
 		// verified against a distribution: wait until it lists the release (no download before)
 		if err != nil {
-			ui.Info("%s (/opt build from a recipe): %s installed, %s released %s (%s, which verifies it, is unavailable: %v)", name, cur, src, latest, where, err)
+			ui.Info("%s (%s): %s installed, %s released %s (%s, which verifies it, is unavailable: %v)", name, kindOf(rec).label, cur, src, latest, where, err)
 			return
 		}
 		if !distLists(files, latest) {
-			ui.Info("%s (/opt build from a recipe): %s installed, %s released %s (waiting for %s to list it: the download is verified against it)", name, cur, src, latest, where)
+			ui.Info("%s (%s): %s installed, %s released %s (waiting for %s to list it: the download is verified against it)", name, kindOf(rec).label, cur, src, latest, where)
 			return
 		}
 	}
@@ -244,7 +243,7 @@ func (a app) upgradeArchiveRecipe(name, cur string, rec *recipe.Recipe, rebuild 
 		case rec.Upgrade == "manual":
 			how += "; recipe upgrade = \"manual\": built only when named"
 		}
-		ui.Info("%s (/opt build from a recipe): %s installed, %s released %s (%s)", name, cur, src, latest, how)
+		ui.Info("%s (%s): %s installed, %s released %s (%s)", name, kindOf(rec).label, cur, src, latest, how)
 		return
 	}
 	if err := a.buildArchiveRecipe(name, cur, rec, latest); err != nil {
@@ -257,7 +256,7 @@ func (a app) upgradeArchiveRecipe(name, cur string, rec *recipe.Recipe, rebuild 
 // previous recipe back; the previous version stays installed.
 func (a app) buildArchiveRecipe(name, cur string, rec *recipe.Recipe, next string) error {
 	if os.Geteuid() != 0 && os.Getenv("LPM_OPT_ROOT") == "" {
-		return errors.New("building into /opt needs root (sudo lpm upgrade --builds …)")
+		return errors.New("installing a build needs root (sudo lpm upgrade --builds …)")
 	}
 	prev := rec.Version
 	if _, err := a.applyBump(rec, next); err != nil {
@@ -277,8 +276,7 @@ func (a app) buildArchiveRecipe(name, cur string, rec *recipe.Recipe, next strin
 		}
 		return err
 	}
-	ui.Info("%s: the previous version stays in /opt/%s/%s (`lpm opt switch %s %s` goes back, `lpm opt remove %s %s` deletes it)",
-		name, name, cur, name, cur, name, cur)
+	previousNote(name, cur, rec)
 	a.rebuildBroken(name)
 	return nil
 }
@@ -327,9 +325,11 @@ func (a app) mozillaRelease(prod string) (string, string, error) {
 // dev, git, snapshot, 3.3.0b1) are left out.
 func (a app) gentooRelease(atom string, rec *recipe.Recipe) (string, string, error) {
 	where := "Gentoo (" + atom + ")"
-	local := rec.Archive.Cache
-	if local == "" {
-		return "", where, errors.New("needs the recipe's cache file to find its file in Gentoo's Manifest")
+	// the recipe's own file (its cache, or the download checked against its
+	// sha256): its hash finds Gentoo's name for it
+	local, err := a.recipeArchive(rec.Archive)
+	if err != nil {
+		return "", where, err
 	}
 	size, sum, err := fileSizeSHA512(local)
 	if err != nil {
@@ -369,3 +369,28 @@ func (a app) gentooRelease(atom string, rec *recipe.Recipe) (string, string, err
 
 // pre-releases: rc, alpha, beta, pre, dev, git, snapshot, and Python-style 3.3.0b1 / 1.0a2
 var gentooPreRE = regexp.MustCompile(`(?i)(rc|alpha|beta|pre|dev|git|snap|[0-9](a|b)[0-9])`)
+
+// recipeKind is how a recipe's builds are installed.
+type recipeKind struct {
+	label  string // in lpm upgrade's report
+	prefix string // of its package specs and holds: opt:NAME, sys:NAME
+	system bool
+}
+
+// kindOf: into /opt (the default), or into the system (target = "system").
+func kindOf(rec *recipe.Recipe) recipeKind {
+	if rec.Target == "system" {
+		return recipeKind{"system package from a recipe", "sys", true}
+	}
+	return recipeKind{"/opt build from a recipe", "opt", false}
+}
+
+// previousNote says how to go back after a build replaced version cur.
+func previousNote(name, cur string, rec *recipe.Recipe) {
+	if kindOf(rec).system {
+		ui.Info("%s: %s was replaced; `lpm sys undo` puts it back", name, cur)
+		return
+	}
+	ui.Info("%s: the previous version stays in /opt/%s/%s (`lpm opt switch %s %s` goes back, `lpm opt remove %s %s` deletes it)",
+		name, name, cur, name, cur, name, cur)
+}
