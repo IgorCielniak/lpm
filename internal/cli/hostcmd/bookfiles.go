@@ -26,6 +26,11 @@ type sysIndex struct {
 	sources string // the LFS sources directory (/sources)
 }
 
+// progManSect are the man sections of programs (commands, games, system
+// administration): chown(2), kill(2), ip(7), man(7) are man-pages' pages of
+// the same names, and POSIX's are in man1p.
+var progManSect = map[string]bool{"man1": true, "man6": true, "man8": true}
+
 var (
 	binDirs = []string{"/usr/bin", "/usr/sbin", "/usr/libexec"}
 	libDirs = []string{"/usr/lib", "/usr/lib64"}
@@ -160,7 +165,9 @@ func (x *sysIndex) bookFiles(p *blfs.Package, ver string) []string {
 			}
 		}
 		for _, m := range x.man[prog] {
-			set[m] = true
+			if progManSect[filepath.Base(filepath.Dir(m))] {
+				set[m] = true
+			}
 		}
 	}
 	for _, lib := range p.Libraries {
@@ -219,6 +226,14 @@ func (x *sysIndex) bookFiles(p *blfs.Package, ver string) []string {
 	return out
 }
 
+// olderSlack is how much older than the files a book package's lists name a
+// file below one of its directories may be and still count as its own
+// without more: an older one kept the time of its source archive (headers
+// gcc copies, data an install copies with its time) or is other software's
+// (gtk3's gtkbuilder.its in gettext's /usr/share/gettext/its): it is the
+// package's when the package's source archive has it (archiveSums).
+const olderSlack = 2 * 24 * time.Hour
+
 // laterSlack is how much newer than the files a book package's lists name
 // (the median of their times) a file below one of its directories may be
 // and still count as its own: the files of one install are minutes apart
@@ -231,8 +246,10 @@ const laterSlack = 6 * time.Hour
 // a symlink made by hand, does not move it): other software installed them there later (D-Bus's
 // /usr/share/dbus-1/services has the service files of every package that
 // has one, glibc's /usr/include/sys has alsa-lib's asoundlib.h); those come
-// back as later. A path the lists name is always claimed, whatever its age.
-func (x *sysIndex) bookPaths(p *blfs.Package, ver string) (paths, later []string) {
+// back as later. Those more than olderSlack older come back as older, for
+// the caller to check against the package's archive. A path the lists name
+// is always claimed, whatever its age.
+func (x *sysIndex) bookPaths(p *blfs.Package, ver string) (paths, later, older []string) {
 	files := x.bookFiles(p, ver)
 	named := map[string]bool{}
 	var times []time.Time
@@ -255,15 +272,21 @@ func (x *sysIndex) bookPaths(p *blfs.Package, ver string) (paths, later []string
 			}
 			seen[path] = true
 			if path != f && !usual.IsZero() {
-				if fi, err := os.Lstat(filepath.Join(x.root, path)); err == nil && !fi.IsDir() && fi.ModTime().After(usual.Add(laterSlack)) {
-					later = append(later, path)
-					continue
+				if fi, err := os.Lstat(filepath.Join(x.root, path)); err == nil && !fi.IsDir() {
+					switch t := fi.ModTime(); {
+					case t.After(usual.Add(laterSlack)):
+						later = append(later, path)
+						continue
+					case t.Before(usual.Add(-olderSlack)):
+						older = append(older, path)
+						continue
+					}
 				}
 			}
 			paths = append(paths, path)
 		}
 	}
-	return paths, later
+	return paths, later, older
 }
 
 // softwareKey names the software a book package builds, so that the same
@@ -308,8 +331,8 @@ func (x *sysIndex) bookClaims(books []*blfs.Book, extra map[string]bool, vers fu
 			}
 			key := softwareKey(p)
 			ver := cmpOr(vers(id), p.Version)
-			paths, _ := x.bookPaths(p, ver)
-			for _, path := range paths {
+			paths, _, older := x.bookPaths(p, ver)
+			for _, path := range append(paths, older...) { // older: perhaps its (shared when another list names it)
 				if !containsStr(claims[path], key) {
 					claims[path] = append(claims[path], key)
 				}

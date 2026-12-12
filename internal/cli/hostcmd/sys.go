@@ -62,7 +62,9 @@ func init() {
 			"                        (programs, libraries, directories, their man and info pages, .pc files,\n" +
 			"                        translations), less those another installed book package lists too and\n" +
 			"                        those below its directories installed hours after its own files (other\n" +
-			"                        software put them there: D-Bus's services directory); the\n" +
+			"                        software put them there: D-Bus's services directory), or days before\n" +
+			"                        them and not in its source archive; a program's man pages are sections\n" +
+			"                        1, 6 and 8 (not chown(2)); the\n" +
 			"                        recipe is written from the book when there is none (--version V: the\n" +
 			"                        installed version of one package). A list from the book may miss files\n" +
 			"                        (they stay unowned), so an upgrade asks before removing what only the\n" +

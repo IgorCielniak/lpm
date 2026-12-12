@@ -2,6 +2,7 @@ package hostcmd
 
 import (
 	"crypto/md5"
+	"crypto/sha256"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -176,7 +177,33 @@ func (a app) sysAdopt(from string, names []string) error {
 			var sharedPaths []string
 			recorded := 0
 			key := softwareKey(j.p)
-			paths, later := x.bookPaths(j.p, j.ver)
+			paths, later, older := x.bookPaths(j.p, j.ver)
+			// an older file below its directories is its own when its source archive has it
+			var notInArchive []string
+			if len(older) > 0 {
+				sums, why := map[string]bool{}, ""
+				switch file, err := a.adoptArchive(j); {
+				case err != nil:
+					why = err.Error()
+				case file == "":
+					why = "its source archive is not known before its recipe is written"
+				default:
+					if sums, err = archiveSums(file); err != nil {
+						why = filepath.Base(file) + ": " + err.Error()
+					}
+				}
+				for _, o := range older {
+					if sum, err := fileHash(filepath.Join(x.root, o), sha256.New()); err == nil && sums[sum] {
+						paths = append(paths, o)
+					} else {
+						notInArchive = append(notInArchive, o)
+					}
+				}
+				if why != "" {
+					note += fmt.Sprintf("; %s below its directories older than its files not checked (%s), left out", ui.NOf(len(older), "path"), why)
+					notInArchive = nil
+				}
+			}
 			for _, path := range paths {
 				c := claims[path]
 				switch {
@@ -203,6 +230,9 @@ func (a app) sysAdopt(from string, names []string) error {
 				for _, l := range later {
 					fmt.Printf("    %s %s %s\n", j.name, ui.Dim("left out, installed later than its files:"), l)
 				}
+				for _, o := range notInArchive {
+					fmt.Printf("    %s %s %s\n", j.name, ui.Dim("left out, older than its files and not in its source archive:"), o)
+				}
 			}
 			if bookPaths == 0 && !useArchive {
 				failed = "none of the files the book lists are on this system"
@@ -211,7 +241,10 @@ func (a app) sysAdopt(from string, names []string) error {
 				}
 			}
 			if len(sharedPaths) > 0 {
-				note = fmt.Sprintf("; %s the lists of other installed software name too, left out", ui.NOf(len(sharedPaths), "path"))
+				note += fmt.Sprintf("; %s the lists of other installed software name too, left out", ui.NOf(len(sharedPaths), "path"))
+			}
+			if len(notInArchive) > 0 {
+				note += fmt.Sprintf("; %s below its directories older than its files and not in its source archive, left out", ui.NOf(len(notInArchive), "path"))
 			}
 			if len(later) > 0 {
 				note += fmt.Sprintf("; %s below its directories installed later than its files (other software's), left out", ui.NOf(len(later), "path"))

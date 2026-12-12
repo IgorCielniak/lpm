@@ -203,3 +203,37 @@ func commonTail(a, b string) int {
 	}
 	return n
 }
+
+// archiveSums returns the sha256 of each regular file of a (compressed) tar
+// archive.
+func archiveSums(file string) (map[string]bool, error) {
+	f, err := os.Open(file)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	dr, err := archive.Decompress(f)
+	if err != nil {
+		return nil, err
+	}
+	defer dr.Close()
+	sums := map[string]bool{}
+	tr := tar.NewReader(dr)
+	for {
+		h, err := tr.Next()
+		if err == io.EOF {
+			return sums, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		if h.Typeflag != tar.TypeReg {
+			continue
+		}
+		hh := sha256.New()
+		if _, err := io.Copy(hh, tr); err != nil {
+			return nil, err
+		}
+		sums[hex.EncodeToString(hh.Sum(nil))] = true
+	}
+}
