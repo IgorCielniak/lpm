@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -37,6 +38,9 @@ type Installed struct {
 	Default   bool // GRUB boots it by default
 	Managed   bool // lpm built it
 	InGrubCfg bool // grub.cfg (the hand-written part) has an entry for it
+	// RemoveEntries: lpm kernel remove --entries also removes grub.cfg's entries for it
+	RemoveEntries bool
+	UsedBy        []string // other GRUB files that boot it (the snapshot menu: snapshots.cfg)
 }
 
 // Inventory lists the kernels in boot and modules: a release counts when
@@ -94,6 +98,7 @@ func Inventory(p Paths, st *State, menu *Menu, running, defaultRel string) ([]*I
 				}
 			}
 		}
+		k.UsedBy = otherGrubFiles(p, rel)
 		out = append(out, k)
 	}
 	sort.Slice(out, func(i, j int) bool {
@@ -133,8 +138,10 @@ func CheckRemove(k *Installed, force bool) error {
 		return fmt.Errorf("%s is the running kernel", k.Release)
 	case k.Default:
 		return fmt.Errorf("%s is GRUB's default entry (lpm kernel default REL picks another first)", k.Release)
-	case k.InGrubCfg:
-		return fmt.Errorf("grub.cfg has a menu entry for %s; remove that entry by hand first", k.Release)
+	case len(k.UsedBy) > 0:
+		return fmt.Errorf("%s boots %s (a snapshot menu: its snapshots may only have this kernel's modules); keep it until it does not", strings.Join(k.UsedBy, ", "), k.Release)
+	case k.InGrubCfg && !k.RemoveEntries:
+		return fmt.Errorf("grub.cfg has a menu entry for %s (--entries removes it too, after a backup)", k.Release)
 	case !k.Managed && !force:
 		return fmt.Errorf("%s was not installed by lpm kernel (--force removes it anyway)", k.Release)
 	}
@@ -157,6 +164,33 @@ func CleanCandidates(st *State, keep int, running, defaultRel string) []Record {
 			continue
 		}
 		out = append(out, r)
+	}
+	return out
+}
+
+// otherGrubFiles lists the GRUB files next to grub.cfg, other than grub.cfg
+// and lpm's file, with an entry that boots rel (snap's snapshots.cfg).
+func otherGrubFiles(p Paths, rel string) []string {
+	if p.GrubCfg == "" {
+		return nil
+	}
+	files, _ := filepath.Glob(filepath.Join(filepath.Dir(p.GrubCfg), "*.cfg"))
+	var out []string
+	for _, f := range files {
+		if f == p.GrubCfg || f == p.GrubFile {
+			continue
+		}
+		b, err := os.ReadFile(f)
+		if err != nil {
+			continue
+		}
+		for _, l := range strings.Split(string(b), "\n") {
+			fl := strings.Fields(l)
+			if len(fl) >= 2 && fl[0] == "linux" && strings.TrimPrefix(path.Base(fl[1]), "vmlinuz-") == rel && strings.HasPrefix(path.Base(fl[1]), "vmlinuz-") {
+				out = append(out, f)
+				break
+			}
+		}
 	}
 	return out
 }

@@ -248,3 +248,20 @@ func TestEnvSet(t *testing.T) {
 		t.Fatalf("reading grub-editenv's file: %q", b)
 	}
 }
+
+// TestRemoveEntries: top-level entries booting rel go (with the blank line
+// after them), others stay; one inside a submenu is refused.
+func TestRemoveEntries(t *testing.T) {
+	cfg := "set default=0\n\nmenuentry 'A (7.3.8)' {\n  linux /vmlinuz-7.3.8 ro\n}\n\nmenuentry \"B (7.3.4)\" --class x {\n  linux /vmlinuz-7.3.4 ro\n  if true; then echo; fi\n}\n\nmenuentry 'C' {\n  linux /vmlinuz-7.3.40 ro\n}\n"
+	out, titles, err := RemoveEntries(cfg, "7.3.4")
+	if err != nil || strings.Join(titles, "|") != "B (7.3.4)" {
+		t.Fatalf("%v %v", titles, err)
+	}
+	if strings.Contains(out, "vmlinuz-7.3.4 ") || !strings.Contains(out, "vmlinuz-7.3.40") || !strings.Contains(out, "A (7.3.8)") || strings.Contains(out, "\n\n\n") {
+		t.Fatalf("%q", out)
+	}
+	sub := "submenu 'old' {\n  menuentry 'B' {\n    linux /vmlinuz-7.3.4 ro\n  }\n}\n"
+	if _, _, err := RemoveEntries(sub, "7.3.4"); err == nil {
+		t.Error("removed from a submenu")
+	}
+}

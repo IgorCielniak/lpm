@@ -10,7 +10,7 @@ import (
 )
 
 func init() {
-	register(&command{name: "kernel", args: "check [FEATURE|OPTION...] [--config FILE] | features | available | list | install [VERSION] | upgrade | remove REL... | default [REL] | try [REL] [--cancel] | clean | grub | settings",
+	register(&command{name: "kernel", args: "check [FEATURE|OPTION...] [--config FILE] | features | available | list | install [VERSION] | upgrade | remove REL... [--entries] | default [REL] | try [REL] [--cancel] | clean | grub | settings",
 		help: "Kernels: check the configuration; build and install kernel.org releases (Linux From Scratch)\n\n" +
 			"  check                 every feature lpm knows (see `lpm kernel features`)\n" +
 			"  check FEATURE...      e.g. sandbox, flatpak, appimage, snapshots, staging\n" +
@@ -38,9 +38,11 @@ func init() {
 			"                        release of its series (or of its track when the series ended), with\n" +
 			"                        the same local version, fragments and toolchain, on top of its own\n" +
 			"                        /boot/config-REL; lpm upgrade only reports these\n" +
-			"  remove REL... [--purge]   remove /boot files, modules and lpm's GRUB entry (--purge: the build\n" +
-			"                        directory too); never the running kernel or GRUB's default, nor one that\n" +
-			"                        grub.cfg has an entry for; one lpm did not build only with --force\n" +
+			"  remove REL... [--purge] [--entries]   remove /boot files, modules and lpm's GRUB entry (--purge:\n" +
+			"                        the build directory too); never the running kernel, GRUB's default, or one\n" +
+			"                        another GRUB file boots (snap's snapshot menu); one grub.cfg has entries\n" +
+			"                        for only with --entries (they are removed too, after a backup, unless that\n" +
+			"                        would change the default); one lpm did not build only with --force\n" +
 			"  clean [--keep N]      remove lpm's older kernels, keeping N per local version (default: keep in\n" +
 			"                        kernel.toml) besides the running and the default one\n" +
 			"  default [REL]         show or set GRUB's default entry (one `set default=` line in grub.cfg,\n" +
