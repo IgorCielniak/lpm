@@ -633,6 +633,7 @@ func (a app) buildOnLFS(r *forge.Ref, info *forge.Repo, rel *forge.Release) erro
 		}
 		if r.Host == "recipe" {
 			a.autoDepends(r.Repo, true)
+			a.autoPushRecipes()
 		}
 		cleanup()
 		ui.Info("built %s %s in %s", r.Key(), version, time.Since(start).Round(time.Second))
@@ -656,6 +657,7 @@ func (a app) buildOnLFS(r *forge.Ref, info *forge.Repo, rel *forge.Release) erro
 		}
 		if r.Host == "recipe" {
 			a.autoDepends(r.Repo, true)
+			a.autoPushRecipes()
 		}
 		cleanup()
 		ui.Info("built %s %s in %s", r.Key(), version, time.Since(start).Round(time.Second))
@@ -744,6 +746,7 @@ func (a app) buildOnLFS(r *forge.Ref, info *forge.Repo, rel *forge.Release) erro
 	brokenByInstall = warnMissingLibs(l)
 	if r.Host == "recipe" {
 		a.autoDepends(r.Repo, false)
+		a.autoPushRecipes()
 	}
 	return nil
 }

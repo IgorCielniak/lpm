@@ -220,3 +220,121 @@ func (a app) recipeRepoCmd(args []string) error {
 	}
 	return fmt.Errorf("unknown subcommand %q (lpm recipes repo init | status | log [NAME] | undo [COMMIT] | remote URL [--key FILE] | sync)", sub)
 }
+
+// autoPushRecipes pushes the recipes to their remote after a successful
+// build from a recipe, when everything is in order: nothing uncommitted,
+// every recipe parses, and every recipe that changed since the last push has
+// its current version installed and working (an /opt build without missing
+// libraries, a system package whose files are as installed). The push is a
+// fast-forward only; anything else is reported and left to lpm recipes repo
+// sync. git config lpm.autopush false (in the repository) turns it off.
+func (a app) autoPushRecipes() {
+	if a.Dry() {
+		return
+	}
+	top := recipeRepo(a.recipeRoot())
+	if top == "" {
+		return
+	}
+	if v, _ := gitIn(top, "config", "--bool", "lpm.autopush"); v == "false" {
+		return
+	}
+	if _, err := gitIn(top, "remote", "get-url", "origin"); err != nil {
+		return // no remote: nothing to push to
+	}
+	skip := func(why string) {
+		ui.Info("recipes not pushed: %s (lpm recipes repo sync pushes them)", why)
+	}
+	if st, err := gitIn(top, "status", "--porcelain"); err != nil || st != "" {
+		skip("the repository has uncommitted changes")
+		return
+	}
+	if _, errs := a.listRecipes(); len(errs) > 0 {
+		skip(fmt.Sprintf("%s does not parse", ui.NOf(len(errs), "recipe")))
+		return
+	}
+	// what changed since the last push (everything, before the first)
+	base := "origin/main"
+	if _, err := gitIn(top, "rev-parse", "--verify", "-q", base); err != nil {
+		base = ""
+	}
+	var changed string
+	if base != "" {
+		ahead, err := gitIn(top, "rev-list", "--count", base+"..HEAD")
+		if err != nil || ahead == "0" {
+			return // nothing to push
+		}
+		changed, _ = gitIn(top, "diff", "--name-only", base, "HEAD")
+	} else {
+		changed, _ = gitIn(top, "ls-files")
+	}
+	dirs := map[string]bool{}
+	for _, f := range strings.Split(changed, "\n") {
+		if d, _, ok := strings.Cut(f, "/"); ok && d != "" {
+			dirs[d] = true
+		}
+	}
+	for d := range dirs {
+		if why := a.recipeNotWorking(d); why != "" {
+			skip(why)
+			return
+		}
+	}
+	if _, err := gitIn(top, "push", "-q", "origin", "HEAD:main"); err != nil {
+		ui.Warn("pushing the recipes failed: %v (lpm recipes repo sync)", err)
+		return
+	}
+	gitIn(top, "fetch", "-q", "origin") // the tracking ref for the next comparison
+	ui.Info("recipes pushed to %s", firstLine(mustGit(top, "remote", "get-url", "origin")))
+}
+
+// recipeNotWorking says why recipe name (a directory of the recipes) is not
+// built and working at its current version; "" when it is, or when it is
+// gone or not a recipe.
+func (a app) recipeNotWorking(name string) string {
+	rec, err := a.findRecipe(name)
+	if err != nil {
+		if _, serr := os.Stat(filepath.Join(a.recipeRoot(), name, "recipe.toml")); serr != nil {
+			return "" // removed, or not a recipe directory
+		}
+		return fmt.Sprintf("recipe %s does not parse: %v", name, err)
+	}
+	if rec.Target == "system" {
+		s := a.sysStore()
+		p, err := s.Load(name)
+		if err != nil || p.Version != rec.Version {
+			return fmt.Sprintf("recipe %s %s is not installed yet", name, rec.Version)
+		}
+		probs, _ := s.Verify(name)
+		for _, pr := range probs {
+			if pr.What != "config" {
+				return fmt.Sprintf("system package %s has a problem (%s %s; lpm sys check)", name, pr.Path, pr.What)
+			}
+		}
+		return ""
+	}
+	l := a.OptLayout()
+	for _, b := range optBuilds(l) {
+		if b.Origin != "recipe:"+name { // the /opt name can differ from the recipe's
+			continue
+		}
+		if b.Ref != rec.Version {
+			return fmt.Sprintf("recipe %s %s is not built yet (%s is)", name, rec.Version, b.Ref)
+		}
+		if miss, _ := l.MissingLibs(b.Name); len(miss) > 0 {
+			return fmt.Sprintf("the build of %s misses %s", name, miss[0].Lib)
+		}
+		return ""
+	}
+	return fmt.Sprintf("recipe %s %s is not built yet", name, rec.Version)
+}
+
+func mustGit(dir string, args ...string) string {
+	out, _ := gitIn(dir, args...)
+	return out
+}
+
+func firstLine(s string) string {
+	l, _, _ := strings.Cut(s, "\n")
+	return l
+}

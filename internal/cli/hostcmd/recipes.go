@@ -57,7 +57,10 @@ func init() {
 			"               the recipes as a git repository: after init, every change lpm makes\n" +
 			"               to a recipe is a commit (upgrades, bumps, audit, depends, new recipes);\n" +
 			"               undo reverts one; remote and sync keep a copy on a forge (--key: the\n" +
-			"               SSH key root pushes with)\n\n" +
+			"               SSH key root pushes with). After a successful build from a recipe lpm\n" +
+			"               pushes by itself when nothing is uncommitted, every recipe parses and every\n" +
+			"               recipe changed since the last push is built at its version and works (git\n" +
+			"               config lpm.autopush false in the repository turns that off)\n\n" +
 			"Run as a user, list, show, check and the lpm upgrade report also read the machine's\n" +
 			"recipes in /etc/lpm/recipes (your own ~/.config/lpm/recipes come first).\n\n" +
 			"recipe.toml keys: version, source, sha256, cache, git, commit, patches, files,\n" +
