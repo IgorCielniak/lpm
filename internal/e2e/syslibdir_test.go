@@ -3,6 +3,7 @@ package e2e
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -52,4 +53,10 @@ func TestSysLibdir(t *testing.T) {
 	}
 	os.Remove(old)
 	mustContain(t, s.run("sys", "install", "tool", "-y"), "tool 1.0: 3 added")
+
+	// a runtime directory the install makes (sudo's /run/sudo) is left out
+	os.WriteFile(bt, []byte(strings.Replace(string(good), "\"\"\"\n", "\"\"\"\nmkdir -p $DESTDIR/run/tool\n", 1)), 0o644)
+	out = s.run("sys", "install", "tool", "--rebuild", "-y")
+	mustContain(t, out, "left out /run (made at run time)")
+	mustLack(t, s.run("sys", "files", "tool"), "/run")
 }

@@ -681,6 +681,14 @@ func (a app) buildOnLFS(r *forge.Ref, info *forge.Repo, rel *forge.Release) erro
 				ui.Info("left out %d systemd-only file(s) (this system does not run systemd): %s", len(dropped), strings.Join(dropped, ", "))
 			}
 		}
+		// runtime and temporary directories (sudo makes /run/sudo): made at run
+		// time, not the package's; the overlay install leaves them out the same way
+		for _, d := range []string{"run", "tmp", "var/run", "var/tmp", "var/lock"} {
+			if p := filepath.Join(stage, d); fsx.IsDir(p) {
+				os.RemoveAll(p)
+				ui.Info("left out /%s (made at run time)", d)
+			}
+		}
 		if err := a.installSystemBuild(name, ver, r.Key(), stage, adopt); err != nil {
 			return fmt.Errorf("%w\n(the build is kept at %s)", err, work)
 		}
