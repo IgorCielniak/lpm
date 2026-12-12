@@ -395,8 +395,10 @@ func (a *App) buildOnLFS(r *forge.Ref, info *forge.Repo, rel *forge.Release) err
 		}
 	}
 	needGit := false
+	a.verifiedHow = ""
 	switch r.Host {
 	case "dir":
+		a.verifiedHow = "a local directory (" + r.URL + "), not verified"
 		os.MkdirAll(srcDir, 0o755)
 		if out, err := exec.Command("cp", "-a", r.URL+"/.", srcDir).CombinedOutput(); err != nil {
 			return fmt.Errorf("copying %s: %v: %s", r.URL, err, out)
@@ -407,6 +409,7 @@ func (a *App) buildOnLFS(r *forge.Ref, info *forge.Repo, rel *forge.Release) err
 		if err := a.gentooSources(r, work, srcDir); err != nil {
 			return err
 		}
+		a.verifiedHow = "distfiles checked against Gentoo's Manifest (BLAKE2B/SHA512)"
 	case "recipe":
 		if err := a.recipeSources(r, work, srcDir); err != nil {
 			return err
@@ -420,6 +423,7 @@ func (a *App) buildOnLFS(r *forge.Ref, info *forge.Repo, rel *forge.Release) err
 		if err := unpackAsset(tgz, "src.tar.gz", srcDir, r.Repo); err != nil {
 			return err
 		}
+		a.verifiedHow = "the archive of " + ref + " from " + r.Host + " over HTTPS; no checksum published to check it against"
 		if _, err := os.Stat(filepath.Join(srcDir, ".gitmodules")); err == nil {
 			ui.Info("the project uses git submodules; cloning instead of using the archive")
 			os.RemoveAll(srcDir)
@@ -439,6 +443,11 @@ func (a *App) buildOnLFS(r *forge.Ref, info *forge.Repo, rel *forge.Release) err
 		if err := cmd.Run(); err != nil {
 			return fmt.Errorf("git clone failed: %v", err)
 		}
+		a.verifiedHow = "git clone of " + firstNonEmpty(ref, "the default branch") + " from " + r.CloneURL() + " over HTTPS"
+		if out, err := exec.Command("git", "-C", srcDir, "rev-parse", "HEAD").Output(); err == nil {
+			a.verifiedHow += " (commit " + strings.TrimSpace(string(out)) + ")"
+		}
+		a.verifiedHow += "; not signature-checked"
 	}
 	// 2. detect
 	userOverride := build.UserOverridePath(a.Cfg.Paths.Config, r.Key())
@@ -600,6 +609,9 @@ func (a *App) buildOnLFS(r *forge.Ref, info *forge.Repo, rel *forge.Release) err
 		time.Now().Format(time.RFC3339), r.Key(), version, plan.System, bu.name)
 	for _, f := range ov.Files {
 		infoText += "override " + f + "\n"
+	}
+	if a.verifiedHow != "" {
+		infoText += "verified " + a.verifiedHow + "\n"
 	}
 	if err := os.WriteFile(filepath.Join(staged, "BUILD-INFO"), []byte(infoText), 0o644); err != nil {
 		return err

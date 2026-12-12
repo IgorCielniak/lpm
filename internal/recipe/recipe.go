@@ -68,6 +68,7 @@ type Recipe struct {
 	Patches    []string
 	Files      []string
 	Depends    []string // recipes built before this one by lpm upgrade --builds
+	Verified   string   // how the release was checked when lpm recipes bump moved the recipe to it
 	Extra      []Archive
 	Installed  string
 	Notes      string
@@ -127,7 +128,7 @@ func Parse(name, src string) (*Recipe, error) {
 	strs := map[string]*string{"version": &r.Version, "source": &r.Archive.URL, "sha256": &r.Archive.SHA256,
 		"cache": &r.Archive.Cache, "git": &r.Git, "commit": &r.Commit, "installed": &r.Installed, "notes": &r.Notes,
 		"upstream": &r.Upstream, "track": &r.Track, "upgrade": &r.Upgrade,
-		"checksums": &r.Checksums, "signature": &r.Signature, "signing_key": &r.SigningKey}
+		"checksums": &r.Checksums, "signature": &r.Signature, "signing_key": &r.SigningKey, "verified": &r.Verified}
 	lists := map[string]*[]string{"patches": &r.Patches, "files": &r.Files, "depends": &r.Depends}
 	for k, v := range tabs[""] {
 		if p, ok := strs[k]; ok {
@@ -443,14 +444,16 @@ func ReleaseURL(tmpl, version string) string { return strings.ReplaceAll(tmpl, "
 var (
 	sourceLine = regexp.MustCompile(`(?m)^source[ \t]*=[ \t]*"[^"\n]*"[ \t]*$`)
 	sha256Line = regexp.MustCompile(`(?m)^sha256[ \t]*=[ \t]*"[0-9a-fA-F]*"[ \t]*$`)
-	cacheLine  = regexp.MustCompile(`(?m)^cache[ \t]*=[ \t]*"[^"\n]*"[ \t]*$`)
+	// verifiedLine matches a one-line basic string (escapes included)
+	verifiedLine = regexp.MustCompile(`(?m)^verified[ \t]*=[ \t]*"(?:[^"\\\n]|\\.)*"[ \t]*$`)
+	cacheLine    = regexp.MustCompile(`(?m)^cache[ \t]*=[ \t]*"[^"\n]*"[ \t]*$`)
 )
 
 // SetRelease points an archive recipe at another release: version, source,
 // sha256 and (if the recipe has one) cache, editing only those lines of
 // recipe.toml (comments and notes stay). The previous file is kept as
 // recipe.toml.prev.
-func (r *Recipe) SetRelease(version, source, sha256, cache string) error {
+func (r *Recipe) SetRelease(version, source, sha256, cache, verified string) error {
 	if r.Git != "" {
 		return fmt.Errorf("%s: a git recipe (lpm upgrade --builds follows its branch)", r.Name)
 	}
@@ -481,11 +484,24 @@ func (r *Recipe) SetRelease(version, source, sha256, cache string) error {
 			return err
 		}
 	}
+	// verified: replaced, or added after sha256 (how lpm checked this release)
+	vline := "verified = " + tomlString(verified)
+	switch n := len(verifiedLine.FindAllStringIndex(src, -1)); {
+	case verified == "":
+		src = regexp.MustCompile(verifiedLine.String()+`\n?`).ReplaceAllLiteralString(src, "")
+	case n == 1:
+		src = verifiedLine.ReplaceAllLiteralString(src, vline)
+	case n == 0:
+		loc := sha256Line.FindStringIndex(src)
+		src = src[:loc[1]] + "\n" + vline + src[loc[1]:]
+	default:
+		return fmt.Errorf("%s: more than one verified = line", p)
+	}
 	nr, err := Parse(r.Name, src)
 	if err != nil {
 		return fmt.Errorf("%s after the change: %w", p, err)
 	}
-	if nr.Version != version || nr.Archive.URL != source || nr.Archive.SHA256 != sha256 {
+	if nr.Version != version || nr.Archive.URL != source || nr.Archive.SHA256 != sha256 || nr.Verified != verified {
 		return fmt.Errorf("%s: the change did not take", p)
 	}
 	fi, err := os.Stat(p)
@@ -503,7 +519,7 @@ func (r *Recipe) SetRelease(version, source, sha256, cache string) error {
 		os.Remove(tmp)
 		return err
 	}
-	r.Version, r.Archive.URL, r.Archive.SHA256 = version, source, sha256
+	r.Version, r.Archive.URL, r.Archive.SHA256, r.Verified = version, source, sha256, verified
 	if r.Archive.Cache != "" {
 		r.Archive.Cache = cache
 	}
@@ -514,4 +530,27 @@ func (r *Recipe) SetRelease(version, source, sha256, cache string) error {
 func (r *Recipe) RestorePrev() error {
 	p := filepath.Join(r.Dir, "recipe.toml")
 	return os.Rename(p+".prev", p)
+}
+
+// tomlString quotes s as a TOML basic string.
+func tomlString(s string) string {
+	var b strings.Builder
+	b.WriteByte('"')
+	for _, c := range s {
+		switch {
+		case c == '"' || c == '\\':
+			b.WriteByte('\\')
+			b.WriteRune(c)
+		case c == '\n':
+			b.WriteString(`\n`)
+		case c == '\t':
+			b.WriteString(`\t`)
+		case c < 0x20 || c == 0x7f:
+			fmt.Fprintf(&b, `\u%04X`, c)
+		default:
+			b.WriteRune(c)
+		}
+	}
+	b.WriteByte('"')
+	return b.String()
 }

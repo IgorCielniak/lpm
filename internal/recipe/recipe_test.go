@@ -214,3 +214,47 @@ func TestGentooChecksums(t *testing.T) {
 		t.Fatalf("%v %q", err, r.GentooAtom())
 	}
 }
+
+// TestSetReleaseVerified: SetRelease records how the release was checked in
+// verified = "…": added after sha256, replaced next time (quotes escaped), and
+// dropped when there is nothing to record; the old recipe stays as .prev.
+func TestSetReleaseVerified(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "recipe.toml")
+	os.WriteFile(p, []byte("version = \"1.0\"\nsource = \"https://example.org/foo-1.0.tar.gz\"\nsha256 = \"" + h + "\"\nnotes = \"x\"\n"), 0o644)
+	load := func() *Recipe {
+		t.Helper()
+		b, _ := os.ReadFile(p)
+		r, err := Parse("foo", string(b))
+		if err != nil {
+			t.Fatalf("%v\n%s", err, b)
+		}
+		r.Dir = dir
+		return r
+	}
+	r := load()
+	if err := r.SetRelease("1.1", "https://example.org/foo-1.1.tar.gz", h, "", "SHA512 in Gentoo's Manifest (2026-12-12)"); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(p)
+	if !strings.Contains(string(b), "sha256 = \"" + h + "\"\nverified = \"SHA512 in Gentoo's Manifest (2026-12-12)\"\nnotes") {
+		t.Fatalf("added:\n%s", b)
+	}
+	r = load()
+	if err := r.SetRelease("1.2", "https://example.org/foo-1.2.tar.gz", h, "", `signed "sums" \ ok`); err != nil {
+		t.Fatal(err)
+	}
+	if r = load(); r.Verified != `signed "sums" \ ok` || r.Version != "1.2" {
+		t.Fatalf("replaced: %q %q", r.Verified, r.Version)
+	}
+	if err := r.SetRelease("1.3", "https://example.org/foo-1.3.tar.gz", h, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	b, _ = os.ReadFile(p)
+	if strings.Contains(string(b), "verified") || !strings.Contains(string(b), "sha256 = \"" + h + "\"\nnotes") {
+		t.Fatalf("dropped:\n%s", b)
+	}
+	if prev, _ := os.ReadFile(p + ".prev"); !strings.Contains(string(prev), "1.2") {
+		t.Fatalf("prev:\n%s", prev)
+	}
+}

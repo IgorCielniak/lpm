@@ -148,7 +148,7 @@ func (a *App) applyBump(rec *recipe.Recipe, next string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if err := rec.SetRelease(next, newURL, sum, dest); err != nil {
+	if err := rec.SetRelease(next, newURL, sum, dest, how+" ("+time.Now().Format("2006-01-02")+")"); err != nil {
 		return "", err
 	}
 	ui.Info("%s: recipe now builds %s (%s; the old recipe is recipe.toml.prev)", rec.Name, next, how)
