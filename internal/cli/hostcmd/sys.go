@@ -22,13 +22,16 @@ func init() {
 	cli.Register(&cli.Command{Name: "sys", Lock: false,
 		Dry: cli.ReadOnly, DrySub: map[string]cli.DryMode{"install": cli.DryRun, "adopt": cli.DryRun, "remove": cli.DryRun,
 			"rm": cli.DryRun, "undo": cli.DryRun},
-		Args: "[list] | info NAME | files NAME | owner PATH... | check [NAME...] | unowned [DIR...] | install NAME | adopt NAME | adopt --from book|records|archive NAME... | remove NAME... | history | undo [ID]",
+		Args: "[list] | info NAME | files NAME | owner PATH... | check [NAME...] | unowned [DIR...] | versions [NAME...] | install NAME | adopt NAME | adopt --from book|records|archive NAME... | remove NAME... | history | undo [ID]",
 		Help: "System packages: software in /usr, /etc and /var of a host without a distribution package manager\n\n" +
 			"A recipe with target = \"system\" builds with PREFIX=/usr; lpm records every file it installs\n" +
 			"(a manifest per package) and changes the system so that each change can be undone.\n\n" +
 			"  list                  the system packages (adopted: recorded from what was installed before lpm)\n" +
 			"  info NAME             version, origin, how its sources were verified, its files' count\n" +
 			"  files NAME            the files of a package\n" +
+			"  versions [NAME...]    the installed version of book packages next to the book's, from\n" +
+			"                        their .pc files, doc directory, install record and /sources (all\n" +
+			"                        present ones not adopted yet without names); -v: all the evidence\n" +
 			"  owner PATH...         which package a file belongs to (through /lib → /usr/lib …)\n" +
 			"  check [NAME...]       the files against the manifests: missing, changed, mode, symlinks\n" +
 			"                        (a changed file in /etc is reported, not an error); exits 1 on problems\n" +
@@ -363,6 +366,8 @@ func cmdSys(a app) error {
 			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%d\n", p.Name, p.Version, cmp.Or(p.Origin, "-"), when, len(p.Entries))
 		}
 		return w.Flush()
+	case "versions":
+		return a.sysVersions(pos)
 	case "info":
 		n, err := one("info NAME")
 		if err != nil {

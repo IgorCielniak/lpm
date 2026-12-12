@@ -14,14 +14,15 @@ import (
 // looked up by name: man and info pages, translations, library directories
 // and pkg-config files, each read once.
 type sysIndex struct {
-	root   string
-	man    map[string][]string // program name → its man pages
-	info   map[string][]string // manual name → its info files
-	locale map[string][]string // text domain → its .mo files
-	libs   []string            // the files in the library directories (system paths)
-	pc     map[string][]string // libX → the .pc files that describe it
-	recs   *[]swRecord         // the install records (records)
-	names  map[string][]sysFile
+	root    string
+	man     map[string][]string // program name → its man pages
+	info    map[string][]string // manual name → its info files
+	locale  map[string][]string // text domain → its .mo files
+	libs    []string            // the files in the library directories (system paths)
+	pc      map[string][]string // libX → the .pc files that describe it
+	recs    *[]swRecord         // the install records (records)
+	names   map[string][]sysFile
+	sources string // the LFS sources directory (/sources)
 }
 
 var (
@@ -31,7 +32,7 @@ var (
 )
 
 func newSysIndex(root string) *sysIndex {
-	x := &sysIndex{root: root, man: map[string][]string{}, info: map[string][]string{}, locale: map[string][]string{}, pc: map[string][]string{}}
+	x := &sysIndex{root: root, sources: filepath.Join(root, "/sources"), man: map[string][]string{}, info: map[string][]string{}, locale: map[string][]string{}, pc: map[string][]string{}}
 	sys := func(p string) string {
 		rel, _ := filepath.Rel(root, p)
 		return filepath.Join("/", rel)

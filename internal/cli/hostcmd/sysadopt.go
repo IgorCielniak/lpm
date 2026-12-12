@@ -3,11 +3,13 @@ package hostcmd
 import (
 	"crypto/md5"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/IgorCielniak/lpm/internal/blfs"
 	"github.com/IgorCielniak/lpm/internal/cli"
+	"github.com/IgorCielniak/lpm/internal/recipe"
 	"github.com/IgorCielniak/lpm/internal/sysstore"
 	"github.com/IgorCielniak/lpm/internal/ui"
 )
@@ -24,6 +26,8 @@ type adoptJob struct {
 	kind, id string        // its book page ("" when it has none)
 	p        *blfs.Package // that page
 	ver      string        // the installed version
+	verHow   []string      // the evidence of it (lpm sys versions)
+	recVer   string        // the version of its recipe ("" without one)
 	rec      swRecord      // --from records: its install record
 }
 
@@ -43,8 +47,8 @@ func (a app) sysAdopt(from string, names []string) error {
 		return fmt.Errorf("no book: %v; %v", lerr, berr)
 	}
 	verOpt := a.Opts.Value("version")
-	if verOpt != "" && (len(names) != 1 || from != "book") {
-		return fmt.Errorf("--version names the installed version of one package adopted from the book (a record has its version)")
+	if verOpt != "" && (len(names) != 1 || from == "records") {
+		return fmt.Errorf("--version names the installed version of one package (a record has its version)")
 	}
 	x := newSysIndex(s.Root)
 	var jobs []adoptJob
@@ -65,7 +69,7 @@ func (a app) sysAdopt(from string, names []string) error {
 			if k, id, ok := strings.Cut(rec.Upstream, ":"); ok && (k == "lfs" || k == "blfs") {
 				j.kind, j.id = k, id
 			}
-			j.ver = rec.Version
+			j.ver, j.recVer = rec.Version, rec.Version
 		}
 		if j.kind == "" { // by ID, then by name (procps-ng is the LFS book's procps)
 			for _, bk := range []struct {
@@ -92,11 +96,9 @@ func (a app) sysAdopt(from string, names []string) error {
 				out = append(out, adoptOutcome{n, "in neither book (a recipe with upstream = \"lfs:ID\" or \"blfs:ID\" names its page)", true})
 				continue
 			}
-			if verOpt != "" {
-				j.ver = verOpt
-			}
-			if j.ver == "" {
-				j.ver = j.p.Version
+			if why := a.adoptVersion(x, &j, verOpt); why != "" {
+				out = append(out, adoptOutcome{n, why, true})
+				continue
 			}
 			if len(j.p.Programs)+len(j.p.Libraries)+len(j.p.Directories)+len(j.p.Paths) == 0 {
 				out = append(out, adoptOutcome{n, "the book lists no programs, libraries or directories of it (lpm sys adopt --from records " + n + ", or from a build: lpm sys adopt " + n + ")", true})
@@ -108,8 +110,11 @@ func (a app) sysAdopt(from string, names []string) error {
 				out = append(out, adoptOutcome{n, "neither a recipe nor a book page: its archive is not known", true})
 				continue
 			}
-			if j.ver == "" {
-				j.ver = j.p.Version
+			if j.p != nil {
+				if why := a.adoptVersion(x, &j, verOpt); why != "" {
+					out = append(out, adoptOutcome{n, why, true})
+					continue
+				}
 			}
 		case "records":
 			r, ok := x.findRecord(n)
@@ -235,9 +240,16 @@ func (a app) sysAdopt(from string, names []string) error {
 			}
 			how, source = "its "+what+" ("+j.rec.name+")", sysstore.SourceRecords
 		}
+		if j.p != nil && j.ver != j.p.Version && len(j.verHow) > 0 {
+			note += fmt.Sprintf("; the book has %s, this system %s (%s)", j.p.Version, j.ver, j.verHow[0])
+		}
 		if a.Dry() {
-			if _, err := a.findRecipe(j.name); err != nil && j.p != nil {
-				ui.Info("would write the recipe %s from the %s book (%s:%s)", j.name, strings.ToUpper(j.kind), j.kind, j.id)
+			if j.recVer == "" && j.p != nil {
+				at := ""
+				if j.ver != j.p.Version {
+					at = " and point it at " + j.ver + " (as lpm recipes bump: downloaded and verified)"
+				}
+				ui.Info("would write the recipe %s from the %s book (%s:%s)%s", j.name, strings.ToUpper(j.kind), j.kind, j.id, at)
 			}
 			out = append(out, adoptOutcome{label, fmt.Sprintf("would record %s from %s%s", ui.NOf(len(mine), "path"), how, note), false})
 			if verbose && from != "archive" {
@@ -248,13 +260,10 @@ func (a app) sysAdopt(from string, names []string) error {
 			continue
 		}
 		origin, verified := "", ""
-		rec, err := a.findRecipe(j.name)
+		rec, err := a.ensureRecipe(j)
 		if err != nil && j.p != nil {
-			if err := a.recipeFromBook(j.name, j.kind+":"+j.id, false); err != nil {
-				out = append(out, adoptOutcome{label, "writing its recipe: " + err.Error(), true})
-				continue
-			}
-			rec, err = a.findRecipe(j.name)
+			out = append(out, adoptOutcome{label, err.Error(), true})
+			continue
 		}
 		switch {
 		case err == nil && rec.Version != j.ver:
@@ -312,20 +321,14 @@ func reportAdopt(out []adoptOutcome, dry bool) error {
 // in /sources when its MD5 is the book's ("" when there is none: the
 // recipe would have to be written to know).
 func (a app) adoptArchive(j adoptJob) (string, error) {
-	rec, err := a.findRecipe(j.name)
-	if err != nil && j.p != nil {
-		if a.Dry() {
-			local := filepath.Join("/sources", filepath.Base(j.p.URL))
-			if s, err := fileHash(local, md5.New()); err == nil && j.p.MD5 != "" && s == j.p.MD5 {
-				return local, nil
-			}
-			return "", nil
+	if _, err := a.findRecipe(j.name); err != nil && j.p != nil && a.Dry() {
+		local := filepath.Join("/sources", filepath.Base(j.p.URL))
+		if s, err := fileHash(local, md5.New()); err == nil && j.p.MD5 != "" && s == j.p.MD5 && j.ver == j.p.Version {
+			return local, nil
 		}
-		if err := a.recipeFromBook(j.name, j.kind+":"+j.id, false); err != nil {
-			return "", fmt.Errorf("writing its recipe: %w", err)
-		}
-		rec, err = a.findRecipe(j.name)
+		return "", nil
 	}
+	rec, err := a.ensureRecipe(j)
 	if err != nil {
 		return "", err
 	}
@@ -333,4 +336,58 @@ func (a app) adoptArchive(j adoptJob) (string, error) {
 		return "", fmt.Errorf("its recipe has no source archive")
 	}
 	return a.recipeArchive(rec.Archive)
+}
+
+// adoptVersion settles the installed version of a book package to adopt:
+// --version, else what the system shows (lpm sys versions), else its
+// recipe's. It returns why it cannot: the evidence disagrees, or disagrees
+// with the recipe, or there is none and no recipe.
+func (a app) adoptVersion(x *sysIndex, j *adoptJob, verOpt string) string {
+	if verOpt != "" {
+		j.ver = verOpt
+		return ""
+	}
+	if j.p.Version == "" && j.recVer == "" {
+		return "the book's page lists several packages, each with its own version: adopt them one by one"
+	}
+	det, how, conflict := installedVersion(x.versionHints(j.p), j.p.Version)
+	switch {
+	case len(conflict) > 0:
+		return "what the system shows of its version disagrees: " + strings.Join(conflict, "; ") + " (say which with --version)"
+	case det != "" && j.recVer != "" && det != j.recVer:
+		return fmt.Sprintf("its recipe is version %s, the system has %s (%s): set the recipe to %s first (lpm recipes bump %s %s), or --version",
+			j.recVer, det, strings.Join(how, ", "), det, j.name, det)
+	case det != "":
+		j.ver, j.verHow = det, how
+	case j.recVer != "":
+		j.ver = j.recVer
+	default:
+		return "nothing on the system shows its version (no .pc, versioned doc directory or file in /sources): give it with --version"
+	}
+	return ""
+}
+
+// ensureRecipe returns the recipe of a package to adopt: its own, or one
+// written from its book page, pointed at the installed version when that
+// is not the book's (downloaded and verified as lpm recipes bump does; when
+// that fails, the recipe just written is removed again).
+func (a app) ensureRecipe(j adoptJob) (*recipe.Recipe, error) {
+	rec, err := a.findRecipe(j.name)
+	if err == nil || j.p == nil {
+		return rec, err
+	}
+	if err := a.recipeFromBook(j.name, j.kind+":"+j.id, false); err != nil {
+		return nil, fmt.Errorf("writing its recipe: %w", err)
+	}
+	if rec, err = a.findRecipe(j.name); err != nil {
+		return nil, err
+	}
+	if rec.Version != j.ver {
+		if _, err := a.applyBump(rec, j.ver); err != nil {
+			os.RemoveAll(rec.Dir)
+			return nil, fmt.Errorf("pointing its new recipe at the installed %s: %w (the recipe was removed again)", j.ver, err)
+		}
+		return a.findRecipe(j.name)
+	}
+	return rec, nil
 }
