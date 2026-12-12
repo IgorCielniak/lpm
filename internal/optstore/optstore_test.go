@@ -523,4 +523,19 @@ func TestInstallPrunesOldLinks(t *testing.T) {
 	if probs, _ := l.Check(); len(probs) != 0 {
 		t.Errorf("problems: %v", probs)
 	}
+	// a recorded link something else removed meanwhile (ldconfig does that to
+	// dangling library links) leaves the record on the next switch
+	s3 := t.TempDir()
+	write(t, filepath.Join(s3, "lib/libfoo.so.2.7.0"), "v3")
+	write(t, filepath.Join(s3, "bin/foo"), "v3")
+	if _, err := l.Install("foo", "3.0", s3, false); err != nil {
+		t.Fatal(err)
+	}
+	os.Remove(filepath.Join(l.Local, "lib/libfoo.so.2.7.0"))
+	if _, err := l.Switch("foo", "2.0"); err != nil {
+		t.Fatal(err)
+	}
+	if probs, _ := l.Check(); len(probs) != 0 {
+		t.Errorf("problems after a link vanished: %v", probs)
+	}
 }

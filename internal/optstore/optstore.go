@@ -1023,7 +1023,8 @@ func (l *Layout) Reinstall(name, version, src string, rootOwned bool) (*LinkResu
 }
 
 // pruneDangling removes the recorded links of name that point into its /opt
-// directory at files that no longer exist, and drops them from the record.
+// directory at files that no longer exist, and drops them from the record, as
+// it does recorded links that are gone already.
 func (l *Layout) pruneDangling(name string) (int, error) {
 	recorded, err := l.Recorded(name)
 	if err != nil {
@@ -1031,10 +1032,17 @@ func (l *Layout) pruneDangling(name string) (int, error) {
 	}
 	pkgDir := filepath.Join(l.Opt, name) + "/"
 	set := map[string]bool{}
-	n := 0
+	n, gone := 0, 0
 	for _, t := range recorded {
 		set[t] = true
 		fi, err := os.Lstat(t)
+		if errors.Is(err, fs.ErrNotExist) {
+			// recorded but no longer there (ldconfig removes dangling library links):
+			// this runs after link(), which recreated every link the version still has
+			delete(set, t)
+			gone++
+			continue
+		}
 		if err != nil || fi.Mode()&fs.ModeSymlink == 0 {
 			continue
 		}
@@ -1050,12 +1058,14 @@ func (l *Layout) pruneDangling(name string) (int, error) {
 			}
 		}
 	}
-	if n == 0 {
+	if n == 0 && gone == 0 {
 		return 0, nil
 	}
 	if err := l.writeRecord(name, set); err != nil {
 		return n, err
 	}
-	l.afterChange(true)
+	if n > 0 {
+		l.afterChange(true)
+	}
 	return n, nil
 }
