@@ -182,6 +182,9 @@ func (s *Store) Owner(path string) (string, error) {
 	if n, ok := own[c]; ok {
 		return n, nil
 	}
+	if o := s.other(c); o != "" {
+		return o, nil
+	}
 	return "", fmt.Errorf("no system package owns %s", c)
 }
 

@@ -603,6 +603,9 @@ func (a app) buildOnLFS(r *forge.Ref, info *forge.Repo, rel *forge.Release) erro
 		if err := a.installSystemBuild(name, ver, r.Key(), stage, adopt); err != nil {
 			return fmt.Errorf("%w\n(the build is kept at %s)", err, work)
 		}
+		if r.Host == "recipe" {
+			a.autoDepends(r.Repo, true)
+		}
 		cleanup()
 		ui.Info("built %s %s in %s", r.Key(), version, time.Since(start).Round(time.Second))
 		return nil
@@ -688,6 +691,9 @@ func (a app) buildOnLFS(r *forge.Ref, info *forge.Repo, rel *forge.Release) erro
 	}
 	ui.Info("built %s %s in %s → %s", r.Key(), version, time.Since(start).Round(time.Second), prefix)
 	brokenByInstall = warnMissingLibs(l)
+	if r.Host == "recipe" {
+		a.autoDepends(r.Repo, false)
+	}
 	return nil
 }
 

@@ -251,3 +251,58 @@ func TestDryRunSys(t *testing.T) {
 	mustContain(t, s.dryCheck("sys rm", roots, "sys", "rm", "tool"), "remove tool 1.0")
 	mustContain(t, s.dryCheck("sys undo", roots, "sys", "undo"), "install of tool 1.0: it goes")
 }
+
+// TestFollows: an /opt recipe that follows a system package (introspection
+// data for a library) is upgraded with it, after it, when only the library
+// is named; its version is the library's; an unknown follows is reported.
+func TestFollows(t *testing.T) {
+	s := newSysEnv(t)
+	s.release("lib", "1.0")
+	s.recipe("lib", "1.0")
+	s.run("sys", "install", "lib", "-y")
+	// lib-gir: built from lib's tarball into /opt, follows lib (and is manual: naming lib is enough)
+	d := filepath.Join(s.rdirs, "lib-gir")
+	os.MkdirAll(d, 0o755)
+	sum := sha256.Sum256(s.dist["lib-1.0.tar.gz"])
+	os.WriteFile(filepath.Join(d, "recipe.toml"), []byte(`version = "1.0"
+source = "`+s.srv.URL+`/dl/lib-1.0.tar.gz"
+sha256 = "`+hex.EncodeToString(sum[:])+`"
+checksums = "gentoo:app-misc/lib"
+follows = "lib"
+upgrade = "manual"
+`), 0o644)
+	os.WriteFile(filepath.Join(d, "build.toml"), []byte(`steps = """
+mkdir -p $DESTDIR$PREFIX/bin
+cp version $DESTDIR$PREFIX/bin/gir-version
+"""
+`), 0o644)
+	opt := filepath.Join(s.Root, "optroot")
+	s.vars = append(s.vars, "LPM_OPT_ROOT="+opt)
+	s.run("build", "--native", "recipe:lib-gir", "-y")
+	gir := filepath.Join(opt, "opt", "lib-gir", "current", "bin", "gir-version")
+	if b, _ := os.ReadFile(gir); string(b) != "1.0\n" {
+		t.Fatalf("lib-gir 1.0: %q", b)
+	}
+	s.release("lib", "2.0")
+	out := s.run("upgrade", "--no-native")
+	mustContain(t, out, "lib (system package from a recipe): 1.0 installed, Gentoo (app-misc/lib) released 2.0")
+	mustLack(t, out, "lib-gir (/opt build from a recipe): 1.0 installed") // follows the installed lib: nothing yet
+	out = s.run("upgrade", "--no-native", "--builds", "-y", "lib")
+	mustContain(t, out, "lib upgraded 1.0 → 2.0")
+	if i, j := strings.Index(out, "lib upgraded 1.0 → 2.0"), strings.Index(out, "lib-gir: building 2.0"); j < i || j < 0 {
+		t.Fatalf("lib-gir was not built after lib:\n%s", out)
+	}
+	if b, _ := os.ReadFile(gir); string(b) != "2.0\n" {
+		t.Fatalf("lib-gir after the upgrade: %q\n%s", b, out)
+	}
+	rb, _ := os.ReadFile(filepath.Join(d, "recipe.toml"))
+	mustContain(t, string(rb), `version = "2.0"`)
+	// the library goes back: the follower is reported, not rebuilt behind the user's back
+	s.run("sys", "undo", "-y")
+	out = s.run("upgrade", "--no-native")
+	mustContain(t, out, "lib-gir (/opt build from a recipe): 2.0 installed, but lib is 1.0")
+	// a recipe that follows something not installed
+	os.WriteFile(filepath.Join(d, "recipe.toml"), []byte(strings.Replace(string(rb), `follows = "lib"`, `follows = "nothere"`, 1)), 0o644)
+	out = s.run("upgrade", "--no-native")
+	mustContain(t, out, "nothere is not installed")
+}

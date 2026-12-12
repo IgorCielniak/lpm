@@ -23,7 +23,7 @@ import (
 // that lpm build recipe:NAME rebuilds it after the source tree is gone.
 
 func init() {
-	cli.Register(&cli.Command{Name: "recipes", Dry: cli.ReadOnly, DrySub: map[string]cli.DryMode{"bump": cli.DryRun, "new": cli.DryRun, "audit": cli.DryRun}, Args: "[list] | show NAME | check [NAME...] | bump NAME [VERSION] [--unverified] [-n] | new NAME URL | audit [NAME...] [--apply]",
+	cli.Register(&cli.Command{Name: "recipes", Dry: cli.ReadOnly, DrySub: map[string]cli.DryMode{"bump": cli.DryRun, "new": cli.DryRun, "audit": cli.DryRun, "depends": cli.DryRun}, Args: "[list] | show NAME | check [NAME...] | bump NAME [VERSION] [--unverified] [-n] | new NAME URL | audit [NAME...] [--apply]",
 		Help: "Machine recipes: how this machine builds a package, kept for rebuilding it later\n\n" +
 			"A recipe lives in <config>/recipes/NAME (/etc/lpm/recipes/NAME for root): recipe.toml\n" +
 			"says where the source comes from (an archive with its sha256 and an optional local\n" +
@@ -43,13 +43,19 @@ func init() {
 			"               a match it stops unless --unverified (you checked the file)\n" +
 			"  audit [NAME...] [--apply]  archive recipes that lpm upgrade --builds cannot\n" +
 			"               upgrade (no checksums/signature, no release source) and the lines\n" +
-			"               the distributions offer for them; --apply adds those lines\n\n" +
+			"               the distributions offer for them; --apply adds those lines\n" +
+			"  depends [NAME...] [--apply]  what the installed builds link (libraries of other\n" +
+			"               recipes' builds) against their depends; --apply adds the missing ones\n" +
+			"               (every build from a recipe adds them by itself)\n\n" +
 			"Run as a user, list, show, check and the lpm upgrade report also read the machine's\n" +
 			"recipes in /etc/lpm/recipes (your own ~/.config/lpm/recipes come first).\n\n" +
 			"recipe.toml keys: version, source, sha256, cache, git, commit, patches, files,\n" +
 			"installed, notes, upstream, track, upgrade, checksums, signature, signing_key, depends\n" +
 			"(recipes lpm upgrade --builds builds first; a program that loses a library through an\n" +
-			"upgrade is rebuilt against the new one when it is a recipe build), and\n" +
+			"upgrade is rebuilt against the new one when it is a recipe build), target = \"system\"\n" +
+			"(install into /usr as a system package: lpm help sys), follows = NAME or\n" +
+			"pkg-config:MODULE (the version is that package's: lpm upgrade moves the recipe with it,\n" +
+			"after it; harfbuzz-gir follows harfbuzz), and\n" +
 			"an [extra] table: NAME = [url,\n" +
 			"sha256, cache], unpacked next to the source tree (../NAME from the build steps).\n\n" +
 			"Following upstream (git recipes): upstream = the repository new commits come from,\n" +
@@ -334,6 +340,8 @@ func cmdRecipes(a app) error {
 		return a.recipeNew(args)
 	case "audit":
 		return a.recipeAudit(args)
+	case "depends":
+		return a.recipeDepends(args)
 	case "check":
 		recs, errs := a.listRecipes()
 		bad := len(errs)

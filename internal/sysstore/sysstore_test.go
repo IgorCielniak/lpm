@@ -280,6 +280,9 @@ func TestConflicts(t *testing.T) {
 	if _, err := s.PlanInstall(&Package{Name: "d", Version: "1"}, stage(t, map[string]string{"usr/lib/libx.so": "d"}), PlanOptions{Replace: true}); !errors.As(err, &ce) || ce.Files["/usr/lib/libx.so"] != "/opt build x" {
 		t.Errorf("replaced an /opt link: %v", err)
 	}
+	if o, _ := s.Owner("/lib/libx.so"); o != "/opt build x" {
+		t.Errorf("owner of an /opt link: %q", o)
+	}
 	if u, _ := s.Unowned([]string{"/usr/lib"}); len(u) != 0 {
 		t.Errorf("an /opt link is unowned: %v", u)
 	}
