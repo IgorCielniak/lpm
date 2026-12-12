@@ -226,6 +226,32 @@ keep = 1
 	}
 	e.run("kernel", "default", "7.3.4-luks-next", "-y")
 
+	// try: boot 7.3.8 once; lpm's GRUB file has the code, grubenv the entry
+	mustContain(t, e.run("kernel", "try"), "no lpm kernel try pending")
+	gf, _ := os.ReadFile(filepath.Join(boot, "grub/lpm-kernels.cfg"))
+	mustContain(t, string(gf), "load_env lpm_next")
+	mustContain(t, string(gf), "save_env lpm_next")
+	e.run("kernel", "try", "7.3.8-luks-next", "-y")
+	env, _ := os.ReadFile(filepath.Join(boot, "grub/grubenv"))
+	if len(env) != 1024 || !strings.Contains(string(env), "\nlpm_next=lpm-7.3.8-luks-next\n") || !strings.HasPrefix(string(env), "# GRUB Environment Block\n") {
+		t.Fatalf("grubenv (%d bytes):\n%s", len(env), env)
+	}
+	mustContain(t, e.run("kernel", "try"), "the next boot is lpm-7.3.8-luks-next, once")
+	gc, _ = os.ReadFile(grubCfg)
+	if !strings.HasPrefix(string(gc), "set default=lpm-7.3.4-luks-next\n") && !strings.HasPrefix(string(gc), "set default=") {
+		t.Errorf("try changed grub.cfg's default:\n%s", gc)
+	}
+	if out, err := e.try("kernel", "try", "7.9.9-nope", "-y"); err == nil {
+		t.Fatalf("tried a kernel with no entry:\n%s", out)
+	}
+	e.run("kernel", "try", "--cancel", "-y")
+	env, _ = os.ReadFile(filepath.Join(boot, "grub/grubenv"))
+	if len(env) != 1024 || strings.Contains(string(env), "lpm_next") {
+		t.Fatalf("grubenv after --cancel:\n%s", env)
+	}
+	// the default kernel boots anyway: nothing to try
+	mustContain(t, e.run("kernel", "try", "7.3.4-luks-next", "-y"), "default already")
+
 	// upgrade: 7.3.9 appears; built from config-7.3.8-luks-next with the same local version and fragment
 	ko.mu.Lock()
 	ko.stable = "7.3.9"
