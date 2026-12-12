@@ -357,3 +357,16 @@ func TestExtraChecksums(t *testing.T) {
 		t.Errorf("extra line:\n%s", got)
 	}
 }
+
+func TestSourceVersionDirectory(t *testing.T) {
+	for _, c := range []struct{ ver, url, rel, local string }{
+		{"2.1.346-2", "https://downloads.claude.ai/claude-code-releases/2.1.346/linux-x64/claude", "2.1.346", "-2"},
+		{"1.6-x", "https://example.org/v1.6.0/tool.tar.gz", "1.6-x", ""}, // 1.6 is no whole directory there
+	} {
+		r := &Recipe{Version: c.ver}
+		r.Archive.URL = c.url
+		if rel, local := r.SourceVersion(); rel != c.rel || local != c.local {
+			t.Errorf("%s in %s: %q %q, want %q %q", c.ver, c.url, rel, local, c.rel, c.local)
+		}
+	}
+}
