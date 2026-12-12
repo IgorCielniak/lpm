@@ -2,6 +2,7 @@ package sysstore
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -165,5 +166,28 @@ func TestGeneratedLeftOut(t *testing.T) {
 	}
 	if o, err := s.Owner("/usr/share/icons/hicolor/icon-theme.cache"); err != nil || !strings.Contains(o, "trigger icon-cache") {
 		t.Errorf("owner: %q %v", o, err)
+	}
+}
+
+// TestManDBCmd: man's index is made into the cache directories man_db.conf
+// maps the system's man directories to, made first (only those).
+func TestManDBCmd(t *testing.T) {
+	d := t.TempDir()
+	conf := filepath.Join(d, "man_db.conf")
+	os.MkdirAll(filepath.Join(d, "share/man"), 0o755)
+	os.WriteFile(conf, []byte("# x\nMANDB_MAP\t"+d+"/share/man\t\t"+d+"/cache/man\nMANDB_MAP\t"+d+"/nosuch/man\t"+d+"/cache/man/nosuch\nMANPATH_MAP /bin /usr/share/man\n"), 0o644)
+	cmd := strings.ReplaceAll(ManDBCmd, "/etc/man_db.conf", conf)
+	cmd = strings.ReplaceAll(cmd, "mandb -q", "echo ran > "+d+"/ran")
+	if out, err := exec.Command("sh", "-c", cmd).CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	if fi, err := os.Stat(filepath.Join(d, "cache/man")); err != nil || !fi.IsDir() {
+		t.Error("the cache directory of an existing man directory was not made")
+	}
+	if _, err := os.Stat(filepath.Join(d, "cache/man/nosuch")); err == nil {
+		t.Error("a cache directory for a man directory the system does not have")
+	}
+	if _, err := os.Stat(filepath.Join(d, "ran")); err != nil {
+		t.Error("mandb did not run")
 	}
 }

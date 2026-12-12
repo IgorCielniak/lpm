@@ -34,6 +34,12 @@ type Trigger struct {
 	Note     string
 }
 
+// ManDBCmd makes man's index. mandb writes only into cache directories that
+// are there: those man_db.conf maps a man directory of the system to are
+// made first (the book makes none).
+const ManDBCmd = `awk '$1 == "MANDB_MAP" { print $2, $3 }' /etc/man_db.conf | ` +
+	`while read -r man cache; do [ -d "$man" ] && mkdir -p "$cache"; done; mandb -q`
+
 // Triggers are the triggers lpm knows.
 var Triggers = []Trigger{
 	{Name: "ldconfig", Dir: "/", Inputs: []string{"usr/lib/*.so*", "usr/lib64/*.so*", "etc/ld.so.conf", "etc/ld.so.conf.d/*"},
@@ -91,7 +97,7 @@ var Triggers = []Trigger{
 		Cmd:  `cd {dir} && rm -f dir && for f in *.info *.info.gz; do [ -e "$f" ] && install-info "$f" dir 2>/dev/null; done; true`,
 		Note: "the top menu of info"},
 	{Name: "man-db", Dir: "/", Inputs: []string{"usr/share/man/**"},
-		Outputs: []string{"var/cache/man/**"}, Tool: "mandb", Cmd: "mandb -q",
+		Outputs: []string{"var/cache/man/**"}, Tool: "mandb", Cmd: ManDBCmd,
 		Note: "man's index (apropos, whatis, man -k)"},
 	{Name: "dconf", Dir: "/etc/dconf/db", Inputs: []string{"*.d/*", "*.d/locks/*"},
 		Outputs: []string{"*"}, Tool: "dconf", Cmd: "dconf update", Optional: true,
