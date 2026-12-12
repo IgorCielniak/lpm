@@ -223,15 +223,14 @@ func (a *App) upgradeArchiveRecipe(name, cur string, rec *recipe.Recipe, rebuild
 	}
 	verifiable := rec.Checksums != "" || rec.Signature != ""
 	named := contains(a.Opts.Pos, name) || contains(a.Opts.Pos, "opt:"+name)
-	if atom := rec.GentooAtom(); atom != "" {
-		// verified against Gentoo: wait until Gentoo lists the release (no download before)
-		dists, err := a.gentooManifest(atom)
+	if where, files, ok, err := a.distroFiles(rec); ok {
+		// verified against a distribution: wait until it lists the release (no download before)
 		if err != nil {
-			ui.Info("%s (/opt build from a recipe): %s installed, %s released %s (Gentoo, which verifies it, is unreachable: %v)", name, cur, src, latest, err)
+			ui.Info("%s (/opt build from a recipe): %s installed, %s released %s (%s, which verifies it, is unavailable: %v)", name, cur, src, latest, where, err)
 			return
 		}
-		if !gentooLists(dists, latest) {
-			ui.Info("%s (/opt build from a recipe): %s installed, %s released %s (waiting for Gentoo's %s to list it: the download is verified against Gentoo)", name, cur, src, latest, atom)
+		if !distLists(files, latest) {
+			ui.Info("%s (/opt build from a recipe): %s installed, %s released %s (waiting for %s to list it: the download is verified against it)", name, cur, src, latest, where)
 			return
 		}
 	}

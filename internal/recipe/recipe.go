@@ -62,7 +62,7 @@ type Recipe struct {
 	Track       string  // the upstream branch lpm upgrade follows
 	Upgrade     string  // "" (auto) or "manual": rebuilt by lpm upgrade --builds only when named
 	// lpm recipes bump: how a new release is verified ({version} in the URLs)
-	Checksums  string // URL of a checksum list (sha256/sha512 lines naming the source file), or gentoo:CAT/PN
+	Checksums  string // URL of a checksum list (sha256/sha512 lines naming the source file), or gentoo:CAT/PN, fedora:PKG, blfs:ID
 	Signature  string // URL of a detached OpenPGP signature over Checksums (or over the source)
 	SigningKey string // fingerprint of the key that must have made Signature
 	Patches    []string
@@ -81,6 +81,10 @@ var (
 	branchRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]*$`)
 	// a Gentoo package: checksums = "gentoo:CATEGORY/PACKAGE"
 	gentooAtomRE = regexp.MustCompile(`^gentoo:[A-Za-z0-9][A-Za-z0-9+_.-]*/[A-Za-z0-9][A-Za-z0-9+_.-]*$`)
+	// checksums = "fedora:PACKAGE" (Fedora's dist-git sources) or "blfs:ID" (the BLFS book's MD5)
+	fedoraPkgRE       = regexp.MustCompile(`^fedora:[A-Za-z0-9][A-Za-z0-9+_.-]*$`)
+	blfsIDRE          = regexp.MustCompile(`^blfs:[A-Za-z0-9._+-]+$`)
+	distroChecksumsRE = regexp.MustCompile(`^(gentoo|fedora|blfs):`)
 	// an OpenPGP v4 fingerprint (spaces allowed, as gpg prints it; removed by Fingerprint)
 	fingerprintRE = regexp.MustCompile(`^([0-9A-Fa-f][ \t]*){40}$`)
 	// where an archive recipe's releases are published
@@ -183,8 +187,12 @@ func Parse(name, src string) (*Recipe, error) {
 		return nil, errors.New("checksums, signature and signing_key are for archive recipes")
 	case strings.HasPrefix(r.Checksums, "gentoo:") && !gentooAtomRE.MatchString(r.Checksums):
 		return nil, fmt.Errorf("checksums: %q (want gentoo:CATEGORY/PACKAGE, e.g. gentoo:media-video/mpv)", r.Checksums)
-	case strings.HasPrefix(r.Checksums, "gentoo:") && r.Signature != "":
-		return nil, errors.New("checksums = gentoo:… is checked against Gentoo's Manifest: no signature/signing_key with it")
+	case strings.HasPrefix(r.Checksums, "fedora:") && !fedoraPkgRE.MatchString(r.Checksums):
+		return nil, fmt.Errorf("checksums: %q (want fedora:PACKAGE, Fedora's package name, e.g. fedora:bluez)", r.Checksums)
+	case strings.HasPrefix(r.Checksums, "blfs:") && !blfsIDRE.MatchString(r.Checksums):
+		return nil, fmt.Errorf("checksums: %q (want blfs:ID, the BLFS book's package id, e.g. blfs:bluez)", r.Checksums)
+	case r.Signature != "" && distroChecksumsRE.MatchString(r.Checksums):
+		return nil, errors.New("checksums = gentoo:/fedora:/blfs:… are checked against the distribution's list: no signature/signing_key with them")
 	case r.Signature != "" && !fingerprintRE.MatchString(r.SigningKey):
 		return nil, errors.New("signature needs signing_key = the signer's full fingerprint (40 hex digits)")
 	case r.SigningKey != "" && r.Signature == "":
@@ -436,6 +444,16 @@ func (r *Recipe) GentooAtom() string {
 		return a
 	}
 	return ""
+}
+
+// DistroChecksums splits checksums = "gentoo:CAT/PN" | "fedora:PKG" | "blfs:ID"
+// into the distribution and its package ("", "" for a checksum list URL).
+func (r *Recipe) DistroChecksums() (kind, id string) {
+	if !distroChecksumsRE.MatchString(r.Checksums) {
+		return "", ""
+	}
+	kind, id, _ = strings.Cut(r.Checksums, ":")
+	return kind, id
 }
 
 // ReleaseURL fills {version} in a URL template (checksums, signature).

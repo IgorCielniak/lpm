@@ -179,22 +179,24 @@ func (a *App) verifyRelease(rec *recipe.Recipe, version, srcURL, file string) (s
 		return "", errors.New("the recipe has no checksums or signature to check a new release against " +
 			"(add checksums/signature/signing_key to it, or check the download yourself and run again with --unverified)")
 	}
-	if atom := rec.GentooAtom(); atom != "" {
-		dists, err := a.gentooManifest(atom)
+	if where, files, ok, err := a.distroFiles(rec); ok {
 		if err != nil {
 			return "", err
 		}
-		size, sum, err := fileSizeSHA512(file)
+		d, err := matchDistFile(files, file)
 		if err != nil {
-			return "", err
-		}
-		for _, d := range dists {
-			if d.SHA512 == sum && d.Size == size {
-				return "SHA512 in Gentoo's Manifest for " + atom + " (as " + d.Name + ")", nil
+			fi, _ := os.Stat(file)
+			var size int64
+			if fi != nil {
+				size = fi.Size()
 			}
+			return "", fmt.Errorf("%s has no file with this hash (and size, %d bytes); it lists %s", where, size, distFileNames(files))
 		}
-		return "", fmt.Errorf("Gentoo's Manifest for %s has no file with this SHA512 and size (%d bytes); it lists %s",
-			atom, size, distNames(dists))
+		weak := ""
+		if d.Algo == "MD5" {
+			weak = " (MD5: a weak hash)"
+		}
+		return d.Algo + " in " + where + " (as " + d.Name + ")" + weak, nil
 	}
 	tmp, err := os.MkdirTemp("", "lpm-verify-")
 	if err != nil {
@@ -417,24 +419,6 @@ fetch:
 	gentooManifests[atom] = out
 	gentooMu.Unlock()
 	return out, nil
-}
-
-// gentooLists reports whether a Manifest names a file of version v.
-func gentooLists(dists []gentooDist, v string) bool {
-	for _, d := range dists {
-		if strings.Contains(d.Name, v) {
-			return true
-		}
-	}
-	return false
-}
-
-func distNames(dists []gentooDist) string {
-	var n []string
-	for _, d := range dists {
-		n = append(n, d.Name)
-	}
-	return strings.Join(n, ", ")
 }
 
 func fileSizeSHA512(p string) (int64, string, error) {
