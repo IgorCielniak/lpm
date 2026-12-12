@@ -20,7 +20,7 @@ func init() {
 	cli.Register(&cli.Command{Name: "sys", Lock: false,
 		Dry: cli.ReadOnly, DrySub: map[string]cli.DryMode{"install": cli.DryRun, "adopt": cli.DryRun, "remove": cli.DryRun,
 			"rm": cli.DryRun, "undo": cli.DryRun, "triggers": cli.DryRun, "site": cli.DryRun},
-		Args: "[list] | info NAME | files NAME | owner PATH... | check [NAME...] | unowned [DIR...] | versions [NAME...] | triggers [--run] [NAME...] | site [add|update|forget|remote|sync] | install NAME | adopt NAME | adopt --from book|records|archive|book+archive NAME... | remove NAME... | history | undo [ID]",
+		Args: "[list] | info NAME | files NAME | owner PATH... | check [NAME...] | audit [NAME...] | unowned [DIR...] | versions [NAME...] | triggers [--run] [NAME...] | site [add|update|forget|remote|sync] | install NAME | adopt NAME | adopt --from book|records|archive|book+archive NAME... | remove NAME... | history | undo [ID]",
 		Help: "System packages: software in /usr, /etc and /var of a host without a distribution package manager\n\n" +
 			"A recipe with target = \"system\" builds with PREFIX=/usr; lpm records every file it installs\n" +
 			"(a manifest per package) and changes the system so that each change can be undone.\n\n" +
@@ -32,6 +32,13 @@ func init() {
 			"                        present ones not adopted yet without names); -v: all the evidence\n" +
 			"  owner PATH...         which package a file belongs to (through /lib → /usr/lib …)\n" +
 			"  check [NAME...]       the files against the manifests: missing, changed, mode, symlinks\n" +
+			"  audit [NAME...]       the recipes against what the installed packages show of how they\n" +
+			"                        were built, without building: the version, the configure command the\n" +
+			"                        software records (gcc -v, Python's CONFIG_ARGS, Perl's config_args),\n" +
+			"                        static libraries against --disable-static, /usr/lib64 in .pc and .la\n" +
+			"                        files, versioned doc directories, /etc and /var without --sysconfdir or\n" +
+			"                        --localstatedir, paths the install steps name; exits 1 on a difference.\n" +
+			"                        Only a build shows everything (lpm sys adopt NAME builds and compares)\n" +
 			"                        (a changed file in /etc is reported, not an error); exits 1 on problems\n" +
 			"  unowned [DIR...]      files no system package owns (default /usr /etc), with --count per\n" +
 			"                        directory: what is left to adopt\n" +
@@ -482,6 +489,8 @@ func cmdSys(a app) error {
 			return &cli.ExitError{Code: 1}
 		}
 		return nil
+	case "audit":
+		return a.sysAudit(pos)
 	case "check", "verify":
 		names := pos
 		if len(names) == 0 {

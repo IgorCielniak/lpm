@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -119,6 +120,18 @@ func TestSysAdoptVersion(t *testing.T) {
 	mustContain(t, string(rec), `checksums = "fedora:libz"`)
 	mustContain(t, string(rec), "SHA512 in Fedora")
 	mustContain(t, e.run("sys", "info", "libz"), "3.1")
+	// lpm sys audit: the recipe as adopted matches; one pointing at
+	// another version does not
+	mustContain(t, e.run("sys", "audit", "libz"), "libz 3.1")
+	recFile := filepath.Join(e.Root, "etc", "recipes", "libz", "recipe.toml")
+	b, _ := os.ReadFile(recFile)
+	os.WriteFile(recFile, []byte(strings.Replace(string(b), `version = "3.1"`, `version = "3.2"`, 1)), 0o644)
+	out, err = e.try("sys", "audit", "libz")
+	if err == nil {
+		t.Errorf("the audit of a recipe at another version succeeded:\n%s", out)
+	}
+	mustContain(t, out, "the recipe builds 3.2, the system has 3.1")
+	os.WriteFile(recFile, b, 0o644)
 	// looked up twice (writing the recipe, then the fallback), not retried
 	if n := missingManifest.Load(); n > 2 {
 		t.Errorf("a Manifest Gentoo does not have was asked for %d times (retried)", n)
