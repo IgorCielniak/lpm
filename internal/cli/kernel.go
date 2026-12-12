@@ -30,6 +30,8 @@ func init() {
 			"      --localversion -NAME   CONFIG_LOCALVERSION (default: the base configuration's)\n" +
 			"      --llvm, --no-llvm make LLVM=1 (default: when the base configuration was built by clang)\n" +
 			"      --menuconfig, --nconfig   edit the configuration before the build\n" +
+			"      --prepare         download, verify and configure, show the changes against the base\n" +
+			"                        configuration, then stop (nothing built; run again without it)\n" +
 			"      --jobs N, --build-dir DIR, --force (replace an installed release, never the running\n" +
 			"      one), --unverified (allow unsigned sources: release candidates), --no-snapshot\n" +
 			"  upgrade [REL|-LOCAL...]   rebuild lpm's newest kernel of each local version from the newest\n" +
