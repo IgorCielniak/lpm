@@ -131,10 +131,18 @@ func (a app) inventorySys() (managed, unmanaged int, err error) {
 	managed += len(sp)
 	fmt.Printf("  %s %d system packages: %s\n", ui.Mark(true), len(sp), strings.Join(names, ", "))
 	seen := map[string]bool{}
+	// the same software in both books (Python in LFS, python3 in BLFS) is
+	// one package: adopted from either, or found once
+	seenKey := map[string]bool{}
 	report := func(kind string, b *blfs.Book, err error, how string) {
 		if err != nil {
 			fmt.Printf("  (the %s book: %v)\n", kind, err)
 			return
+		}
+		for id, p := range b.Pkgs {
+			if have[id] {
+				seenKey[softwareKey(p)] = true
+			}
 		}
 		var found, unknown, lines []string
 		ids := make([]string, 0, len(b.Pkgs))
@@ -144,7 +152,7 @@ func (a app) inventorySys() (managed, unmanaged int, err error) {
 		sort.Strings(ids)
 		for _, id := range ids {
 			p := b.Pkgs[id]
-			if have[id] || seen[id] || len(p.Parts) > 0 { // a page of several packages: its parts count
+			if have[id] || seen[id] || seenKey[softwareKey(p)] || len(p.Parts) > 0 { // a page of several packages: its parts count
 				continue
 			}
 			if len(p.Programs) == 0 && len(p.Libraries) == 0 {
@@ -154,7 +162,7 @@ func (a app) inventorySys() (managed, unmanaged int, err error) {
 				continue
 			}
 			if hit := bookPresent(p, s.Root); hit != "" {
-				seen[id] = true
+				seen[id], seenKey[softwareKey(p)] = true, true
 				found = append(found, id)
 				lines = append(lines, fmt.Sprintf("      %-26s %-12s %s", id, cmp.Or(p.Version, "-"), ui.Dim(hit)))
 			}

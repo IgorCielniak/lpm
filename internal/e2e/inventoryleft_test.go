@@ -58,13 +58,16 @@ func TestInventoryLeftovers(t *testing.T) {
 	mustContain(t, out, "      1  /usr/lib/modules\n") // the gone kernel's module
 	mustLack(t, out, "/etc/lpm")
 	mustLack(t, out, "/etc/ld.so.cache")
+	e.run("sys", "adopt", "--from", "records", "pip") // its RECORD names directories too: no package's alone
+	out, _ = e.try("inventory", "--offline")
+	mustLack(t, out, "Python packages with a RECORD")
 	mustContain(t, e.run("sys", "owner", "/usr/lib/modules/7.0-x/kernel/a.ko"), "kernel 7.0-x (lpm kernel)")
 	if out, err := e.try("sys", "owner", "/usr/lib/modules/6.0-gone/kernel/b.ko"); err == nil {
 		t.Errorf("the module of a kernel not in /boot has an owner: %s", out)
 	}
 
 	doc, _ := e.try("doctor", "--offline")
-	mustContain(t, doc, "system packages: 0")
+	mustContain(t, doc, "system packages: 1") // pip
 	mustContain(t, doc, "triggers: what they make is current")
 	os.WriteFile(filepath.Join(root, "usr/lib/libnew.so.1"), []byte("l"), 0o644)
 	old := time.Now().Add(-time.Hour)

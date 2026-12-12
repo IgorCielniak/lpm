@@ -3,6 +3,7 @@ package hostcmd
 import (
 	"fmt"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -24,12 +25,16 @@ func (a app) inventoryLeftovers(s *sysstore.Store, verbose bool) int {
 		fmt.Printf("  (the system packages: %v)\n", err)
 		return 1
 	}
-	// install records whose files no package owns yet
+	// install records whose files no package owns yet (directories are no
+	// package's alone: a record's own count with its files)
 	byKind := map[string][]string{}
 	for _, r := range newSysIndex(s.Root).records() {
 		free := 0
 		for _, p := range r.paths {
-			if own[p] == "" {
+			if own[p] != "" {
+				continue
+			}
+			if fi, err := os.Lstat(filepath.Join(s.Root, p)); err == nil && !fi.IsDir() {
 				free++
 			}
 		}

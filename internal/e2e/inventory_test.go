@@ -31,14 +31,17 @@ func TestInventory(t *testing.T) {
 	os.MkdirAll(filepath.Join(root, "usr", "bin"), 0o755)
 	os.WriteFile(filepath.Join(root, "usr", "bin", "gzip"), []byte("#!/bin/sh\n"), 0o755)
 	book := &blfs.Book{Release: "13.1", Kind: "lfs", Parser: blfs.ParserVersion, Pkgs: map[string]*blfs.Package{
-		"gzip":      {ID: "gzip", Version: "1.14", Programs: []string{"gunzip", "gzip"}},
+		"gzip":      {ID: "gzip", Version: "1.14", URL: "https://x/gzip-1.14.tar.xz", Programs: []string{"gunzip", "gzip"}},
 		"sed":       {ID: "sed", Version: "4.9", Programs: []string{"sed"}},
 		"man-pages": {ID: "man-pages", Version: "6.0"},
 	}}
 	os.MkdirAll(filepath.Join(e.Root, "cache", "lfs"), 0o755)
 	book.Save(filepath.Join(e.Root, "cache", "lfs", "index.gob.gz"))
 	os.MkdirAll(filepath.Join(e.Root, "cache", "blfs"), 0o755)
-	(&blfs.Book{Release: "13.1", Parser: blfs.ParserVersion, Pkgs: map[string]*blfs.Package{}}).Save(filepath.Join(e.Root, "cache", "blfs", "index.gob.gz"))
+	// the same software in the BLFS book (as Python and python3): one package
+	(&blfs.Book{Release: "13.1", Parser: blfs.ParserVersion, Pkgs: map[string]*blfs.Package{
+		"gzip-b": {ID: "gzip-b", Version: "1.14", URL: "https://y/gzip-1.14.tar.xz", Programs: []string{"gzip"}},
+	}}).Save(filepath.Join(e.Root, "cache", "blfs", "index.gob.gz"))
 	out, err := e.try("inventory", "--offline")
 	if err == nil {
 		t.Fatalf("exit 0 with unmanaged software:\n%s", out)
@@ -48,6 +51,7 @@ func TestInventory(t *testing.T) {
 	mustContain(t, out, "bare ")
 	mustContain(t, out, "1 LFS packages in /usr that are not system packages yet")
 	mustContain(t, out, "gzip")
+	mustLack(t, out, "gzip-b")
 	mustLack(t, out, " sed")
 	mustContain(t, out, "1 LFS packages list no programs or libraries to find them by: man-pages")
 	mustContain(t, out, "1 others in /boot [6.1-distro]")
@@ -58,4 +62,12 @@ func TestInventory(t *testing.T) {
 	if i, j := strings.Index(out, "LFS packages in /usr"), strings.Index(out, "/usr/bin/gzip"); i < 0 || j < i {
 		t.Errorf("-v: gzip (at %d) not under its heading (at %d):\n%s", j, i, out)
 	}
+	// adopted from the LFS book: the BLFS page of the same software is not left
+	rdir := filepath.Join(e.Root, "etc", "recipes", "gzip")
+	os.MkdirAll(rdir, 0o755)
+	os.WriteFile(filepath.Join(rdir, "recipe.toml"), []byte("version = \"1.14\"\nsource = \"https://x/gzip-1.14.tar.xz\"\nsha256 = \""+strings.Repeat("0", 64)+"\"\ntarget = \"system\"\nupstream = \"lfs:gzip\"\nverified = \"test\"\n"), 0o644)
+	os.MkdirAll(filepath.Join(root, "var/lib"), 0o755)
+	e.run("sys", "adopt", "--from", "book", "gzip")
+	out, _ = e.try("inventory", "--offline")
+	mustLack(t, out, "packages in /usr that are not system packages yet")
 }
