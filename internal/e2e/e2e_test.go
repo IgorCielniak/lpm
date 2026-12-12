@@ -114,6 +114,7 @@ func newEnv(t *testing.T, extra ...string) *env {
 	e.vars = append([]string{
 		"LPM_ROOT=" + root, "LPM_NOSNAP=1", "HOME=" + e.Home, "PATH=" + filepath.Join(root, "bin") + ":/usr/local/bin:/usr/bin:/bin",
 		"TERM=dumb", "LANG=C.UTF-8", "TMPDIR=" + os.TempDir(),
+		"LPM_GH=0", // never the GitHub CLI login of the machine running the tests
 		// a private, empty /opt: on an LFS host the real /opt store would show up
 		// in lpm list and the system hooks (ldconfig, snapshots) would run
 		"LPM_OPT_ROOT=" + filepath.Join(root, "optroot"),

@@ -516,7 +516,7 @@ func (c *Client) Get(ctx context.Context, url string, headers map[string]string)
 	case resp.StatusCode == http.StatusNotFound:
 		return nil, fmt.Errorf("%s: %w", url, ErrNotFound)
 	case resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusTooManyRequests:
-		return nil, fmt.Errorf("GET %s: %s (API rate limit? set GITHUB_TOKEN)", url, resp.Status)
+		return nil, fmt.Errorf("GET %s: %s (API rate limit? log in with `gh auth login`, or set GITHUB_TOKEN)", url, resp.Status)
 	case resp.StatusCode/100 != 2:
 		return nil, fmt.Errorf("GET %s: %s", url, resp.Status)
 	}

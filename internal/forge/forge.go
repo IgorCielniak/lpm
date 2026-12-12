@@ -153,11 +153,8 @@ func (c *Client) headers(host string) map[string]string {
 	case "github":
 		h["Accept"] = "application/vnd.github+json"
 		h["X-GitHub-Api-Version"] = "2022-11-28"
-		for _, v := range []string{"GITHUB_TOKEN", "GH_TOKEN"} {
-			if t := os.Getenv(v); t != "" {
-				h["Authorization"] = "Bearer " + t
-				break
-			}
+		if t := githubToken(); t != "" {
+			h["Authorization"] = "Bearer " + t
 		}
 	case "gitlab":
 		if t := os.Getenv("GITLAB_TOKEN"); t != "" {
