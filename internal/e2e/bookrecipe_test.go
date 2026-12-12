@@ -38,6 +38,7 @@ func TestRecipeFromBook(t *testing.T) {
 		"tool": {ID: "tool", Name: "tool", Version: "1.0", Title: "8.1. Tool-1.0", URL: srv.URL + "/dl/tool-1.0.tar.xz", MD5: hex.EncodeToString(m[:]),
 			Extra: []string{srv.URL + "/patches/tool-1.0-fix-1.patch"},
 			Steps: []blfs.Step{{Cmd: "patch -Np1 -i ../tool-1.0-fix-1.patch"}, {Cmd: "./configure --prefix=/usr &&\nmake"},
+				{Cmd: "meson setup build \\\n      --prefix=/usr &&\nninja -C build"},
 				{Cmd: "make check", Test: true}, {Cmd: "make install"}, {Cmd: "mv -v /usr/bin/tool /usr/sbin"}}},
 		"bad": {ID: "bad", Name: "bad", Version: "1.0", URL: srv.URL + "/dl/tool-1.0.tar.xz", MD5: strings.Repeat("0", 32),
 			Steps: []blfs.Step{{Cmd: "make"}, {Cmd: "make install"}}},
@@ -63,6 +64,7 @@ func TestRecipeFromBook(t *testing.T) {
 	mustContain(t, string(bt), "steps = '''\npatch")
 	mustContain(t, string(bt), "install = '''\nmake install\n\nmv -v /usr/bin/tool /usr/sbin\n'''")
 	mustLack(t, string(bt), "make check")
+	mustContain(t, string(bt), "meson setup --libdir=lib build \\\n      --prefix=/usr") // the book leaves it to meson
 	mustContain(t, e.run("recipes", "check", "tool"), "tool 1.0")
 	// the book's MD5 does not match the download: nothing written
 	if out, err := e.try("recipes", "new", "bad", "--from", "lfs:bad"); err == nil {

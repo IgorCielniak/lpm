@@ -487,6 +487,22 @@ func (a app) buildOnLFS(r *forge.Ref, info *forge.Repo, rel *forge.Release) erro
 		}
 		rebuild = true
 	}
+	// a system package's libraries go to /usr/lib (meson and CMake may pick
+	// lib64); checked before the build, not after it
+	if system && !adopt {
+		if bad := libdirMissing(plan.Steps + "\n" + ov.Install); len(bad) > 0 {
+			cleanup()
+			where := userOverride
+			if r.Host == "recipe" {
+				if rec, err := a.findRecipe(r.Repo); err == nil {
+					where = filepath.Join(rec.Dir, "build.toml")
+				}
+			}
+			return fmt.Errorf("the steps leave the library directory to the build tool, which may pick /usr/lib64; a system package's libraries go to /usr/lib. "+
+				"Name it (meson setup --libdir=lib, cmake -D CMAKE_INSTALL_LIBDIR=lib) in %s:\n  %s",
+				where, strings.Join(bad, "\n  "))
+		}
+	}
 	pcPath, libPath := lfsSearchPaths()
 	tools := plan.Tools
 	if ov.Steps != "" && ov.System == "" {
@@ -645,6 +661,10 @@ func (a app) buildOnLFS(r *forge.Ref, info *forge.Repo, rel *forge.Release) erro
 		return fmt.Errorf("the build installed nothing under %s (tree kept at %s)", prefix, srcDir)
 	}
 	if system {
+		if lib64 := filepath.Join(stage, "usr", "lib64"); !adopt && fsx.IsDir(lib64) && !fsx.NoFiles(lib64) {
+			return fmt.Errorf("the build installed into /usr/lib64; a system package's libraries go to /usr/lib: name the library directory "+
+				"in the steps (meson --libdir=lib, cmake -D CMAKE_INSTALL_LIBDIR=lib, configure --libdir=/usr/lib)\n(tree kept at %s)", srcDir)
+		}
 		if !hostRunsSystemd() {
 			if dropped, err := dropSystemdFiles(stage); err != nil {
 				return err

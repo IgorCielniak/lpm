@@ -116,7 +116,9 @@ func (a app) recipeFromBook(name, from string, show bool) error {
 		}
 		return s
 	}
-	steps, inst := rewrite(build), rewrite(install)
+	// a system package's libraries go to /usr/lib: the book leaves the
+	// directory to meson and CMake, which may pick lib64
+	steps, inst := withLibdir(rewrite(build)), withLibdir(rewrite(install))
 	if strings.Contains(steps, "'''") || strings.Contains(inst, "'''") {
 		return errors.New("the book's commands contain ''': write the recipe by hand")
 	}

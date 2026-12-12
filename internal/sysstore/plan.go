@@ -2,6 +2,8 @@ package sysstore
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 )
@@ -208,3 +210,43 @@ func kindName(t string) string {
 	}
 	return "file"
 }
+
+// shadowing maps a library directory to the one searched before it: an
+// LFS system's /etc/ld.so.conf (and PKG_CONFIG_PATH) list /usr/lib64 ahead
+// of /usr/lib, where the loader and pkg-config look by default.
+var shadowing = map[string]string{"/usr/lib/": "/usr/lib64/"}
+
+// Shadowed lists what the plan installs that an older copy elsewhere would
+// hide: /usr/lib/libX.so.1 while /usr/lib64/libX.so.1 stays (the loader
+// would go on using that one). A copy the plan removes does not count.
+func (s *Store) Shadowed(p *Plan) []Shadow {
+	removed := map[string]bool{}
+	for _, e := range p.Remove {
+		removed[e.Path] = true
+	}
+	var out []Shadow
+	for _, a := range p.Actions {
+		if a.Type == "d" {
+			continue
+		}
+		for dir, first := range shadowing {
+			rel, ok := strings.CutPrefix(a.Path, dir)
+			if !ok {
+				continue
+			}
+			other := first + rel
+			if removed[other] {
+				continue
+			}
+			if fi, err := os.Lstat(filepath.Join(s.Root, other)); err == nil && !fi.IsDir() {
+				out = append(out, Shadow{New: a.Path, Old: other})
+			}
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].New < out[j].New })
+	return out
+}
+
+// Shadow is a file an install puts where an older copy searched first
+// hides it.
+type Shadow struct{ New, Old string }

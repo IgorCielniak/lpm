@@ -176,6 +176,22 @@ func (a app) installSystemBuild(name, ver, origin, stage string, adopt bool) err
 		return err
 	}
 	showSysPlan(plan, a.Opts.Bool("v", "verbose"))
+	// an older copy the loader finds first would go on being used: stop
+	// before anything changes (one the book's list of the old version names
+	// may still be removed below)
+	uncertain := map[string]bool{}
+	for _, e := range plan.Uncertain {
+		uncertain[e.Path] = true
+	}
+	var hidden []sysstore.Shadow
+	for _, h := range s.Shadowed(plan) {
+		if !uncertain[h.Old] {
+			hidden = append(hidden, h)
+		}
+	}
+	if err := shadowError(s, hidden); err != nil {
+		return err
+	}
 	if !plan.Changes() && plan.Old != nil && plan.Old.Version == ver {
 		ui.Info("%s %s: the system has these files already", name, ver)
 	}
@@ -189,6 +205,9 @@ func (a app) installSystemBuild(name, ver, origin, stage string, adopt bool) err
 		} else {
 			ui.Info("kept the %s (no package owns them now: lpm sys unowned lists them)", n)
 		}
+	}
+	if err := shadowError(s, s.Shadowed(plan)); err != nil {
+		return err
 	}
 	tx, err := s.Apply(plan)
 	if tx != nil {
@@ -634,3 +653,26 @@ func (a app) sysBuilds() []optBuild {
 // critical packages are installed only with --force on the running system
 // (adopting them changes nothing and needs none).
 var critical = map[string]bool{"glibc": true}
+
+// shadowError explains files an install would put where an older copy
+// searched first hides them.
+func shadowError(s *sysstore.Store, hidden []sysstore.Shadow) error {
+	if len(hidden) == 0 {
+		return nil
+	}
+	lines := make([]string, 0, len(hidden))
+	for _, h := range hidden {
+		owner := "no package"
+		if o, err := s.Owner(h.Old); err == nil && o != "" {
+			owner = o
+		}
+		lines = append(lines, h.New+" (hidden by "+h.Old+", owned by "+owner+")")
+	}
+	if len(lines) > 12 {
+		lines = append(lines[:12], fmt.Sprintf("… and %d more", len(hidden)-12))
+	}
+	return fmt.Errorf("the older copies in /usr/lib64 would hide what this installs into /usr/lib (/etc/ld.so.conf and "+
+		"PKG_CONFIG_PATH search /usr/lib64 first): the loader would go on using them. Nothing was changed. "+
+		"Move or remove the old copies first (lpm sys files OWNER; the planned move of /usr/lib64 into /usr/lib does it for all):\n  %s",
+		strings.Join(lines, "\n  "))
+}

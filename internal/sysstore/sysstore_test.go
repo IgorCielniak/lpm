@@ -529,3 +529,32 @@ func TestAdoptPathsApproximate(t *testing.T) {
 		t.Errorf("undo left: %v", d)
 	}
 }
+
+// TestShadowed: a library installed into /usr/lib while an older copy stays
+// in /usr/lib64 (searched first) is reported; not when the plan removes
+// that copy (the old version of the package had it), not for directories.
+func TestShadowed(t *testing.T) {
+	s := newRoot(t)
+	for _, p := range []string{"usr/lib64/libx.so.1", "usr/lib64/liby.so.1", "usr/lib64/pkgconfig/y.pc"} {
+		os.MkdirAll(filepath.Join(s.Root, filepath.Dir(p)), 0o755)
+		os.WriteFile(filepath.Join(s.Root, p), []byte("old"), 0o644)
+	}
+	if _, _, err := s.Adopt(&Package{Name: "x", Version: "1"}, stage(t, map[string]string{"usr/lib64/libx.so.1": "old"})); err != nil {
+		t.Fatal(err)
+	}
+	p, err := s.PlanInstall(&Package{Name: "x", Version: "2"}, stage(t, map[string]string{"usr/lib/libx.so.1": "new"}), PlanOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sh := s.Shadowed(p); len(sh) != 0 {
+		t.Errorf("x's own old copy is removed by the upgrade, yet: %v", sh)
+	}
+	p, err = s.PlanInstall(&Package{Name: "y", Version: "1"}, stage(t, map[string]string{"usr/lib/liby.so.1": "new", "usr/lib/pkgconfig/y.pc": "new", "usr/lib/pkgconfig/": ""}), PlanOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sh := s.Shadowed(p)
+	if len(sh) != 2 || sh[0] != (Shadow{"/usr/lib/liby.so.1", "/usr/lib64/liby.so.1"}) || sh[1].Old != "/usr/lib64/pkgconfig/y.pc" {
+		t.Errorf("shadowed: %v", sh)
+	}
+}
