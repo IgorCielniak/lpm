@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/IgorCielniak/lpm/internal/fsx"
 	"github.com/IgorCielniak/lpm/internal/recipe"
 	"github.com/IgorCielniak/lpm/internal/ui"
 )
@@ -188,8 +189,15 @@ func (a app) recipeRepoCmd(args []string) error {
 			if _, err := os.Stat(k); err != nil {
 				return err
 			}
-			// root pushes with the user's key: git's own setting, in the repository
-			if err := run("config", "core.sshCommand", "ssh -i "+k+" -o IdentitiesOnly=yes -o BatchMode=yes"); err != nil {
+			// root pushes with the user's key: git's own setting, in the repository;
+			// the host keys the key's owner trusts (known_hosts next to it) are used too
+			sshCmd := "ssh -i " + k + " -o IdentitiesOnly=yes -o BatchMode=yes"
+			if kh := filepath.Join(filepath.Dir(k), "known_hosts"); fsx.IsDir(filepath.Dir(kh)) {
+				if _, err := os.Stat(kh); err == nil {
+					sshCmd += " -o UserKnownHostsFile=" + kh
+				}
+			}
+			if err := run("config", "core.sshCommand", sshCmd); err != nil {
 				return err
 			}
 		}

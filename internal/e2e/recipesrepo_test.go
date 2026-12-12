@@ -94,6 +94,13 @@ checksums = "fedora:tool"
 	if out, err := e.try("recipes", "repo", "remote", bare, "--key", "/nonexistent/key"); err == nil {
 		t.Fatalf("a missing key was accepted:\n%s", out)
 	}
+	// --key: the key, and the known_hosts next to it, for root's pushes
+	keyDir := t.TempDir()
+	os.WriteFile(filepath.Join(keyDir, "id_test"), []byte("key"), 0o600)
+	os.WriteFile(filepath.Join(keyDir, "known_hosts"), []byte("forge ssh-ed25519 AAAA\n"), 0o644)
+	e.run("recipes", "repo", "remote", bare, "--key", filepath.Join(keyDir, "id_test"))
+	mustContain(t, git("config", "core.sshCommand"), "-i "+filepath.Join(keyDir, "id_test")+" -o IdentitiesOnly=yes -o BatchMode=yes -o UserKnownHostsFile="+filepath.Join(keyDir, "known_hosts"))
+	git("config", "--unset", "core.sshCommand") // the bare remote is a path: no ssh
 	e.run("recipes", "repo", "remote", bare)
 	mustContain(t, e.run("recipes", "repo", "sync"), "in sync with origin")
 	out, err := exec.Command("git", "-C", bare, "log", "--oneline", "main").CombinedOutput()
