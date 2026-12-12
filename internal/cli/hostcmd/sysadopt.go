@@ -541,6 +541,7 @@ func (a app) ensureRecipe(j adoptJob) (*recipe.Recipe, error) {
 		}
 		if err != nil {
 			os.RemoveAll(rec.Dir)
+			commitRecipe(rec.Dir, rec.Name, "removed again: it could not be pointed at the installed "+j.ver)
 			return nil, fmt.Errorf("pointing its new recipe at the installed %s: %w (the recipe was removed again)", j.ver, err)
 		}
 		return a.findRecipe(j.name)

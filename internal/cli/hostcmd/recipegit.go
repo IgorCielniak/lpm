@@ -55,9 +55,13 @@ func identity(top string) []string {
 	return []string{"-c", "user.name=lpm", "-c", "user.email=lpm@" + cmp.Or(host, "localhost")}
 }
 
-// commitRecipe commits the changes to one recipe's directory (recipe.Changed).
+// commitRecipe commits the changes to one recipe's directory (recipe.Changed),
+// its removal too.
 func commitRecipe(dir, name, what string) {
 	top := recipeRepo(dir)
+	if top == "" {
+		top = recipeRepo(filepath.Dir(dir)) // the directory is gone: removed
+	}
 	if top == "" {
 		return
 	}
