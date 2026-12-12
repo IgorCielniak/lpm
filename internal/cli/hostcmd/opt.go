@@ -22,7 +22,8 @@ import (
 // Compatible with the optlink tool: same directories, same link records.
 
 func init() {
-	cli.Register(&cli.Command{Name: "opt", Dry: cli.ReadOnly, DrySub: map[string]cli.DryMode{"link": cli.DryRun, "unlink": cli.DryRun, "switch": cli.DryRun, "remove": cli.DryRun, "rm": cli.DryRun, "clean": cli.DryRun}, Args: "<list|plan|link|unlink|switch|remove|clean|builds|files|owner|check> [args]",
+	cli.RegisterValueFlags("origin") // lpm opt adopt NAME --origin SPEC
+	cli.Register(&cli.Command{Name: "opt", Dry: cli.ReadOnly, DrySub: map[string]cli.DryMode{"link": cli.DryRun, "unlink": cli.DryRun, "switch": cli.DryRun, "remove": cli.DryRun, "rm": cli.DryRun, "clean": cli.DryRun, "adopt": cli.DryRun}, Args: "<list|plan|link|unlink|switch|remove|clean|builds|adopt|files|owner|check> [args]",
 		Help: "Manage the /opt software layout (Linux From Scratch)\n\n" +
 			"  /opt/NAME/VERSION   one version, built with --prefix=/opt/NAME/VERSION\n" +
 			"  /opt/NAME/current   the active version\n" +
@@ -41,6 +42,10 @@ func init() {
 			"  remove NAME [VERSION] delete a package (links and all versions), or one old version\n" +
 			"  builds [NAME...]      lpm's builds in /opt: origin, version, how the sources were\n" +
 			"                        verified; with names, everything recorded (BUILD-INFO)\n" +
+			"  adopt NAME... [--origin SPEC]  record builds made before lpm recorded builds, without\n" +
+			"                        building them: origin its recipe (recipe:NAME) or SPEC (blfs:ID,\n" +
+			"                        github:owner/repo…), the installed version as the ref; lpm upgrade\n" +
+			"                        then keeps them current\n" +
 			"  clean [--keep N] [NAME...]  delete old versions: all but the current one and the N\n" +
 			"                        most recently installed others (default 1); -n shows them\n" +
 			"  check                 broken links, unlinked packages, missing links, programs\n" +
@@ -181,6 +186,8 @@ func cmdOpt(a app) error {
 		return a.removeOpt(args)
 	case "clean":
 		return a.optClean(l, args)
+	case "adopt":
+		return a.optAdopt(l, args, root)
 	case "builds":
 		builds := optBuilds(l)
 		if len(args) > 0 {

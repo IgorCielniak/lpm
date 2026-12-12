@@ -32,6 +32,8 @@ func verifiedShort(v string) string {
 	switch {
 	case v == "":
 		return "-"
+	case v == notRecorded:
+		return "not recorded"
 	case strings.Contains(v, "OpenPGP signature"):
 		return "signature"
 	case strings.Contains(v, "in the signed checksum list"):

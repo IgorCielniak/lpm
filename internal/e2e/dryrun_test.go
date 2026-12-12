@@ -29,7 +29,7 @@ var dryRunCases = map[string]string{
 	"restore": "TestDryRunStore", "dedupe": "TestDryRunStore", "autoremove": "TestDryRunStore",
 	"rollback": "TestDryRunStore", "repair": "TestDryRunStore", "downgrade": "TestDryRunStore",
 	"opt link": "TestDryRunOpt", "opt unlink": "TestDryRunOpt", "opt switch": "TestDryRunOpt",
-	"opt remove": "TestDryRunOpt", "opt rm": "TestDryRunOpt", "opt clean": "TestDryRunOpt",
+	"opt remove": "TestDryRunOpt", "opt rm": "TestDryRunOpt", "opt clean": "TestDryRunOpt", "opt adopt": "TestDryRunOpt",
 	"snapshots boot": "TestDryRunOpt", "snapshots delete": "TestDryRunOpt", "snapshots rm": "TestDryRunOpt",
 	"snapshots prune": "TestDryRunOpt",
 	"recipes bump":    "TestDryRunRecipes", "recipes new": "TestDryRunRecipes", "recipes audit": "TestDryRunRecipes",
@@ -266,6 +266,7 @@ func TestDryRunOpt(t *testing.T) {
 	e.dryCheck("opt remove", roots, "opt", "remove", "foo", "2.0")
 	e.dryCheck("opt rm", roots, "opt", "rm", "foo")
 	e.dryCheck("opt clean", roots, "opt", "clean", "foo", "--keep", "0")
+	mustContain(t, e.dryCheck("opt adopt", roots, "opt", "adopt", "foo", "--origin", "github:someone/foo"), "would record it")
 	// no snapshot manager here (LPM_NOSNAP): the commands stop early, still changing nothing
 	e.dryCheck("snapshots boot", roots, "snapshots", "boot", "lpm-2026-01-01_000000-x")
 	e.dryCheck("snapshots delete", roots, "snapshots", "delete", "lpm-2026-01-01_000000-x")
