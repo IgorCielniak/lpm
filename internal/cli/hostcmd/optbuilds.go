@@ -13,6 +13,7 @@ import (
 	"github.com/IgorCielniak/lpm/internal/forge"
 	"github.com/IgorCielniak/lpm/internal/optstore"
 	"github.com/IgorCielniak/lpm/internal/ui"
+	"github.com/IgorCielniak/lpm/internal/version"
 )
 
 // /opt packages that lpm build --native made on Linux From Scratch carry a
@@ -113,7 +114,8 @@ func (a app) upgradeOptBuilds(rebuild bool) {
 		if id, ok := strings.CutPrefix(b.Origin, "blfs:"); ok {
 			// the book is rebuilt by hand: report, never run steps unasked
 			if book, err := a.blfsIndex(); err == nil {
-				if p := book.Pkgs[id]; p != nil && p.Version != "" && p.Version != b.Ref {
+				// only a newer one: a build can be newer than the book (built from upstream)
+				if p := book.Pkgs[id]; p != nil && p.Version != "" && (version.Alpm{}).Compare(p.Version, b.Ref) > 0 {
 					ui.Info("%s (/opt build from BLFS): %s → %s in BLFS %s (sudo lpm blfs install %s)", b.Name, b.Ref, p.Version, book.Release, id)
 				}
 			}
