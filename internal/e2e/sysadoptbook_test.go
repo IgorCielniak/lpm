@@ -105,7 +105,7 @@ verified = "test"
 	mustContain(t, e.run("sys", "info", "gzip"), "the book lists")
 
 	out = e.run("sys", "adopt", "--from", "book", "gzip")
-	mustContain(t, out, "a system package already (skipped)")
+	mustContain(t, out, "a system package already (skipped; --again adopts it again)")
 	out, err = e.try("sys", "adopt", "--from", "book", "--version", "4.8", "sed")
 	if err == nil || !strings.Contains(out, "its recipe is version 4.9") {
 		t.Errorf("a version other than the recipe's was adopted (%v):\n%s", err, out)
