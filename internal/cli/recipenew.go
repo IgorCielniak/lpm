@@ -46,12 +46,23 @@ func gentooSearch(name string) string {
 
 var gentooHitRE = regexp.MustCompile(`href="/packages/([a-z0-9][a-z0-9+_.-]*/[A-Za-z0-9][A-Za-z0-9+_.-]*)"`)
 
-// findDistroMatches looks file up in Gentoo (packages named name), Fedora
-// (package name) and the BLFS book (any package, by MD5). Lookup failures are
-// logged: a distribution that cannot be reached matches nothing.
-func (a *App) findDistroMatches(name, file string) []distroMatch {
-	var out []distroMatch
+// findDistroMatches looks file up in Gentoo (packages called one of names),
+// Fedora (package names) and the BLFS book (any package, by MD5). Lookup
+// failures are logged: a distribution that cannot be reached matches nothing.
+// candidates are packages that list other releases of the file (same name
+// before the version) but not this one: unconfirmed, a new release would be
+// checked against them.
+func (a *App) findDistroMatches(names []string, file, fileName string) (out, candidates []distroMatch) {
+	stem := ""
+	if m := archiveVersionRE.FindStringSubmatch(fileName); m != nil {
+		stem = strings.ToLower(m[1])
+	}
+	tried := map[string]bool{}
 	try := func(rec *recipe.Recipe, upstream string) {
+		if tried[rec.Checksums] {
+			return
+		}
+		tried[rec.Checksums] = true
 		where, files, _, err := a.distroFiles(rec)
 		if err != nil {
 			a.Env.Logf("%s: %v", where, err)
@@ -63,24 +74,33 @@ func (a *App) findDistroMatches(name, file string) []distroMatch {
 				how += " (MD5: a weak hash)"
 			}
 			out = append(out, distroMatch{Checksums: rec.Checksums, Upstream: upstream, How: how})
+			return
 		}
-	}
-	// Gentoo: the search is fuzzy; only packages called name (any category)
-	if b, err := a.Env.Fetch.Get(a.Ctx, gentooSearch(name), nil); err == nil {
-		seen := map[string]bool{}
-		for _, m := range gentooHitRE.FindAllStringSubmatch(string(b), -1) {
-			atom := m[1]
-			if seen[atom] || !strings.EqualFold(path.Base(atom), name) {
-				continue
+		var other []string
+		for _, d := range files {
+			if m := archiveVersionRE.FindStringSubmatch(d.Name); m != nil && stem != "" && strings.ToLower(m[1]) == stem {
+				other = append(other, d.Name)
 			}
-			seen[atom] = true
-			try(&recipe.Recipe{Checksums: "gentoo:" + atom}, "gentoo:"+atom)
 		}
-	} else {
-		a.Env.Logf("Gentoo search: %v", err)
+		if len(other) > 0 {
+			candidates = append(candidates, distroMatch{Checksums: rec.Checksums, Upstream: upstream,
+				How: where + " lists " + strings.Join(other, ", ") + ", not this file"})
+		}
 	}
-	for _, pkg := range uniq([]string{name, strings.ToLower(name)}) {
-		try(&recipe.Recipe{Checksums: "fedora:" + pkg}, "")
+	for _, name := range names {
+		// Gentoo: the search is fuzzy; only packages called name (any category)
+		if b, err := a.Env.Fetch.Get(a.Ctx, gentooSearch(name), nil); err == nil {
+			for _, m := range gentooHitRE.FindAllStringSubmatch(string(b), -1) {
+				if atom := m[1]; strings.EqualFold(path.Base(atom), name) {
+					try(&recipe.Recipe{Checksums: "gentoo:" + atom}, "gentoo:"+atom)
+				}
+			}
+		} else {
+			a.Env.Logf("Gentoo search: %v", err)
+		}
+		for _, pkg := range uniq([]string{name, strings.ToLower(name)}) {
+			try(&recipe.Recipe{Checksums: "fedora:" + pkg}, "")
+		}
 	}
 	if book, err := blfs.Load(filepath.Join(a.blfsDir(), "index.gob.gz")); err == nil {
 		sum, err := fileHash(file, md5.New())
@@ -102,7 +122,17 @@ func (a *App) findDistroMatches(name, file string) []distroMatch {
 	sort.SliceStable(out, func(i, j int) bool {
 		return !strings.Contains(out[i].How, "weak hash") && strings.Contains(out[j].How, "weak hash")
 	})
-	return out
+	return out, candidates
+}
+
+// lookupNames are the package names to look a recipe up by: its own, and the
+// name in its source file (harfbuzz-gir builds harfbuzz-15.1.0.tar.xz).
+func lookupNames(name, fileName string) []string {
+	names := []string{name}
+	if m := archiveVersionRE.FindStringSubmatch(fileName); m != nil && m[1] != "" {
+		names = append(names, m[1])
+	}
+	return uniq(names)
 }
 
 func uniq(s []string) []string {
@@ -165,7 +195,10 @@ func (a *App) recipeNew(args []string) error {
 	if err != nil {
 		return err
 	}
-	matches := a.findDistroMatches(name, cache)
+	matches, candidates := a.findDistroMatches(lookupNames(name, base), cache, base)
+	for _, c := range candidates {
+		ui.Info("%s (unconfirmed): %s", c.Checksums, c.How)
+	}
 	for _, m := range matches {
 		ui.Info("%s: %s", m.Checksums, m.How)
 	}
@@ -274,7 +307,8 @@ func (a *App) recipeAudit(names []string) error {
 			open++
 			continue
 		}
-		matches := a.findDistroMatches(rec.Name, file)
+		srcName := path.Base(rec.Archive.URL)
+		matches, candidates := a.findDistroMatches(lookupNames(rec.Name, srcName), file, srcName)
 		var add [][2]string
 		if noSource {
 			for _, m := range matches {
@@ -291,7 +325,14 @@ func (a *App) recipeAudit(names []string) error {
 			fmt.Printf("    %s: %s\n", m.Checksums, m.How)
 		}
 		if len(add) == 0 {
-			fmt.Println("    no distribution lists this file: add checksums/signature (or upstream) by hand (lpm help recipes)")
+			fmt.Println("    no distribution lists this file")
+			for _, c := range candidates {
+				fmt.Printf("    %s (unconfirmed): %s; a new release would be checked against it:\n      checksums = %s  (add by hand if it is the same project)\n",
+					c.Checksums, c.How, recipe.Quote(c.Checksums))
+			}
+			if len(candidates) == 0 {
+				fmt.Println("    add checksums/signature (or upstream) by hand (lpm help recipes)")
+			}
 			open++
 			continue
 		}
