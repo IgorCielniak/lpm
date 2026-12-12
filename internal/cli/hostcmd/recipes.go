@@ -38,11 +38,13 @@ func init() {
 			"  check        patches, files and local archive copies present and matching\n" +
 			"  bump NAME [VERSION]  point an archive recipe at a new release (default: the one\n" +
 			"               lpm upgrade reports), after checking the download (see below)\n" +
-			"  new NAME URL [--version V] [-n]  write a recipe for a release archive: downloads it\n" +
+			"  new NAME URL [--version V] [--file F] [-n]  write a recipe for a release archive: downloads it\n" +
 			"               and looks it up by hash in Gentoo (packages called NAME), Fedora\n" +
 			"               (package NAME) and the BLFS book; a match verifies it and fills in\n" +
 			"               checksums (and upstream, when the URL is not on a forge). Without\n" +
-			"               a match it stops unless --unverified (you checked the file)\n" +
+			"               a match it stops unless --unverified (you checked the file). --file F:\n" +
+			"               the copy this machine has (the one it built from) instead of a download,\n" +
+			"               looked up the same way, and the recipe's cache\n" +
 			"  audit [NAME...] [--apply]  archive recipes that lpm upgrade --builds cannot\n" +
 			"               upgrade (no checksums/signature, no release source) and the lines\n" +
 			"               the distributions offer for them; --apply adds those lines\n" +

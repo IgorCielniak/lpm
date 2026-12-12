@@ -30,7 +30,7 @@ import (
 // recipe its checksums (and a release source when the URL has none).
 
 func init() {
-	cli.RegisterValueFlags("version", "key") // lpm recipes new --version V (and self-update --version TAG)
+	cli.RegisterValueFlags("version", "key", "file") // lpm recipes new --version V --file F (and self-update --version TAG)
 }
 
 // distroMatch is a distribution that lists a file.
@@ -170,7 +170,7 @@ func (a app) recipeNew(args []string) error {
 		return a.recipeFromBook(args[0], from, true)
 	}
 	if len(args) != 2 {
-		return errors.New("usage: lpm recipes new NAME URL [--version V] [--unverified] [-n] | NAME --from lfs:PACKAGE|blfs:PACKAGE")
+		return errors.New("usage: lpm recipes new NAME URL [--version V] [--file LOCAL] [--unverified] [-n] | NAME --from lfs:PACKAGE|blfs:PACKAGE")
 	}
 	name, src := args[0], args[1]
 	if err := checkRecipeName(name); err != nil {
@@ -190,18 +190,34 @@ func (a app) recipeNew(args []string) error {
 	}
 	dry := a.Dry()
 	cache := filepath.Join(a.Cfg.Paths.Cache, "recipes", name, base)
-	if err := os.MkdirAll(filepath.Dir(cache), 0o755); err != nil {
-		return err
-	}
-	if _, err := a.Env.Fetch.Fetch(a.Ctx, []string{src}, cache, fetch.Opts{Label: base}); err != nil {
-		return err
-	}
 	keep := false
-	defer func() {
-		if !keep {
-			os.Remove(cache)
+	if local := a.Opts.Value("file"); local != "" {
+		// the copy this machine has (the one its build was made from): verified
+		// like a download, and the recipe's cache; nothing is downloaded
+		abs, err := filepath.Abs(local)
+		if err != nil {
+			return err
 		}
-	}()
+		if fi, err := os.Stat(abs); err != nil || !fi.Mode().IsRegular() {
+			return fmt.Errorf("--file %s: not a file", local)
+		}
+		if filepath.Base(abs) != base {
+			return fmt.Errorf("--file %s is not %s (the URL's file)", filepath.Base(abs), base)
+		}
+		cache, keep = abs, true
+	} else {
+		if err := os.MkdirAll(filepath.Dir(cache), 0o755); err != nil {
+			return err
+		}
+		if _, err := a.Env.Fetch.Fetch(a.Ctx, []string{src}, cache, fetch.Opts{Label: base}); err != nil {
+			return err
+		}
+		defer func() {
+			if !keep {
+				os.Remove(cache)
+			}
+		}()
+	}
 	sum, err := fileHash(cache, sha256.New())
 	if err != nil {
 		return err
