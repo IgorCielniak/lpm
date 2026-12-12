@@ -105,3 +105,56 @@ chmod 755 $DESTDIR$PREFIX/bin/env-test
 		t.Fatalf("PIP_IGNORE_INSTALLED in the build: %q", pip)
 	}
 }
+
+// TestSystemdFilesLeftOut: on a system that does not run systemd, a build's
+// systemd units and tmpfiles/sysusers snippets outside its prefix are left out
+// (with a note) instead of stopping the install; with systemd they are strays.
+func TestSystemdFilesLeftOut(t *testing.T) {
+	for _, tool := range []string{"tar", "cc", "make", "pkg-config"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skipf("needs %s", tool)
+		}
+	}
+	e := newEnv(t)
+	osr := filepath.Join(e.Root, "os-release")
+	os.WriteFile(osr, []byte("ID=lfs\nNAME=\"Linux From Scratch\"\n"), 0o644)
+	sys := filepath.Join(e.Root, "sys")
+	e.vars = append(e.vars, "LPM_OS_RELEASE="+osr, "LPM_NATIVE=lfs", "LPM_OPT_ROOT="+sys, "LPM_BUILD_ROOT="+filepath.Join(e.Root, "build"))
+	src := filepath.Join(e.Root, "src", "svc-1.0")
+	os.MkdirAll(src, 0o755)
+	os.WriteFile(filepath.Join(src, "README"), []byte("x\n"), 0o644)
+	archive := filepath.Join(e.Root, "svc-1.0.tar.gz")
+	if out, err := e.exec("tar", "-C", filepath.Dir(src), "-czf", archive, "svc-1.0"); err != nil {
+		t.Fatalf("tar: %v\n%s", err, out)
+	}
+	b, _ := os.ReadFile(archive)
+	sum := sha256.Sum256(b)
+	rdir := filepath.Join(e.Root, "etc", "recipes", "svc")
+	os.MkdirAll(rdir, 0o755)
+	os.WriteFile(filepath.Join(rdir, "recipe.toml"), []byte(`version = "1.0"
+source = "https://example.org/svc-1.0.tar.gz"
+sha256 = "`+hex.EncodeToString(sum[:])+`"
+cache = "`+archive+`"
+`), 0o644)
+	os.WriteFile(filepath.Join(rdir, "build.toml"), []byte(`steps = """
+mkdir -p $DESTDIR$PREFIX/bin $DESTDIR/usr/lib/systemd/system $DESTDIR/usr/lib/tmpfiles.d
+printf '#!/bin/sh\n' > $DESTDIR$PREFIX/bin/svc
+chmod 755 $DESTDIR$PREFIX/bin/svc
+echo unit > $DESTDIR/usr/lib/systemd/system/svc.service
+echo d > $DESTDIR/usr/lib/tmpfiles.d/svc.conf
+"""
+`), 0o644)
+	with := append(append([]string{}, e.vars...), "LPM_HOST_SYSTEMD=1")
+	e.vars, with = with, e.vars
+	out, err := e.try("build", "--native", "recipe:svc", "-y")
+	e.vars, with = with, e.vars
+	if err == nil || !strings.Contains(out, "outside") {
+		t.Fatalf("with systemd the unit was not a stray:\n%s", out)
+	}
+	e.vars = append(e.vars, "LPM_HOST_SYSTEMD=0")
+	out = e.run("build", "--native", "recipe:svc", "-y")
+	mustContain(t, out, "left out 2 systemd-only file(s)")
+	if _, err := os.Stat(filepath.Join(sys, "opt", "svc", "1.0", "bin", "svc")); err != nil {
+		t.Fatalf("not installed: %v\n%s", err, out)
+	}
+}
