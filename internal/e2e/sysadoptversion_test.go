@@ -31,6 +31,7 @@ func TestSysAdoptVersion(t *testing.T) {
 	l30 := tgz(t, "libz-3.0", map[string]string{"v": "3.0\n"})
 	l31 := tgz(t, "libz-3.1", map[string]string{"v": "3.1\n"})
 	var missingManifest atomic.Int32 // requests for a Manifest Gentoo does not have
+	var libz31 atomic.Int32          // downloads of libz-3.1 (the copy in the sources directory is used)
 	files := map[string][]byte{"/dl/tool-1.0.tar.gz": t10, "/dl/tool-1.1.tar.gz": t11, "/dl/other-1.0.tar.gz": o10, "/dl/other-1.1.tar.gz": o11,
 		"/dl/libz-3.0.tar.gz": l30, "/dl/libz-3.1.tar.gz": l31}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -43,6 +44,9 @@ func TestSysAdoptVersion(t *testing.T) {
 			fmt.Fprintf(w, "DIST other-1.0.tar.gz %d SHA512 %s\n", len(o10), sha(o10))
 		case "/fedora/libz/raw/rawhide/f/sources": // only the installed 3.1, not the book's 3.0 (pcre2 10.49)
 			fmt.Fprintf(w, "SHA512 (libz-3.1.tar.gz) = %s\n", sha(l31))
+		case "/dl/libz-3.1.tar.gz":
+			libz31.Add(1)
+			w.Write(l31)
 		case "/gentoo/app-misc/libz/Manifest":
 			missingManifest.Add(1)
 			http.NotFound(w, r)
@@ -55,7 +59,9 @@ func TestSysAdoptVersion(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
-	e := newEnv(t, "LPM_NATIVE=lfs", "LPM_GENTOO_SEARCH="+srv.URL+"/search", "LPM_GENTOO_REPO="+srv.URL+"/gentoo", "LPM_FEDORA_SRC="+srv.URL+"/fedora")
+	sources := t.TempDir()
+	os.WriteFile(filepath.Join(sources, "libz-3.1.tar.gz"), l31, 0o644)
+	e := newEnv(t, "LPM_NATIVE=lfs", "LPM_LFS_SOURCES="+sources, "LPM_GENTOO_SEARCH="+srv.URL+"/search", "LPM_GENTOO_REPO="+srv.URL+"/gentoo", "LPM_FEDORA_SRC="+srv.URL+"/fedora")
 	root := t.TempDir()
 	e.vars = append(e.vars, "LPM_SYS_ROOT="+root)
 	for _, p := range []string{"/usr/bin/tool", "/usr/bin/other", "/usr/bin/plain", "/usr/share/doc/tool-1.1/README", "/usr/share/doc/other-1.1/README",
@@ -112,6 +118,10 @@ func TestSysAdoptVersion(t *testing.T) {
 	// which lists 3.1, does and becomes the recipe's checksums
 	out = e.run("sys", "adopt", "--from", "book", "libz")
 	mustContain(t, out, "the book lists only 3.0; trying fedora:libz")
+	mustContain(t, out, "libz-3.1.tar.gz (not downloaded; checked as a download)")
+	if n := libz31.Load(); n != 0 {
+		t.Errorf("libz-3.1 was downloaded %d times; the sources directory has it", n)
+	}
 	rec, err = os.ReadFile(filepath.Join(e.Root, "etc", "recipes", "libz", "recipe.toml"))
 	if err != nil {
 		t.Fatal(err)

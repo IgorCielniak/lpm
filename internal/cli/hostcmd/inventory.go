@@ -172,7 +172,7 @@ func (a app) inventorySys() (managed, unmanaged int, err error) {
 			}
 			if hit := bookPresent(p, s.Root, owned); hit != "" {
 				seen[id], seenKey[softwareKey(p)] = true, true
-				found = append(found, id)
+				found = append(found, sysNameFor(id))
 				lines = append(lines, fmt.Sprintf("      %-26s %-12s %s", id, cmp.Or(p.Version, "-"), ui.Dim(hit)))
 			}
 		}

@@ -68,7 +68,7 @@ func (a app) sysAdopt(from string, names []string) error {
 	var out []adoptOutcome
 	extra := map[string]bool{}
 	for _, n := range names {
-		n = strings.TrimPrefix(n, "sys:")
+		n = sysNameFor(strings.TrimPrefix(n, "sys:"))
 		if s.Installed(n) && !a.Opts.Bool("again") {
 			out = append(out, adoptOutcome{n, "a system package already (skipped; --again adopts it again)", false})
 			continue
@@ -437,7 +437,7 @@ func reportAdopt(out []adoptOutcome, dry bool) error {
 // recipe would have to be written to know).
 func (a app) adoptArchive(j adoptJob) (string, error) {
 	if _, err := a.findRecipe(j.name); err != nil && j.p != nil && a.Dry() {
-		local := filepath.Join("/sources", filepath.Base(j.p.URL))
+		local := filepath.Join(lfsSourcesDir(), filepath.Base(j.p.URL))
 		if s, err := fileHash(local, md5.New()); err == nil && j.p.MD5 != "" && s == j.p.MD5 && j.ver == j.p.Version {
 			return local, nil
 		}
@@ -572,4 +572,14 @@ func partsHint(parts []string) string {
 		return strings.Join(parts[:8], ", ") + fmt.Sprintf(" and %d more", len(parts)-8)
 	}
 	return strings.Join(parts, ", ")
+}
+
+// sysNameFor is the system package name of a book package: its id, in
+// lower case when only its capitals keep it from being a name (BLFS's
+// libXau is the package libxau).
+func sysNameFor(id string) string {
+	if !sysstore.ValidName(id) && sysstore.ValidName(strings.ToLower(id)) {
+		return strings.ToLower(id)
+	}
+	return id
 }

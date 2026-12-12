@@ -77,7 +77,7 @@ func (a app) recipeFromBook(name, from string, show bool) error {
 	file := filepath.Join(cacheDir, base)
 	cacheLine := ""
 	// an LFS system keeps the sources it was built from in /sources
-	if local := filepath.Join("/sources", base); p.MD5 != "" {
+	if local := filepath.Join(lfsSourcesDir(), base); p.MD5 != "" {
 		if s, err := fileHash(local, md5.New()); err == nil && s == p.MD5 {
 			file, cacheLine = local, local
 			ui.Info("using %s (the book's MD5)", local)

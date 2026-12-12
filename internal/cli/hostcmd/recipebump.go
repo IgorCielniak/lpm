@@ -162,6 +162,15 @@ func (a app) applyBump(rec *recipe.Recipe, next string) (string, error) {
 	get := func(u, to string) error {
 		_, err := os.Lstat(to)
 		had := err == nil
+		// an LFS system keeps sources in /sources: a copy there is checked as a download would be
+		if local := filepath.Join(lfsSourcesDir(), path.Base(u)); !had && local != to && fileExists(local) {
+			if err := copyFile(local, to); err != nil {
+				return err
+			}
+			ui.Info("using %s (not downloaded; checked as a download)", local)
+			fetched = append(fetched, to)
+			return nil
+		}
 		if _, err := a.Env.Fetch.Fetch(a.Ctx, []string{u}, to, fetch.Opts{Label: path.Base(u)}); err != nil {
 			return err
 		}
@@ -207,6 +216,34 @@ func (a app) applyBump(rec *recipe.Recipe, next string) (string, error) {
 	}
 	ui.Info("%s: recipe now builds %s (%s; the old recipe is recipe.toml.prev)", rec.Name, next+local, how)
 	return how, nil
+}
+
+// lfsSourcesDir is where an LFS system keeps the sources it was built
+// from; LPM_LFS_SOURCES replaces it (tests).
+func lfsSourcesDir() string { return cmp.Or(os.Getenv("LPM_LFS_SOURCES"), "/sources") }
+
+// copyFile copies a regular file (mode 0644).
+func copyFile(from, to string) error {
+	in, err := os.Open(from)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	tmp := to + ".lpm-tmp"
+	out, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		out.Close()
+		os.Remove(tmp)
+		return err
+	}
+	if err := out.Close(); err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	return os.Rename(tmp, to)
 }
 
 // dropped says what a failed bump did with the downloads.

@@ -78,4 +78,23 @@ func TestInventory(t *testing.T) {
 	out, _ = e.try("inventory", "--offline")
 	mustLack(t, out, "packages in /usr that are not system packages yet")
 	mustLack(t, e.run("sys", "versions"), "sysd")
+	// a BLFS page whose name has capitals (libXau) is the package libxau:
+	// listed as that, adopted under either name, then not listed
+	os.MkdirAll(filepath.Join(root, "usr", "lib"), 0o755)
+	os.WriteFile(filepath.Join(root, "usr", "lib", "libXq.so.6"), []byte("q"), 0o755)
+	(&blfs.Book{Release: "13.1", Parser: blfs.ParserVersion, Pkgs: map[string]*blfs.Package{
+		"gzip-b": {ID: "gzip-b", Version: "1.14", URL: "https://y/gzip-1.14.tar.xz", Programs: []string{"gzip"}},
+		"libXq":  {ID: "libXq", Version: "1.0", URL: "https://y/libXq-1.0.tar.xz", Libraries: []string{"libXq.so.6"}},
+	}}).Save(filepath.Join(e.Root, "cache", "blfs", "index.gob.gz"))
+	out, _ = e.try("inventory", "--offline")
+	mustContain(t, out, "libxq")
+	mustLack(t, out, "libXq")
+	qdir := filepath.Join(e.Root, "etc", "recipes", "libxq")
+	os.MkdirAll(qdir, 0o755)
+	os.WriteFile(filepath.Join(qdir, "recipe.toml"), []byte("version = \"1.0\"\nsource = \"https://y/libXq-1.0.tar.xz\"\nsha256 = \""+strings.Repeat("0", 64)+"\"\ntarget = \"system\"\nupstream = \"blfs:libXq\"\nverified = \"test\"\n"), 0o644)
+	e.run("sys", "adopt", "--from", "book", "--version", "1.0", "libXq")
+	mustContain(t, e.run("sys", "files", "libxq"), "/usr/lib/libXq.so.6")
+	out, _ = e.try("inventory", "--offline")
+	mustContain(t, out, "libxq 1.0")
+	mustLack(t, out, "packages in /usr that are not system packages yet")
 }
