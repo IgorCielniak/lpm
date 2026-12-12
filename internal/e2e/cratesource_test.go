@@ -91,6 +91,7 @@ cache = "`+archive+`"
 	os.WriteFile(filepath.Join(rdir, "build.toml"), []byte(`steps = """
 mkdir -p $DESTDIR$PREFIX/bin $DESTDIR$PREFIX/share/env
 echo "$XDG_DATA_DIRS" > $DESTDIR$PREFIX/share/env/datadirs
+echo "$PIP_IGNORE_INSTALLED" > $DESTDIR$PREFIX/share/env/pip
 printf '#!/bin/sh\n' > $DESTDIR$PREFIX/bin/env-test
 chmod 755 $DESTDIR$PREFIX/bin/env-test
 """
@@ -99,5 +100,8 @@ chmod 755 $DESTDIR$PREFIX/bin/env-test
 	got, err := os.ReadFile(filepath.Join(sys, "opt", "env", "1.0", "share", "env", "datadirs"))
 	if err != nil || !strings.HasPrefix(string(got), "/usr/local/share:/usr/share") {
 		t.Fatalf("XDG_DATA_DIRS in the build: %q %v\n%s", got, err, out)
+	}
+	if pip, _ := os.ReadFile(filepath.Join(sys, "opt", "env", "1.0", "share", "env", "pip")); strings.TrimSpace(string(pip)) != "1" {
+		t.Fatalf("PIP_IGNORE_INSTALLED in the build: %q", pip)
 	}
 }
