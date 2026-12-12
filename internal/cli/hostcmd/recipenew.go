@@ -160,8 +160,17 @@ func versionFromFile(base string) string {
 
 // recipeNew writes a recipe for an archive (lpm recipes new NAME URL).
 func (a app) recipeNew(args []string) error {
+	if from := a.Opts.Value("from"); from != "" {
+		if len(args) != 1 {
+			return errors.New("usage: lpm recipes new NAME --from lfs:PACKAGE|blfs:PACKAGE [-n]")
+		}
+		if err := checkRecipeName(args[0]); err != nil {
+			return err
+		}
+		return a.recipeFromBook(args[0], from)
+	}
 	if len(args) != 2 {
-		return errors.New("usage: lpm recipes new NAME URL [--version V] [--unverified] [-n]")
+		return errors.New("usage: lpm recipes new NAME URL [--version V] [--unverified] [-n] | NAME --from lfs:PACKAGE|blfs:PACKAGE")
 	}
 	name, src := args[0], args[1]
 	if err := checkRecipeName(name); err != nil {

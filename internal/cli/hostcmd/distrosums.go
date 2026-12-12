@@ -66,15 +66,19 @@ func (a app) distroFiles(rec *recipe.Recipe) (where string, files []distFile, ok
 			return where, nil, true, fmt.Errorf("%s lists no files", fedoraSources(id))
 		}
 		return where, files, true, nil
-	case "blfs":
-		book, err := a.blfsIndex()
-		if err != nil {
-			return "the BLFS book", nil, true, fmt.Errorf("no BLFS book (sudo lpm blfs update): %w", err)
+	case "blfs", "lfs":
+		load, title := a.blfsIndex, "BLFS"
+		if kind == "lfs" {
+			load, title = a.lfsIndex, "LFS"
 		}
-		where = "the BLFS " + book.Release + " book (" + id + ")"
+		book, err := load()
+		if err != nil {
+			return "the " + title + " book", nil, true, fmt.Errorf("no %s book (sudo lpm %s sync): %w", title, kind, err)
+		}
+		where = "the " + title + " " + book.Release + " book (" + id + ")"
 		p := book.Pkgs[id]
 		if p == nil {
-			return where, nil, true, fmt.Errorf("the BLFS %s book has no package %s", book.Release, id)
+			return where, nil, true, fmt.Errorf("the %s %s book has no package %s", title, book.Release, id)
 		}
 		if p.MD5 != "" && p.URL != "" {
 			files = append(files, distFile{Name: filepath.Base(p.URL), Algo: "MD5", Hex: p.MD5})

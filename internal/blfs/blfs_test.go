@@ -208,3 +208,128 @@ func TestParseLibraries(t *testing.T) {
 		t.Error("a fresh parse is stale")
 	}
 }
+
+const lfsPage = `<html><p>Version 13.1-systemd</p><body>
+<h1 class="title"><a id="chapter-materials" name="x"></a>Chapter 3. Packages and Patches</h1>
+<h2 class="title"><a id="ch-materials-packages" name="x"></a>3.2. All Packages</h2>
+<dl><dt>Gzip (1.14)</dt><dd><p>Download: <a class="ulink" href=
+"https://ftp.gnu.org/gnu/gzip/gzip-1.14.tar.xz">x</a></p><p>MD5 sum: <code class=
+"literal">0123456789abcdef0123456789abcdef</code></p></dd>
+<dt>Tcl (8.6.16)</dt><dd><p>Download: <a class="ulink" href="https://x/tcl8.6.16-src.tar.gz">x</a></p>
+<p>MD5 sum: <code class="literal">fedcba9876543210fedcba9876543210</code></p></dd></dl>
+<h2 class="title"><a id="ch-materials-patches" name="x"></a>3.3. Needed Patches</h2>
+<dl><dt>Gzip Fix</dt><dd><p>Download: <a class="ulink" href="https://x/patches/gzip-1.14-fix-1.patch">x</a></p>
+<p>MD5 sum: <code class="literal">00000000000000000000000000000000</code></p></dd></dl>
+<h1 class="title"><a id="chapter-building-system" name="x"></a>Chapter 8. Installing Basic System Software</h1>
+<h2 class="title"><a id="ch-system-gzip" name="x"></a>8.30. Gzip-1.14</h2>
+<div class="package"><p>The Gzip package contains programs for compressing files.</p></div>
+<div class="installation">
+<pre class="userinput"><kbd class="command">patch -Np1 -i ../gzip-1.14-fix-1.patch</kbd></pre>
+<pre class="userinput"><kbd class="command">./configure --prefix=/usr</kbd></pre>
+<pre class="userinput"><kbd class="command">make</kbd></pre>
+<p>To test the results, issue:</p>
+<pre class="userinput"><kbd class="command">make check</kbd></pre>
+<p>The test suite is known to fail on some tests.</p>
+<p>Install the package:</p>
+<pre class="userinput"><kbd class="command">make install</kbd></pre>
+<pre class="userinput"><kbd class="command">mv -v /usr/bin/gzip /bin</kbd></pre>
+</div>
+<h2 class="title"><a id="ch-tools-gzip" name="x"></a>6.8. Gzip-1.14</h2>
+<pre class="userinput"><kbd class="command">./configure --prefix=/usr --host=$LFS_TGT</kbd></pre>
+</body></html>`
+
+func TestParseLFS(t *testing.T) {
+	b, err := ParseLFS(lfsPage)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b.Kind != "lfs" || len(b.Pkgs) != 1 {
+		t.Fatalf("kind %q, %d packages (only chapter 8's): %v", b.Kind, len(b.Pkgs), b.Pkgs)
+	}
+	p := b.Pkgs["gzip"]
+	if p == nil || p.Version != "1.14" || p.URL != "https://ftp.gnu.org/gnu/gzip/gzip-1.14.tar.xz" || p.MD5 != "0123456789abcdef0123456789abcdef" {
+		t.Fatalf("gzip: %+v", p)
+	}
+	if len(p.Extra) != 1 || !strings.HasSuffix(p.Extra[0], "gzip-1.14-fix-1.patch") {
+		t.Errorf("patches %v", p.Extra)
+	}
+	build, install := p.SplitInstall(true)
+	if strings.Join(build, "|") != "patch -Np1 -i ../gzip-1.14-fix-1.patch|./configure --prefix=/usr|make" ||
+		strings.Join(install, "|") != "make install|mv -v /usr/bin/gzip /bin" {
+		t.Errorf("split: build %q install %q", build, install)
+	}
+	if _, err := ParseLFS(page); err == nil { // the BLFS test page has no chapter 3
+		t.Error("parsed a BLFS page as LFS")
+	}
+}
+
+func TestRealLFSBook(t *testing.T) {
+	f := os.Getenv("LPM_LFS_BOOK")
+	if f == "" {
+		t.Skip("LPM_LFS_BOOK not set")
+	}
+	data, err := os.ReadFile(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := ParseLFS(string(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	noURL := 0
+	for id, p := range b.Pkgs {
+		if p.URL == "" {
+			noURL++
+			t.Logf("no download: %s %s", id, p.Version)
+		}
+	}
+	t.Logf("%s: %d packages, %d without a download", b.Release, len(b.Pkgs), noURL)
+	for _, id := range []string{"gzip", "coreutils", "glibc", "python", "bash", "tcl"} {
+		if p := b.Pkgs[id]; p != nil {
+			bu, in := p.SplitInstall(true)
+			t.Logf("%s %s %s extra=%v build=%d install=%d", id, p.Version, p.URL, p.Extra, len(bu), len(in))
+		} else {
+			t.Errorf("no %s", id)
+		}
+	}
+}
+
+// TestTestSteps: a block is a test by the paragraph right before it (notes
+// left out) or by its command; a build fix that only mentions tests stays.
+func TestTestSteps(t *testing.T) {
+	pg := `<html><p>Version 13.1</p><body>
+<h1 class="title"><a id="x" name="x"></a>Chapter 9. General Libraries</h1>
+<h2 class="title"><a id="pkg" name="pkg"></a>pkg-1.0</h2>
+<div class="package"><p>Download MD5 sum: 0123456789abcdef0123456789abcdef</p></div>
+<div class="installation">
+<p>First, remove a hard dependency on Catch2, which is only used if you are running the unit tests:</p>
+<pre class="userinput"><kbd class="command">sed -i '/catch2/d' meson.build</kbd></pre>
+<p>Install pkg by running the following commands:</p>
+<div class="admon note"><h3>Note</h3><p>If you intend to run the tests, append LDFLAGS.</p></div>
+<pre class="userinput"><kbd class="command">./configure --prefix=/usr</kbd></pre>
+<p>Skip down to install if not running the test suite. To prepare the tests, let tester write:</p>
+<pre class="userinput"><kbd class="command">chown -R tester .</kbd></pre>
+<p>To test the results, issue:</p>
+<pre class="userinput"><kbd class="command">make check</kbd></pre>
+<p>It is recommended to shut down the server during the tests:</p>
+<pre class="userinput"><kbd class="command">killall httpd</kbd></pre>
+<p>The test suite uses diff. Some tests are known to fail.</p>
+<p>Install the package:</p>
+<pre class="userinput"><kbd class="command">make install</kbd></pre>
+</div></body></html>`
+	b, err := Parse(pg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]bool{"sed -i '/catch2/d' meson.build": false, "./configure --prefix=/usr": false, "chown -R tester .": true,
+		"make check": true, "killall httpd": true, "make install": false}
+	for _, s := range b.Pkgs["pkg"].Steps {
+		if w, ok := want[s.Cmd]; !ok || w != s.Test {
+			t.Errorf("%q: test %v, want %v", s.Cmd, s.Test, w)
+		}
+		delete(want, s.Cmd)
+	}
+	if len(want) > 0 {
+		t.Errorf("steps not found: %v", want)
+	}
+}
