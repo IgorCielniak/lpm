@@ -234,6 +234,52 @@ func strayFiles(stage, prefix string) ([]string, error) {
 	return stray, err
 }
 
+// systemdOnly are system paths only systemd reads: units, presets,
+// sysusers.d and tmpfiles.d snippets, its own configuration.
+var systemdOnly = []string{"/usr/lib/systemd/", "/lib/systemd/", "/usr/lib/sysusers.d/", "/usr/lib/tmpfiles.d/",
+	"/usr/lib/userdb/", "/etc/systemd/", "/usr/share/user-tmpfiles.d/"}
+
+// hostRunsSystemd reports whether systemd is the init (LPM_HOST_SYSTEMD=0|1 overrides: tests).
+func hostRunsSystemd() bool {
+	switch os.Getenv("LPM_HOST_SYSTEMD") {
+	case "0":
+		return false
+	case "1":
+		return true
+	}
+	return isDirPath("/run/systemd/system")
+}
+
+// dropSystemdFiles removes a build's systemd-only files outside its prefix
+// from the stage (a dinit system has no use for them) and returns them.
+func dropSystemdFiles(stage string) ([]string, error) {
+	var dropped []string
+	for _, d := range systemdOnly {
+		dir := filepath.Join(stage, d)
+		if !isDirPath(dir) {
+			continue
+		}
+		err := filepath.WalkDir(dir, func(p string, e fs.DirEntry, err error) error {
+			if err == nil && !e.IsDir() {
+				dropped = append(dropped, strings.TrimPrefix(p, stage))
+			}
+			return err
+		})
+		if err != nil {
+			return dropped, err
+		}
+		if err := os.RemoveAll(dir); err != nil {
+			return dropped, err
+		}
+	}
+	// directories the removal emptied (usr/lib, usr, etc)
+	for _, d := range []string{"usr/lib", "usr", "lib", "etc"} {
+		os.Remove(filepath.Join(stage, d))
+	}
+	sort.Strings(dropped)
+	return dropped, nil
+}
+
 // installSystemFiles copies staged /etc and /var files that do not exist yet;
 // existing ones (your configuration, state) are kept and reported. Staged
 // directories that do not exist yet are created with their staged mode, so an
@@ -522,6 +568,15 @@ func (a *App) buildOnLFS(r *forge.Ref, info *forge.Repo, rel *forge.Release) err
 	staged := stage + prefix
 	if !isDirPath(staged) || empty(staged) {
 		return fmt.Errorf("the build installed nothing under %s (tree kept at %s)", prefix, srcDir)
+	}
+	if !hostRunsSystemd() {
+		dropped, err := dropSystemdFiles(stage)
+		if err != nil {
+			return err
+		}
+		if len(dropped) > 0 {
+			ui.Info("left out %d systemd-only file(s) (this system does not run systemd): %s", len(dropped), strings.Join(dropped, ", "))
+		}
 	}
 	stray, err := strayFiles(stage, prefix)
 	if err != nil {
