@@ -1178,3 +1178,41 @@ func (l *Layout) pruneDangling(name string) (int, error) {
 	}
 	return n, nil
 }
+
+// OldVersions lists the versions of name that Clean(keep) would remove: all
+// but the current one and the keep most recently installed others.
+func (l *Layout) OldVersions(name string, keep int) ([]string, error) {
+	if err := checkName(name); err != nil {
+		return nil, err
+	}
+	dir := filepath.Join(l.Opt, name)
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	cur, _ := os.Readlink(filepath.Join(dir, "current"))
+	type v struct {
+		name string
+		t    int64
+	}
+	var vs []v
+	for _, e := range ents {
+		if !e.IsDir() || e.Name() == cur || e.Name() == "current" || strings.Contains(e.Name(), ".lpm-") {
+			continue
+		}
+		fi, err := e.Info()
+		if err != nil {
+			return nil, err
+		}
+		vs = append(vs, v{e.Name(), fi.ModTime().UnixNano()})
+	}
+	sort.Slice(vs, func(i, j int) bool { return vs[i].t > vs[j].t }) // newest first
+	var old []string
+	for i, x := range vs {
+		if i >= keep {
+			old = append(old, x.name)
+		}
+	}
+	sort.Strings(old)
+	return old, nil
+}
