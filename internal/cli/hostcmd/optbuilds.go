@@ -100,8 +100,9 @@ func optBuilds(l *optstore.Layout) []optBuild {
 // when it was built from one, else its branch.
 func (a app) upgradeOptBuilds(rebuild bool) {
 	c := a.ForgeClient()
-	for _, b := range a.orderBuilds(optBuilds(a.OptLayout())) {
-		if only := a.Opts.Pos; len(only) > 0 && !slices.Contains(only, b.Name) && !slices.Contains(only, "opt:"+b.Name) {
+	// /opt builds and system packages from recipes, libraries before what needs them
+	for _, b := range a.orderBuilds(append(optBuilds(a.OptLayout()), a.sysBuilds()...)) {
+		if only := a.Opts.Pos; len(only) > 0 && !slices.Contains(only, b.Name) && !slices.Contains(only, "opt:"+b.Name) && !slices.Contains(only, "sys:"+b.Name) {
 			continue
 		}
 		if id, ok := strings.CutPrefix(b.Origin, "blfs:"); ok {
@@ -122,7 +123,11 @@ func (a app) upgradeOptBuilds(rebuild bool) {
 			switch {
 			case err != nil:
 			case rec.Version != b.Ref:
-				ui.Info("%s (/opt build from a recipe): %s installed, the recipe builds %s (sudo lpm build --native recipe:%s)", b.Name, b.Ref, rec.Version, r.Repo)
+				how := "sudo lpm build --native recipe:" + r.Repo
+				if kindOf(rec).system {
+					how = "sudo lpm sys install " + r.Repo
+				}
+				ui.Info("%s (%s): %s installed, the recipe builds %s (%s)", b.Name, kindOf(rec).label, b.Ref, rec.Version, how)
 			case rec.Tracked():
 				a.upgradeTrackedRecipe(r.Repo, b.Ref, rec, rebuild)
 			case rec.Git == "":

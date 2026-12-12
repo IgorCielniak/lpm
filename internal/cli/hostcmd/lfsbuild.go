@@ -304,7 +304,24 @@ func installSystemFiles(stage string) (installed, kept []string, err error) {
 func (a app) buildOnLFS(r *forge.Ref, info *forge.Repo, rel *forge.Release) error {
 	c := a.ForgeClient()
 	dry := a.Dry()
-	if !dry && os.Geteuid() != 0 && os.Getenv("LPM_OPT_ROOT") == "" { // LPM_OPT_ROOT: a private /opt (tests)
+	// a system recipe (target = "system") installs into /usr, /etc and /var
+	// as a system package (lpm sys); lpm sys adopt records what is installed
+	system, adopt := false, a.Opts.Bool("adopt")
+	if r.Host == "recipe" {
+		rec, err := a.loadRecipe(r)
+		if err != nil {
+			return err
+		}
+		system = rec.Target == "system"
+	}
+	if adopt && !system {
+		return fmt.Errorf("%s is not a system recipe (target = \"system\"): only those are adopted", r.Key())
+	}
+	switch {
+	case dry:
+	case system && os.Geteuid() != 0 && os.Getenv("LPM_SYS_ROOT") == "": // LPM_SYS_ROOT: a private root (tests)
+		return errors.New("a system recipe installs into /usr: run it as root (sudo lpm sys install …); the build itself runs as you")
+	case !system && os.Geteuid() != 0 && os.Getenv("LPM_OPT_ROOT") == "": // LPM_OPT_ROOT: a private /opt (tests)
 		return errors.New("lpm build --native installs into /opt on Linux From Scratch: run it as root (sudo lpm build --native …); the build itself runs as you")
 	}
 	// which revision
@@ -438,7 +455,11 @@ func (a app) buildOnLFS(r *forge.Ref, info *forge.Repo, rel *forge.Release) erro
 	}
 	ver := optVersion(version)
 	if !dry {
-		nl, err := a.buildLock("opt-"+name, "/opt/"+name)
+		lock, what := "opt-"+name, "/opt/"+name
+		if system {
+			lock, what = "sys-"+name, "system package "+name
+		}
+		nl, err := a.buildLock(lock, what)
 		if err != nil {
 			cleanup()
 			return err
@@ -448,7 +469,18 @@ func (a app) buildOnLFS(r *forge.Ref, info *forge.Repo, rel *forge.Release) erro
 	l := a.OptLayout()
 	prefix := filepath.Join(l.Opt, name, ver)
 	rebuild := false
-	if _, err := os.Lstat(prefix); err == nil {
+	if system {
+		prefix = "/usr"
+		s := a.sysStore()
+		if adopt && s.Installed(name) {
+			cleanup()
+			return fmt.Errorf("%s is a system package already: nothing to adopt (lpm sys info %s)", name, name)
+		}
+		if pk, err := s.Load(name); err == nil && pk.Version == ver && !adopt && !a.Opts.Bool("rebuild") {
+			cleanup()
+			return fmt.Errorf("%s %s is installed already (--rebuild builds and installs it again)", name, ver)
+		}
+	} else if _, err := os.Lstat(prefix); err == nil {
 		if !a.Opts.Bool("rebuild") {
 			cleanup()
 			return fmt.Errorf("%s is already installed (lpm opt switch %s %s makes it current; --rebuild builds it again and replaces it)", prefix, name, ver)
@@ -478,7 +510,14 @@ func (a app) buildOnLFS(r *forge.Ref, info *forge.Repo, rel *forge.Release) erro
 		if len(plan.PkgConfig) > 0 {
 			fmt.Printf("  pkg-config    %s\n", strings.Join(plan.PkgConfig, " "))
 		}
-		fmt.Printf("  installs to   %s (linked into /usr/local)\n", prefix)
+		switch {
+		case adopt:
+			fmt.Printf("  adopts        the installed files of %s %s as a system package (nothing on the system changes)\n", name, ver)
+		case system:
+			fmt.Printf("  installs to   /usr, /etc, /var (system package %s %s; lpm sys undo goes back)\n", name, ver)
+		default:
+			fmt.Printf("  installs to   %s (linked into /usr/local)\n", prefix)
+		}
 		if bu.Drop {
 			fmt.Printf("  builds as     %s\n", bu.Name)
 		}
@@ -494,7 +533,14 @@ func (a app) buildOnLFS(r *forge.Ref, info *forge.Repo, rel *forge.Release) erro
 		cleanup()
 		return nil
 	}
-	if !ui.Confirm("Build and install into " + prefix + "?") {
+	question := "Build and install into " + prefix + "?"
+	switch {
+	case adopt:
+		question = "Build " + name + " " + ver + " and adopt what of it is installed?"
+	case system:
+		question = "Build " + name + " " + ver + " and install it into the system (the changes are shown first)?"
+	}
+	if !ui.Confirm(question) {
 		cleanup()
 		return &cli.ExitError{Code: 1}
 	}
@@ -545,6 +591,21 @@ func (a app) buildOnLFS(r *forge.Ref, info *forge.Repo, rel *forge.Release) erro
 	staged := stage + prefix
 	if !fsx.IsDir(staged) || fsx.NoFiles(staged) {
 		return fmt.Errorf("the build installed nothing under %s (tree kept at %s)", prefix, srcDir)
+	}
+	if system {
+		if !hostRunsSystemd() {
+			if dropped, err := dropSystemdFiles(stage); err != nil {
+				return err
+			} else if len(dropped) > 0 {
+				ui.Info("left out %d systemd-only file(s) (this system does not run systemd): %s", len(dropped), strings.Join(dropped, ", "))
+			}
+		}
+		if err := a.installSystemBuild(name, ver, r.Key(), stage, adopt); err != nil {
+			return fmt.Errorf("%w\n(the build is kept at %s)", err, work)
+		}
+		cleanup()
+		ui.Info("built %s %s in %s", r.Key(), version, time.Since(start).Round(time.Second))
+		return nil
 	}
 	if !hostRunsSystemd() {
 		dropped, err := dropSystemdFiles(stage)

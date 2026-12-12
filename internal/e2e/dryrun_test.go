@@ -37,6 +37,8 @@ var dryRunCases = map[string]string{
 	"kernel install": "TestDryRunKernel", "kernel upgrade": "TestDryRunKernel", "kernel remove": "TestDryRunKernel",
 	"kernel default": "TestDryRunKernel", "kernel try": "TestDryRunKernel", "kernel clean": "TestDryRunKernel",
 	"kernel grub": "TestDryRunKernel",
+	"sys install": "TestDryRunSys", "sys adopt": "TestDryRunSys", "sys remove": "TestDryRunSys", "sys rm": "TestDryRunSys",
+	"sys undo": "TestDryRunSys",
 }
 
 // tree records every file below the roots (path → type, mode, size, content
