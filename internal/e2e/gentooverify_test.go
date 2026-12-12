@@ -265,3 +265,49 @@ chmod 755 $DESTDIR$PREFIX/bin/tool
 	// now current: nothing more to do
 	mustLack(t, e.run("upgrade", "--no-native"), "released")
 }
+
+// TestGentooDroppedRelease: Gentoo's Manifest no longer lists the recipe's
+// release, only newer ones named like it: the newest is still found (by the
+// recipe's own file name); nothing named like it is an error.
+func TestGentooDroppedRelease(t *testing.T) {
+	dist := func(name string, b []byte) string {
+		s := sha512.Sum512(b)
+		return fmt.Sprintf("DIST %s %d BLAKE2B 00 SHA512 %s\n", name, len(b), hex.EncodeToString(s[:]))
+	}
+	t10 := tgz(t, "tool-1.0", map[string]string{"v": "1.0\n"})
+	manifest := dist("tool-1.2.tar.gz", []byte("1.2")) + dist("tool-1.3.tar.gz", []byte("1.3")) + dist("other-9.tar.gz", []byte("o"))
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/gentoo/app-misc/tool/Manifest":
+			w.Write([]byte(manifest))
+		case "/dl/tool-1.0.tar.gz":
+			w.Write(t10)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	e := newEnv(t, "LPM_GENTOO_REPO="+srv.URL+"/gentoo")
+	osr := filepath.Join(e.Root, "os-release")
+	os.WriteFile(osr, []byte("ID=lfs\nNAME=\"Linux From Scratch\"\n"), 0o644)
+	opt := filepath.Join(e.Root, "optroot")
+	e.vars = append(e.vars, "LPM_OS_RELEASE="+osr, "LPM_NATIVE=lfs", "LPM_OPT_ROOT="+opt)
+	s0 := sha256.Sum256(t10)
+	rdir := filepath.Join(e.Root, "etc", "recipes", "tool")
+	os.MkdirAll(rdir, 0o755)
+	os.WriteFile(filepath.Join(rdir, "recipe.toml"), []byte(`version = "1.0"
+source = "`+srv.URL+`/dl/tool-1.0.tar.gz"
+sha256 = "`+hex.EncodeToString(s0[:])+`"
+upstream = "gentoo:app-misc/tool"
+checksums = "gentoo:app-misc/tool"
+`), 0o644)
+	os.WriteFile(filepath.Join(rdir, "build.toml"), []byte("steps = \"true\"\n"), 0o644)
+	os.MkdirAll(filepath.Join(opt, "opt", "tool", "1.0", "bin"), 0o755)
+	os.WriteFile(filepath.Join(opt, "opt", "tool", "1.0", "bin", "tool"), []byte("#!/bin/sh\n"), 0o755)
+	os.WriteFile(filepath.Join(opt, "opt", "tool", "1.0", "BUILD-INFO"), []byte("origin   recipe:tool\nref      1.0\n"), 0o644)
+	e.run("opt", "switch", "tool", "1.0")
+	mustContain(t, e.run("upgrade", "--no-native"), "tool (/opt build from a recipe): 1.0 installed, Gentoo (app-misc/tool) released 1.3")
+	manifest = dist("other-9.tar.gz", []byte("o"))
+	out := e.run("upgrade", "--no-native")
+	mustLack(t, out, "released")
+}
