@@ -20,6 +20,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/IgorCielniak/lpm/internal/fetch"
@@ -340,14 +341,23 @@ func fileHash(p string, h hash.Hash) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
-// gentooRepo serves the Gentoo ebuild repository's files (Manifests);
-// LPM_GENTOO_REPO overrides it (tests).
-var gentooRepo = func() string {
+// gentooRepos serve the Gentoo ebuild repository's files (Manifests), tried in
+// order: Gentoo's official mirror on GitHub (plain files, not the rate-limited
+// API), then Gentoo's own gitweb, which answers 502 now and then.
+// LPM_GENTOO_REPO replaces them (tests).
+var gentooRepos = func() []string {
 	if u := os.Getenv("LPM_GENTOO_REPO"); u != "" {
-		return strings.TrimRight(u, "/")
+		return []string{strings.TrimRight(u, "/")}
 	}
-	return "https://gitweb.gentoo.org/repo/gentoo.git/plain"
+	return []string{"https://raw.githubusercontent.com/gentoo/gentoo/master", "https://gitweb.gentoo.org/repo/gentoo.git/plain"}
 }()
+
+// gentooManifests caches Manifests for the run (a recipe's is read for its
+// release and again to verify the download).
+var (
+	gentooMu        sync.Mutex
+	gentooManifests = map[string][]gentooDist{}
+)
 
 // gentooDist is one DIST line of a Gentoo Manifest.
 type gentooDist struct {
@@ -359,12 +369,20 @@ type gentooDist struct {
 // gentooManifest fetches the Manifest of a Gentoo package (CATEGORY/PACKAGE);
 // gitweb answers with short-lived errors now and then, so it is retried.
 func (a *App) gentooManifest(atom string) ([]gentooDist, error) {
-	u := gentooRepo + "/" + atom + "/Manifest"
+	gentooMu.Lock()
+	if d, ok := gentooManifests[atom]; ok {
+		gentooMu.Unlock()
+		return d, nil
+	}
+	gentooMu.Unlock()
 	var b []byte
 	var err error
-	for i := 0; i < 5; i++ {
-		if b, err = a.Env.Fetch.Get(a.Ctx, u, nil); err == nil {
-			break
+fetch:
+	for i := 0; i < 3; i++ {
+		for _, repo := range gentooRepos {
+			if b, err = a.Env.Fetch.Get(a.Ctx, repo+"/"+atom+"/Manifest", nil); err == nil {
+				break fetch
+			}
 		}
 		select {
 		case <-a.Ctx.Done():
@@ -395,6 +413,9 @@ func (a *App) gentooManifest(atom string) ([]gentooDist, error) {
 	if len(out) == 0 {
 		return nil, fmt.Errorf("Gentoo's Manifest for %s lists no files", atom)
 	}
+	gentooMu.Lock()
+	gentooManifests[atom] = out
+	gentooMu.Unlock()
 	return out, nil
 }
 
