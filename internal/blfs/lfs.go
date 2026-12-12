@@ -113,7 +113,8 @@ var installRE = regexp.MustCompile(`(?m)(\bmake\b[^\n]*\binstall\b|\bninja\b[^\n
 // SplitInstall divides a package's steps (tests left out) into the build
 // and the install: for a BLFS package root's steps are the install; for an
 // LFS package (all root) the install starts at the first step that installs
-// (make install, ninja install, install -v …).
+// (make install, ninja install, install -v …); with no such step (Iana-Etc
+// only copies two files to /etc) every step is the install.
 func (p *Package) SplitInstall(lfs bool) (build, install []string) {
 	inInstall := false
 	for _, s := range p.Steps {
@@ -132,6 +133,9 @@ func (p *Package) SplitInstall(lfs bool) (build, install []string) {
 		} else {
 			build = append(build, s.Cmd)
 		}
+	}
+	if lfs && len(install) == 0 {
+		return nil, build
 	}
 	return build, install
 }

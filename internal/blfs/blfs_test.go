@@ -280,6 +280,13 @@ func TestParseLFS(t *testing.T) {
 		strings.Join(install, "|") != "make install|mv -v /usr/bin/gzip /bin" {
 		t.Errorf("split: build %q install %q", build, install)
 	}
+	copyOnly := &Package{Steps: []Step{{Cmd: "cp -v services protocols /etc"}, {Cmd: "make check", Test: true}}}
+	if build, install := copyOnly.SplitInstall(true); len(build) != 0 || strings.Join(install, "|") != "cp -v services protocols /etc" {
+		t.Errorf("an LFS page with no install step (Iana-Etc): build %q install %q", build, install)
+	}
+	if build, install := copyOnly.SplitInstall(false); len(install) != 0 || len(build) != 1 {
+		t.Errorf("a BLFS page without root steps installs nothing: build %q install %q", build, install)
+	}
 	if _, err := ParseLFS(page); err == nil { // the BLFS test page has no chapter 3
 		t.Error("parsed a BLFS page as LFS")
 	}
