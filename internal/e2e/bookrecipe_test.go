@@ -99,10 +99,15 @@ install -Dm755 /dev/null /usr/bin/`+name+`
 cp out /usr/share/`+name+`.txt
 echo conf > /etc/`+name+`.conf
 cp destdir /usr/share/`+name+`.destdir
+mkdir -v /usr/share
+ln -sv `+name+`.txt /usr/share/`+name+`.link
+ln -sv `+name+`.destdir /usr/share/`+name+`.link
 """
 `), 0o644)
 	out := s.run("sys", "install", "ovl", "-y")
-	mustContain(t, out, "ovl 1.0: 4 added")
+	// mkdir of a directory that is there, ln over a link that is there (the books' steps
+	// over a system that has the package already)
+	mustContain(t, out, "ovl 1.0: 5 added")
 	// no DESTDIR in the build's environment: one it recorded (bc's configure)
 	// would send the install past the overlay
 	if d := s.file("usr/share/" + name + ".destdir"); d != "DESTDIR=\n" {
@@ -125,5 +130,5 @@ cp destdir /usr/share/`+name+`.destdir
 	os.WriteFile(filepath.Join(s.root, "usr/share/"+name+".txt"), []byte("built\n"), 0o644)
 	out = s.run("sys", "adopt", "ovl", "-y")
 	mustContain(t, out, "adopted ovl 1.0: 1 path recorded")
-	mustContain(t, out, "3 files the build has are not on this system")
+	mustContain(t, out, "4 files the build has are not on this system")
 }

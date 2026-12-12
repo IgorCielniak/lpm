@@ -21,6 +21,15 @@ type overlayStep struct {
 	Cmd   string
 }
 
+// reinstallPrelude makes the books' install commands work over a system
+// that has the package already (a rebuild, an upgrade, lpm sys adopt by
+// building): ln replaces a link or file that is there (ln -sv flex
+// /usr/bin/lex), mkdir accepts a directory that is there. Only the steps'
+// own commands: make install and other programs are not affected.
+const reinstallPrelude = `ln() { command ln -f "$@"; }
+mkdir() { command mkdir -p "$@"; }
+`
+
 // runInOverlay runs steps one after another in a private mount namespace
 // over an overlay of / whose writes land on a tmpfs: what the steps install
 // is captured, not written to the system. /dev, /proc, /sys, /tmp and /home
@@ -72,7 +81,11 @@ mount --bind "$W" "$T/m$W"
 `, q(tmp), q(work))
 	for i, s := range steps {
 		file := filepath.Join(stepsDir, strconv.Itoa(i+1)+".sh")
-		body := fmt.Sprintf("cd \"$(cat %s)\"\ntrap 'pwd > %s' EXIT\nset -e\n%s\n", q(cwdFile), q(cwdFile), s.Cmd)
+		prelude := ""
+		if s.Root {
+			prelude = reinstallPrelude
+		}
+		body := fmt.Sprintf("cd \"$(cat %s)\"\ntrap 'pwd > %s' EXIT\nset -e\n%s%s\n", q(cwdFile), q(cwdFile), prelude, s.Cmd)
 		if err := os.WriteFile(file, []byte(body), 0o644); err != nil {
 			return "", err
 		}
