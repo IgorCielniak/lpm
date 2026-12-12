@@ -97,7 +97,8 @@ func init() {
 			"lpm recipes bump NAME [VERSION] moves an archive recipe to a release: the version in\n" +
 			"the source URL and in the cache file name is replaced, the file is downloaded and\n" +
 			"checked, and version, source, sha256 and cache are rewritten (the old file stays as\n" +
-			"recipe.toml.prev). The check comes from the recipe ({version} is filled in, {series}\n" +
+			"recipe.toml.prev); versioned doc directories in build.toml (.../share/doc/NAME-VERSION,\n" +
+			"the books' --docdir) move to the new version. The check comes from the recipe ({version} is filled in, {series}\n" +
 			"its major.minor: 4.24 of 4.24.2):\n" +
 			"  checksums   = \"URL\"   a list of sha256/sha512 lines naming the file (matched on the\n" +
 			"                        longest path suffix of the download URL)\n" +

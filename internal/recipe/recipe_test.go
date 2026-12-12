@@ -218,6 +218,57 @@ func TestGentooChecksums(t *testing.T) {
 // TestSetReleaseVerified: SetRelease records how the release was checked in
 // verified = "…": added after sha256, replaced next time (quotes escaped), and
 // dropped when there is nothing to record; the old recipe stays as .prev.
+// TestSwapDocVersion: a release change moves the versioned doc directories
+// of the build steps (the books' --docdir) and nothing else; RestorePrev
+// puts both files back, and a later change that leaves build.toml alone
+// does not restore an old one.
+func TestSwapDocVersion(t *testing.T) {
+	steps := "./configure --docdir=/usr/share/doc/pcre2-10.47 \\\n  --x\ncp -r ../html/* $DESTDIR$PREFIX/share/doc/pcre2-10.47/html\n" +
+		"patch -p1 < pcre2-10.47-fix.patch\nls /usr/share/doc/pcre2-10.47.1 /usr/share/doc/other-10.47x\n"
+	got := SwapDocVersion(steps, "10.47", "10.49")
+	for _, want := range []string{"--docdir=/usr/share/doc/pcre2-10.49 ", "$PREFIX/share/doc/pcre2-10.49/html", "pcre2-10.47-fix.patch", "/usr/share/doc/pcre2-10.47.1 ", "other-10.47x"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("lacks %q:\n%s", want, got)
+		}
+	}
+	root := t.TempDir()
+	dir := filepath.Join(root, "x")
+	os.MkdirAll(dir, 0o755)
+	rec := "version = \"10.47\"\nsource = \"https://x/pcre2-10.47.tar.bz2\"\nsha256 = \"" + h + "\"\n"
+	os.WriteFile(filepath.Join(dir, "recipe.toml"), []byte(rec), 0o644)
+	os.WriteFile(filepath.Join(dir, "build.toml"), []byte(steps), 0o644)
+	r, err := Load(root, "x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.SetRelease("10.49", "https://x/pcre2-10.49.tar.bz2", h, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(filepath.Join(dir, "build.toml"))
+	if string(b) != got {
+		t.Fatalf("build.toml after SetRelease:\n%s", b)
+	}
+	if err := r.RestorePrev(); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "build.toml")); string(b) != steps {
+		t.Errorf("RestorePrev left build.toml:\n%s", b)
+	}
+	// moved again, then a change without doc directories (other steps): the
+	// old build.toml.prev must not come back
+	r, _ = Load(root, "x")
+	r.SetRelease("10.49", "https://x/pcre2-10.49.tar.bz2", h, "", "")
+	os.WriteFile(filepath.Join(dir, "build.toml"), []byte("make\n"), 0o644)
+	r, _ = Load(root, "x")
+	if err := r.SetRelease("10.50", "https://x/pcre2-10.50.tar.bz2", h, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	r.RestorePrev()
+	if b, _ := os.ReadFile(filepath.Join(dir, "build.toml")); string(b) != "make\n" {
+		t.Errorf("RestorePrev brought back an old build.toml:\n%s", b)
+	}
+}
+
 func TestSetReleaseVerified(t *testing.T) {
 	dir := t.TempDir()
 	p := filepath.Join(dir, "recipe.toml")

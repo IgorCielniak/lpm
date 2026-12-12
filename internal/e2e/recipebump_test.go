@@ -88,7 +88,7 @@ checksums = "`+srv.URL+`/pub/tool/{version}/SHA256SUMS"
 signature = "`+srv.URL+`/pub/tool/{version}/SHA256SUMS.asc"
 signing_key = "14F2 6682 D091 6CDD 81E3  7B6D 61B7 B526 D98F 0353"
 `), 0o644)
-	os.WriteFile(filepath.Join(rdir, "build.toml"), []byte("steps = \"\"\"\ntrue\n\"\"\"\n"), 0o644)
+	os.WriteFile(filepath.Join(rdir, "build.toml"), []byte("steps = \"\"\"\ntrue --docdir=/usr/share/doc/tool-1.0 tool-1.0.patch\n\"\"\"\n"), 0o644)
 	read := func() string { b, _ := os.ReadFile(recipeFile); return string(b) }
 
 	// a good release: verified, recipe rewritten, notes kept, .prev saved
@@ -107,6 +107,10 @@ signing_key = "14F2 6682 D091 6CDD 81E3  7B6D 61B7 B526 D98F 0353"
 	}
 	if b, _ := os.ReadFile(recipeFile + ".prev"); !strings.Contains(string(b), `version = "1.0"`) {
 		t.Fatal("no recipe.toml.prev with the old version")
+	}
+	// the versioned doc directory of the steps moves with it, nothing else
+	if b, _ := os.ReadFile(filepath.Join(rdir, "build.toml")); !strings.Contains(string(b), "--docdir=/usr/share/doc/tool-1.1 tool-1.0.patch") {
+		t.Fatalf("build.toml after the bump:\n%s", b)
 	}
 	mustContain(t, e.run("recipes", "check", "tool"), "tool")
 

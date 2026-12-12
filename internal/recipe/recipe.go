@@ -486,6 +486,7 @@ func (r *Recipe) SetCommit(commit, version string) error {
 	if err != nil {
 		return err
 	}
+	os.Remove(filepath.Join(r.Dir, "build.toml.prev")) // RestorePrev: only recipe.toml changes here
 	if err := os.WriteFile(p+".prev", b, fi.Mode().Perm()); err != nil {
 		return err
 	}
@@ -615,12 +616,27 @@ func (r *Recipe) SetReleaseExtras(version, source, sha256, cache, verified strin
 	if nr.Version != version || nr.Archive.URL != source || nr.Archive.SHA256 != sha256 || nr.Verified != verified {
 		return fmt.Errorf("%s: the change did not take", p)
 	}
+	// build.toml: versioned doc directories (the books' --docdir=/usr/share/doc/NAME-VERSION)
+	oldRel, _ := r.SourceVersion()
+	newRel, _ := (&Recipe{Version: version, Archive: Archive{URL: source}}).SourceVersion()
+	bp := filepath.Join(r.Dir, "build.toml")
+	os.Remove(bp + ".prev") // RestorePrev puts back only what this change replaced
+	var bnew string
+	bold, berr := os.ReadFile(bp)
+	if berr == nil {
+		bnew = SwapDocVersion(string(bold), oldRel, newRel)
+	}
 	fi, err := os.Stat(p)
 	if err != nil {
 		return err
 	}
 	if err := os.WriteFile(p+".prev", b, fi.Mode().Perm()); err != nil {
 		return err
+	}
+	if berr == nil && bnew != string(bold) {
+		if err := writeFileAtomic(bp, []byte(bnew), bp+".prev", bold); err != nil {
+			return err
+		}
 	}
 	tmp := p + ".tmp"
 	if err := os.WriteFile(tmp, []byte(src), fi.Mode().Perm()); err != nil {
@@ -643,11 +659,56 @@ func (r *Recipe) SetReleaseExtras(version, source, sha256, cache, verified strin
 	return nil
 }
 
-// RestorePrev puts recipe.toml.prev back (after a failed upgrade build).
+// docDirRE matches a doc directory named NAME-VERSION in build steps.
+var docDirRE = regexp.MustCompile(`/share/doc/[A-Za-z0-9_+.-]+`)
+
+// SwapDocVersion moves the versioned doc directories in build steps
+// (/usr/share/doc/pcre2-10.47, $PREFIX/share/doc/tcl-8.6.18) from release
+// old to next; nothing else in the steps changes.
+func SwapDocVersion(steps, old, next string) string {
+	if old == "" || old == next {
+		return steps
+	}
+	return docDirRE.ReplaceAllStringFunc(steps, func(d string) string {
+		if strings.HasSuffix(d, "-"+old) {
+			return strings.TrimSuffix(d, old) + next
+		}
+		return d
+	})
+}
+
+// writeFileAtomic replaces p with b (same mode), keeping old as prev.
+func writeFileAtomic(p string, b []byte, prev string, old []byte) error {
+	fi, err := os.Stat(p)
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(prev, old, fi.Mode().Perm()); err != nil {
+		return err
+	}
+	tmp := p + ".tmp"
+	if err := os.WriteFile(tmp, b, fi.Mode().Perm()); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, p); err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	return nil
+}
+
+// RestorePrev puts recipe.toml.prev back (after a failed upgrade build), and
+// build.toml.prev when the change moved doc directories in build.toml.
 func (r *Recipe) RestorePrev() error {
 	p := filepath.Join(r.Dir, "recipe.toml")
 	if err := os.Rename(p+".prev", p); err != nil {
 		return err
+	}
+	bp := filepath.Join(r.Dir, "build.toml")
+	if _, err := os.Stat(bp + ".prev"); err == nil {
+		if err := os.Rename(bp+".prev", bp); err != nil {
+			return err
+		}
 	}
 	r.changed("back to the previous version (the build of the new one failed)")
 	return nil
