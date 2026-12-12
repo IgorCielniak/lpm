@@ -592,6 +592,12 @@ func (a app) buildOnLFS(r *forge.Ref, info *forge.Repo, rel *forge.Release) erro
 	// introspection .gir files, …): tools like msgfmt only search it when XDG_DATA_DIRS
 	// names it (gettext 1.0 has no such default)
 	env = append(env, "XDG_DATA_DIRS="+lfsDataDirs())
+	if system && ov.Install != "" {
+		// the install steps install over / in the overlay: a DESTDIR the build
+		// recorded (bc's configure writes it into its Makefile) would send the
+		// install past the overlay, into the staging tree
+		env = slices.DeleteFunc(env, func(e string) bool { return strings.HasPrefix(e, "DESTDIR=") })
+	}
 	env = append(env, ov.Environ()...)
 	ui.Info("building %s with %s", r.Key(), plan.System)
 	start := time.Now()

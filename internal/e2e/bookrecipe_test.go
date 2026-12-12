@@ -92,15 +92,22 @@ func TestSysOverlayInstall(t *testing.T) {
 	name := "lpm-e2e-ovl-" + hex.EncodeToString([]byte(t.Name()))[:8]
 	os.WriteFile(filepath.Join(s.rdirs, "ovl", "build.toml"), []byte(`steps = """
 mkdir -p build && cd build && echo built > out
+echo "DESTDIR=$DESTDIR" > destdir
 """
 install = """
 install -Dm755 /dev/null /usr/bin/`+name+`
 cp out /usr/share/`+name+`.txt
 echo conf > /etc/`+name+`.conf
+cp destdir /usr/share/`+name+`.destdir
 """
 `), 0o644)
 	out := s.run("sys", "install", "ovl", "-y")
-	mustContain(t, out, "ovl 1.0: 3 added")
+	mustContain(t, out, "ovl 1.0: 4 added")
+	// no DESTDIR in the build's environment: one it recorded (bc's configure)
+	// would send the install past the overlay
+	if d := s.file("usr/share/" + name + ".destdir"); d != "DESTDIR=\n" {
+		t.Errorf("the build saw %q", d)
+	}
 	if s.file("usr/share/"+name+".txt") != "built\n" || s.file("etc/"+name+".conf") != "conf\n" {
 		t.Fatalf("not installed into the private root:\n%s", out)
 	}
@@ -118,5 +125,5 @@ echo conf > /etc/`+name+`.conf
 	os.WriteFile(filepath.Join(s.root, "usr/share/"+name+".txt"), []byte("built\n"), 0o644)
 	out = s.run("sys", "adopt", "ovl", "-y")
 	mustContain(t, out, "adopted ovl 1.0: 1 path recorded")
-	mustContain(t, out, "2 files the build has are not on this system")
+	mustContain(t, out, "3 files the build has are not on this system")
 }
