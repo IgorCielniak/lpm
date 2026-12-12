@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	goruntime "runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -447,7 +446,7 @@ func (a *App) blfsInstall(b *blfs.Book, p *blfs.Package) error {
 			return fmt.Errorf("chown %s: %v: %s", work, err, out)
 		}
 	}
-	n := goruntime.NumCPU()
+	n := a.buildJobs()
 	common := []string{"TERM=" + firstNonEmpty(os.Getenv("TERM"), "dumb"), "LANG=" + firstNonEmpty(os.Getenv("LANG"), "C.UTF-8"),
 		fmt.Sprintf("MAKEFLAGS=-j%d", n), fmt.Sprintf("NINJAJOBS=%d", n), fmt.Sprintf("CMAKE_BUILD_PARALLEL_LEVEL=%d", n),
 		"XORG_PREFIX=" + prefix, "XORG_CONFIG=--prefix=" + prefix + " --sysconfdir=/etc --localstatedir=/var --disable-static"}
