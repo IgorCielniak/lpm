@@ -75,6 +75,20 @@ signing_key = "`+fpr+`"
 	if out, err := e.try("recipes", "bump", "tool", "1.1"); err != nil || !strings.Contains(out, "OpenPGP signature by "+fpr) {
 		t.Fatalf("a stale cached key was not fetched again: %v\n%s", err, out)
 	}
+	// signature_policy = "sha1-bindings" reaches sqv as its crypto policy
+	os.WriteFile(filepath.Join(e.Root, "bin", "sqv"), []byte("#!/bin/sh\ngrep -q 'sha1.second_preimage_resistance = \"always\"' \"$SEQUOIA_CRYPTO_POLICY\" || { echo SHA1 is not considered secure >&2; exit 1; }\necho "+fpr+"\n"), 0o755)
+	write("")
+	if out, err := e.try("recipes", "bump", "tool", "1.1"); err == nil || !strings.Contains(out, "SHA1 is not considered secure") {
+		t.Fatalf("verified without the policy:\n%s", out)
+	}
+	write(`signature_policy = "sha1-bindings"` + "\n")
+	if out, err := e.try("recipes", "bump", "tool", "1.1"); err != nil {
+		t.Fatalf("sha1-bindings: %v\n%s", err, out)
+	}
+	write(`signature_policy = "anything"` + "\n")
+	if out, err := e.try("recipes", "check", "tool"); err == nil {
+		t.Fatalf("an unknown signature_policy was accepted:\n%s", out)
+	}
 	// signing_key_url needs the fingerprint
 	os.WriteFile(filepath.Join(dir, "recipe.toml"), []byte(`version = "1.0"
 source = "`+srv.URL+`/dl/tool-1.0.tar.gz"

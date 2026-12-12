@@ -83,13 +83,18 @@ type Recipe struct {
 	// keys.openpgp.org, whose copy can lack renewed signatures); the
 	// fingerprint stays what is trusted
 	SigningKeyURL string
-	Patches       []string
-	Files         []string
-	Depends       []string // recipes built before this one by lpm upgrade --builds
-	Verified      string   // how the release was checked when lpm recipes bump moved the recipe to it
-	Extra         []Archive
-	Installed     string
-	Notes         string
+	// SignaturePolicy "sha1-bindings": the signing key's own binding
+	// signatures use SHA-1 (keys from before ~2016: Rust's); accept SHA-1
+	// there, where only second pre-image resistance matters, and nowhere
+	// else (sqv refuses it by default since 2023)
+	SignaturePolicy string
+	Patches         []string
+	Files           []string
+	Depends         []string // recipes built before this one by lpm upgrade --builds
+	Verified        string   // how the release was checked when lpm recipes bump moved the recipe to it
+	Extra           []Archive
+	Installed       string
+	Notes           string
 }
 
 var (
@@ -150,7 +155,7 @@ func Parse(name, src string) (*Recipe, error) {
 	strs := map[string]*string{"version": &r.Version, "source": &r.Archive.URL, "sha256": &r.Archive.SHA256,
 		"cache": &r.Archive.Cache, "git": &r.Git, "commit": &r.Commit, "installed": &r.Installed, "notes": &r.Notes,
 		"upstream": &r.Upstream, "track": &r.Track, "upgrade": &r.Upgrade, "target": &r.Target, "follows": &r.Follows,
-		"checksums": &r.Checksums, "signature": &r.Signature, "signing_key": &r.SigningKey, "signing_key_url": &r.SigningKeyURL, "verified": &r.Verified}
+		"checksums": &r.Checksums, "signature": &r.Signature, "signing_key": &r.SigningKey, "signing_key_url": &r.SigningKeyURL, "signature_policy": &r.SignaturePolicy, "verified": &r.Verified}
 	lists := map[string]*[]string{"patches": &r.Patches, "files": &r.Files, "depends": &r.Depends}
 	for k, v := range tabs[""] {
 		if p, ok := strs[k]; ok {
@@ -227,6 +232,8 @@ func Parse(name, src string) (*Recipe, error) {
 		return nil, errors.New("checksums = gentoo:/fedora:/blfs:… are checked against the distribution's list: no signature/signing_key with them")
 	case r.Signature != "" && !fingerprintRE.MatchString(r.SigningKey):
 		return nil, errors.New("signature needs signing_key = the signer's full fingerprint (40 hex digits)")
+	case r.SignaturePolicy != "" && (r.SignaturePolicy != "sha1-bindings" || r.Signature == ""):
+		return nil, fmt.Errorf("signature_policy: %q (want \"sha1-bindings\", with signature)", r.SignaturePolicy)
 	case r.SigningKeyURL != "" && r.SigningKey == "":
 		// the key's transport does not matter: the signer must be this fingerprint
 		return nil, errors.New("signing_key_url needs signing_key = the key's fingerprint")
