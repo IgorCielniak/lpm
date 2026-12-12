@@ -21,8 +21,10 @@ func init() {
 }
 
 // bookPresent finds the first program or library of a book package in the
-// system directories (not one linked from /opt or /usr/local).
-func bookPresent(p *blfs.Package, root string) string {
+// system directories (not one linked from /opt or /usr/local, nor one
+// owned says a system package has: the LFS book's systemd page lists
+// udevadm, which here is eudev's).
+func bookPresent(p *blfs.Package, root string, owned map[string]string) string {
 	look := func(dirs []string, name string) string {
 		for _, d := range dirs {
 			full := filepath.Join(root, d, name)
@@ -31,6 +33,9 @@ func bookPresent(p *blfs.Package, root string) string {
 				continue
 			}
 			if t, err := filepath.EvalSymlinks(full); err == nil && (strings.HasPrefix(t, "/opt/") || strings.HasPrefix(t, "/usr/local/")) {
+				continue
+			}
+			if owned[filepath.Join(d, name)] != "" {
 				continue
 			}
 			return filepath.Join(d, name)
@@ -122,6 +127,10 @@ func (a app) inventorySys() (managed, unmanaged int, err error) {
 	if err != nil {
 		return 0, 0, err
 	}
+	owned, err := s.Owners()
+	if err != nil {
+		return 0, 0, err
+	}
 	have := map[string]bool{}
 	var names []string
 	for _, p := range sp {
@@ -161,7 +170,7 @@ func (a app) inventorySys() (managed, unmanaged int, err error) {
 				}
 				continue
 			}
-			if hit := bookPresent(p, s.Root); hit != "" {
+			if hit := bookPresent(p, s.Root, owned); hit != "" {
 				seen[id], seenKey[softwareKey(p)] = true, true
 				found = append(found, id)
 				lines = append(lines, fmt.Sprintf("      %-26s %-12s %s", id, cmp.Or(p.Version, "-"), ui.Dim(hit)))

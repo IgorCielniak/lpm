@@ -294,6 +294,7 @@ func (a app) sysVersions(names []string) error {
 		}
 	} else {
 		seen := map[string]bool{}
+		owned, _ := s.Owners()
 		for _, bk := range []struct {
 			kind string
 			b    *blfs.Book
@@ -308,7 +309,7 @@ func (a app) sysVersions(names []string) error {
 			sort.Strings(ids)
 			for _, id := range ids {
 				p := bk.b.Pkgs[id]
-				if len(p.Parts) > 0 || s.Installed(id) || bookPresent(p, s.Root) == "" || seen[softwareKey(p)] {
+				if len(p.Parts) > 0 || s.Installed(id) || bookPresent(p, s.Root, owned) == "" || seen[softwareKey(p)] {
 					continue
 				}
 				seen[softwareKey(p)] = true

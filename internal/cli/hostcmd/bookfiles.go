@@ -330,7 +330,7 @@ func (x *sysIndex) bookClaims(books []*blfs.Book, extra map[string]bool, vers fu
 			if len(p.Parts) > 0 { // a page of several packages: its parts claim their files
 				continue
 			}
-			if !extra[id] && bookPresent(p, x.root) == "" {
+			if !extra[id] && bookPresent(p, x.root, nil) == "" {
 				continue
 			}
 			key := softwareKey(p)

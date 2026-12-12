@@ -11,7 +11,8 @@ import (
 
 // TestInventory: lpm inventory counts /opt builds with and without a build
 // record, system packages, and the LFS book's packages found in /usr that
-// are not system packages; it exits 1 while something is unmanaged.
+// are not system packages (a page whose program another system package owns
+// is that package's); it exits 1 while something is unmanaged.
 func TestInventory(t *testing.T) {
 	e := newEnv(t, "LPM_NATIVE=lfs")
 	root := t.TempDir()
@@ -70,4 +71,11 @@ func TestInventory(t *testing.T) {
 	e.run("sys", "adopt", "--from", "book", "gzip")
 	out, _ = e.try("inventory", "--offline")
 	mustLack(t, out, "packages in /usr that are not system packages yet")
+	// a page whose program a system package owns is that package's (the LFS
+	// book's systemd page lists udevadm, which eudev has)
+	book.Pkgs["sysd"] = &blfs.Package{ID: "sysd", Version: "261", URL: "https://x/sysd-261.tar.gz", Programs: []string{"sysctl-x", "gzip"}}
+	book.Save(filepath.Join(e.Root, "cache", "lfs", "index.gob.gz"))
+	out, _ = e.try("inventory", "--offline")
+	mustLack(t, out, "packages in /usr that are not system packages yet")
+	mustLack(t, e.run("sys", "versions"), "sysd")
 }
