@@ -162,6 +162,8 @@ func TestSysAdoptRecords(t *testing.T) {
 		"/usr/lib/perl5/5.44/core_perl/strict.pm":                 "s", "/usr/lib/perl5/5.44/core_perl/Config.pm": "our %Config = (\n    version => '5.44.0',\n);\n",
 		"/usr/lib/perl5/5.44/core_perl/.packlist": "/usr/lib/perl5/5.44/core_perl/strict.pm type=file\n/usr/bin/perl type=file\n",
 		"/usr/bin/perl": "perl",
+		"/usr/lib/perl5/5.44/site_perl/Class/Insp.pm":             "package Class::Insp;\nour $VERSION = '1.36';\n",
+		"/usr/lib/perl5/5.44/site_perl/auto/Class/Insp/.packlist": "/usr/lib/perl5/5.44/site_perl/Class/Insp.pm\n",
 	}
 	for p, c := range files {
 		full := filepath.Join(root, p)
@@ -177,11 +179,13 @@ func TestSysAdoptRecords(t *testing.T) {
 		t.Fatal(err)
 	}
 	os.MkdirAll(filepath.Join(e.Root, "cache", "blfs"), 0o755)
-	if err := (&blfs.Book{Release: "1", Kind: "blfs", Parser: blfs.ParserVersion, Pkgs: map[string]*blfs.Package{}}).Save(filepath.Join(e.Root, "cache", "blfs", "index.gob.gz")); err != nil {
+	if err := (&blfs.Book{Release: "1", Kind: "blfs", Parser: blfs.ParserVersion, Pkgs: map[string]*blfs.Package{
+		"perl-class-insp": {ID: "perl-class-insp", Name: "Class::Insp", Version: "1.36", URL: "https://x/Class-Insp-1.36.tar.gz"},
+	}}).Save(filepath.Join(e.Root, "cache", "blfs", "index.gob.gz")); err != nil {
 		t.Fatal(err)
 	}
 	rdir := filepath.Join(e.Root, "etc", "recipes")
-	for name, ver := range map[string]string{"pip": "26.0", "python": "3.14.7", "perl": "5.44.0", "xml-parser": "2.60"} {
+	for name, ver := range map[string]string{"pip": "26.0", "python": "3.14.7", "perl": "5.44.0", "xml-parser": "2.60", "perl-class-insp": "1.36"} {
 		os.MkdirAll(filepath.Join(rdir, name), 0o755)
 		os.WriteFile(filepath.Join(rdir, name, "recipe.toml"), []byte(`version = "`+ver+`"
 source = "https://x/`+name+`-`+ver+`.tar.xz"
@@ -234,6 +238,14 @@ verified = "test"
 	mustContain(t, xp, "/usr/lib/perl5/5.44/site_perl/XML/Parser/Expat.pm")
 	mustContain(t, xp, "/usr/lib/perl5/5.44/site_perl/XML/Parser/\n")
 	mustLack(t, xp, "/usr/lib/perl5/5.44/site_perl/\n") // the tree's root is perl's
+
+	// a module named as Perl names it: the package is its BLFS page's
+	out = e.run("sys", "adopt", "--from", "records", "Class::Insp")
+	mustContain(t, out, "perl-class-insp 1.36")
+	mustContain(t, e.run("sys", "files", "perl-class-insp"), "/usr/lib/perl5/5.44/site_perl/Class/Insp.pm")
+	if _, err := os.Stat(filepath.Join(rdir, "Class::Insp")); err == nil {
+		t.Error("a recipe named Class::Insp was written")
+	}
 
 }
 

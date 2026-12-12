@@ -69,6 +69,22 @@ func (a app) sysAdopt(from string, names []string) error {
 	extra := map[string]bool{}
 	for _, n := range names {
 		n = sysNameFor(strings.TrimPrefix(n, "sys:"))
+		given := n // its install record's name (Class::Inspector)
+		if !sysstore.ValidName(n) { // a module's name: the package is its book page's (perl-class-inspector)
+			for _, b := range []*blfs.Book{bb, lb} {
+				if b == nil {
+					continue
+				}
+				if p, err := b.Find(n); err == nil && sysstore.ValidName(sysNameFor(p.ID)) {
+					n = sysNameFor(p.ID)
+					break
+				}
+			}
+			if !sysstore.ValidName(n) {
+				out = append(out, adoptOutcome{n, "not a system package name, and no book page names it (lowercase letters, digits, + . _ -)", true})
+				continue
+			}
+		}
 		if s.Installed(n) && !a.Opts.Bool("again") {
 			out = append(out, adoptOutcome{n, "a system package already (skipped; --again adopts it again)", false})
 			continue
@@ -130,7 +146,7 @@ func (a app) sysAdopt(from string, names []string) error {
 				}
 			}
 		case useRecords:
-			r, ok := x.findRecord(n)
+			r, ok := x.findRecord(given)
 			if !ok && j.p != nil {
 				if r, ok = x.findRecord(j.id); !ok {
 					r, ok = x.findRecord(j.p.Name)
