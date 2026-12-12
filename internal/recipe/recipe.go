@@ -420,7 +420,8 @@ func IsCommit(s string) bool { return commitRE.MatchString(s) }
 // local suffix: pipewire "1.6.12-bt" builds pipewire-1.6.12.tar.bz2, so the
 // release is "1.6.12" and "-bt" stays on upgrades (1.6.13-bt). A version the
 // source URL contains whole has no suffix; a shortened one must appear in the
-// URL's file name and still look like a version (a dot in it).
+// URL's file name (or be a whole directory of it) and still look like a
+// version (a dot in it).
 func (r *Recipe) SourceVersion() (release, local string) {
 	if strings.Contains(r.Archive.URL, r.Version) {
 		return r.Version, ""
@@ -432,8 +433,8 @@ func (r *Recipe) SourceVersion() (release, local string) {
 			return r.Version, ""
 		}
 		v = v[:i]
-		if strings.Contains(v, ".") && strings.Contains(base, v) {
-			return v, r.Version[len(v):]
+		if strings.Contains(v, ".") && (strings.Contains(base, v) || strings.Contains(r.Archive.URL, "/"+v+"/")) {
+			return v, r.Version[len(v):] // in the file name, or a directory of its own (…/2.1.346/linux-x64/claude)
 		}
 	}
 }
