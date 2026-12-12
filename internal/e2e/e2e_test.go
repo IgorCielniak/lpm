@@ -118,6 +118,9 @@ func newEnv(t *testing.T, extra ...string) *env {
 		// a private, empty /opt: on an LFS host the real /opt store would show up
 		// in lpm list and the system hooks (ldconfig, snapshots) would run
 		"LPM_OPT_ROOT=" + filepath.Join(root, "optroot"),
+		// an empty sources directory: on an LFS host /sources has real releases
+		// (a bump would take those instead of the test server's)
+		"LPM_LFS_SOURCES=" + filepath.Join(root, "sources"),
 	}, extra...)
 	return e
 }

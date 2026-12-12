@@ -89,6 +89,9 @@ func (a app) recipeBump(args []string) error {
 		fmt.Printf("  check   SHA512 and size in Gentoo's Manifest for %s\n", rec.GentooAtom())
 	case rec.Signature != "":
 		fmt.Printf("  check   signature by %s over %s\n", rec.Fingerprint(), cmp.Or(recipe.ReleaseURL(rec.Checksums, next), "the download"))
+	case rec.Checksums != "" && func() bool { k, _ := rec.DistroChecksums(); return k != "" }():
+		k, id := rec.DistroChecksums()
+		fmt.Printf("  check   the hash against %s:%s's list of it (lpm help recipes)\n", k, id)
 	case rec.Checksums != "":
 		fmt.Printf("  check   unsigned checksum list %s\n", recipe.ReleaseURL(rec.Checksums, next))
 	default:

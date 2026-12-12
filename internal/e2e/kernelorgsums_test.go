@@ -52,6 +52,7 @@ func TestKernelOrgChecksums(t *testing.T) {
 		t.Fatalf("a tarball not in the signed list was taken:\n%s", out)
 	}
 	mustContain(t, out, "kernel.org's signed sha256sums.asc has no file with this hash")
+	mustLack(t, out, "unsigned checksum list")
 	serve = tampered
 	out, err = e.try("recipes", "bump", "linux-api-headers", "7.1.8")
 	if err == nil {
