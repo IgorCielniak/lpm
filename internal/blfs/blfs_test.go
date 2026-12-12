@@ -179,3 +179,32 @@ func TestParseWrappedAnchor(t *testing.T) {
 		t.Fatalf("parsed %+v", p)
 	}
 }
+
+// TestParseLibraries: the "Installed Libraries" list gives the lib*.so names
+// (Python modules and "None" left out); a page without one has none.
+func TestParseLibraries(t *testing.T) {
+	pg := `<html><p>Version 13.1</p><body>
+<h1 class="title"><a id="x" name="x"></a>Chapter 25. Graphical Libraries</h1>
+<h2 class="title"><a id="mesa" name="mesa"></a>Mesa-26.1.7</h2>
+<div class="package"><p>Download MD5 sum: 0123456789abcdef0123456789abcdef</p>
+<strong class="segtitle">Installed Libraries:</strong>
+                    <span class="segbody">libEGL.so, libGL.so, and
+                    _mesa.so (Python module)</span></div>
+<h2 class="title"><a id="tool" name="tool"></a>tool-1.0</h2>
+<div class="package"><p>Download MD5 sum: 0123456789abcdef0123456789abcdee</p>
+<strong class="segtitle">Installed Libraries:</strong> <span class="segbody">None</span></div>
+</body></html>`
+	b, err := Parse(pg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := b.Pkgs["mesa"].Libraries; strings.Join(got, " ") != "libEGL.so libGL.so" {
+		t.Errorf("mesa libraries %v", got)
+	}
+	if got := b.Pkgs["tool"].Libraries; len(got) != 0 {
+		t.Errorf("tool libraries %v, want none", got)
+	}
+	if b.Stale() {
+		t.Error("a fresh parse is stale")
+	}
+}
