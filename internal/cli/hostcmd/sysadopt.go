@@ -165,6 +165,7 @@ func (a app) sysAdopt(from string, names []string) error {
 		claims = x.bookClaims([]*blfs.Book{lb, bb}, extra, func(id string) string { return vers[id] })
 	}
 	verbose := a.Opts.Bool("v", "verbose")
+	recorded := 0
 	for _, j := range jobs {
 		label := j.name + " " + j.ver
 		var mine []string
@@ -370,8 +371,13 @@ func (a app) sysAdopt(from string, names []string) error {
 			note += fmt.Sprintf("; %s a trigger makes, left out", ui.NOf(len(rep.Generated), "path"))
 		}
 		out = append(out, adoptOutcome{label, fmt.Sprintf("recorded %s from %s%s (transaction %s)", ui.NOf(rep.Recorded, "path"), how, note, tx.ID), false})
+		recorded++
 	}
-	return reportAdopt(out, a.Dry())
+	err = reportAdopt(out, a.Dry())
+	if recorded > 0 {
+		a.autoPushRecipes() // the recipes written for them, now installed
+	}
+	return err
 }
 
 // reportAdopt prints the outcome of a batch; an error when something failed.

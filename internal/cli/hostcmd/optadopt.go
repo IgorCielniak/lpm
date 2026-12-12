@@ -112,7 +112,14 @@ func (a app) optAdopt(l *optstore.Layout, names []string, root func() error) err
 		}
 		out = append(out, adoptOutcome{label, "recorded with origin " + origin + note, false})
 	}
-	if err := reportAdopt(out, a.Dry()); err != nil {
+	err = reportAdopt(out, a.Dry())
+	for _, o := range out {
+		if !o.failed && !a.Dry() {
+			a.autoPushRecipes() // their recipes, now with a build that records them
+			break
+		}
+	}
+	if err != nil {
 		return err
 	}
 	if !a.Dry() {
