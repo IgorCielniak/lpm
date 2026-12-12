@@ -20,7 +20,7 @@ import (
 )
 
 func init() {
-	register(&command{name: "config", lock: true, args: "[list | get <key> | set <key> <value> | unset <key> | path]",
+	register(&command{name: "config", dry: dryRefused, drySub: map[string]dryMode{"": readOnly, "list": readOnly, "ls": readOnly, "show": readOnly, "get": readOnly, "path": readOnly}, lock: true, args: "[list | get <key> | set <key> <value> | unset <key> | path]",
 		help: `Show or change settings in lpm.toml without opening the file
 
   lpm config                    every setting with its effective value

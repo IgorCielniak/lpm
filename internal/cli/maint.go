@@ -18,21 +18,21 @@ import (
 )
 
 func init() {
-	register(&command{name: "verify", args: "[source | source:package | package]... [-s source]",
+	register(&command{name: "verify", dry: readOnly, args: "[source | source:package | package]... [-s source]",
 		help: `Check that installed files are present and of the right type
 
 Every file and directory recorded for the packages must exist in the store
 (directories as directories). Symlinks whose target is missing inside the
 store are listed as warnings. Exits 1 when files are missing.`,
 		run: cmdVerify})
-	register(&command{name: "check", args: "[source...]",
+	register(&command{name: "check", dry: readOnly, args: "[source...]",
 		help: `Check dependency consistency of stores
 
 Reports installed packages whose dependencies no installed package satisfies
 (by name, version constraint, virtual provides or file), and installed
 packages that conflict with each other. Exits 1 on problems.`,
 		run: cmdCheck})
-	register(&command{name: "gc", lock: true, args: "[--keep N] [-s source] [-n]",
+	register(&command{name: "gc", dry: dryRun, lock: true, args: "[--keep N] [-s source] [-n]",
 		help: `Prune old generations and unreferenced cached packages
 
 Keeps the newest N generation snapshots of every store (default 10, the
@@ -46,7 +46,7 @@ back as the kept generations.`,
 --explicit makes it a package you asked for (autoremove keeps it); --dep makes
 it a dependency that autoremove deletes once nothing needs it.`,
 		run: cmdMark})
-	register(&command{name: "reinstall", lock: true, args: "<package...> [--no-scripts] [-n] [-y]",
+	register(&command{name: "reinstall", dry: dryRun, lock: true, args: "<package...> [--no-scripts] [-n] [-y]",
 		help: `Extract installed packages again at the same version
 
 The package files come from the cache or are downloaded again; maintainer
@@ -301,7 +301,7 @@ func cmdGC(a *App) error {
 	if keep < 1 {
 		return errors.New("--keep must be at least 1")
 	}
-	dry := a.Opts.Bool("dry-run", "n")
+	dry := a.dry()
 	stores, err := a.existingStores()
 	if err != nil {
 		return err
@@ -484,7 +484,7 @@ func cmdReinstall(a *App) error {
 			}
 		}
 	}
-	if a.Opts.Bool("dry-run", "n") {
+	if a.dry() {
 		return nil
 	}
 	if !ui.Confirm("Proceed?") {

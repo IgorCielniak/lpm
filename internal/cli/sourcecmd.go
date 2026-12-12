@@ -24,7 +24,7 @@ import (
 )
 
 func init() {
-	register(&command{name: "source", lock: true,
+	register(&command{name: "source", dry: dryRefused, drySub: map[string]dryMode{"": readOnly, "list": readOnly, "ls": readOnly}, lock: true,
 		args: "[list | add | remove | enable | disable | priority | set] <name> ...",
 		help: `Manage package sources (edits lpm.toml in place, keeping comments)
 
@@ -43,7 +43,7 @@ func init() {
 Add options: --suite, --components a,b, --priority N, --url, --flavor, --arch, --verify, --keys,
 --disabled. Run lpm update <name> afterwards.`,
 		run: cmdSource})
-	register(&command{name: "mirrors", lock: true, args: "<source> [--rank] [--timeout 5s]",
+	register(&command{name: "mirrors", dryFor: unless(readOnly, "rank"), lock: true, args: "<source> [--rank] [--timeout 5s]",
 		help: `Measure the latency of a source's URL and mirrors
 
 Each base URL is asked for a small metadata file of the repository. --rank writes the

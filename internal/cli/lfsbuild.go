@@ -344,7 +344,7 @@ func installSystemFiles(stage string) (installed, kept []string, err error) {
 
 func (a *App) buildOnLFS(r *forge.Ref, info *forge.Repo, rel *forge.Release) error {
 	c := a.forgeClient()
-	dry := a.Opts.Bool("dry-run", "n")
+	dry := a.dry()
 	if !dry && os.Geteuid() != 0 && os.Getenv("LPM_OPT_ROOT") == "" { // LPM_OPT_ROOT: a private /opt (tests)
 		return errors.New("lpm build --native installs into /opt on Linux From Scratch: run it as root (sudo lpm build --native …); the build itself runs as you")
 	}
@@ -383,13 +383,22 @@ func (a *App) buildOnLFS(r *forge.Ref, info *forge.Repo, rel *forge.Release) err
 		defer l.Release()
 	}
 	work := filepath.Join(buildRoot, id)
+	if dry {
+		// the sources are unpacked to show the build system; a dry run leaves
+		// no build tree (and no build root) behind
+		tmp, err := os.MkdirTemp("", "lpm-dry-"+id+"-")
+		if err != nil {
+			return err
+		}
+		work = tmp
+	}
 	srcDir := filepath.Join(work, "src")
 	os.RemoveAll(work)
 	if err := os.MkdirAll(work, 0o755); err != nil {
 		return err
 	}
 	cleanup := func() {
-		if !a.Opts.Bool("keep-build") {
+		if dry || !a.Opts.Bool("keep-build") {
 			os.RemoveAll(work)
 		}
 	}

@@ -23,34 +23,34 @@ import (
 )
 
 func init() {
-	register(&command{name: "list", aliases: []string{"ls", "l"}, args: "[-s source] [--all] [--native] [--json]",
+	register(&command{name: "list", dry: readOnly, aliases: []string{"ls", "l"}, args: "[-s source] [--all] [--native] [--json]",
 		help: "List installed packages (stores, plus packages lpm installed natively, plus /opt on Linux From Scratch)\n\n" +
 			"Only the packages you installed are shown; -a/--all (or --deps) adds the dependencies\n" +
 			"they pulled in, marked (dep).", run: cmdList})
-	register(&command{name: "files", args: "<package>", help: "List files installed by a package", run: cmdFiles})
-	register(&command{name: "owns", aliases: []string{"which"}, args: "<path|command>",
+	register(&command{name: "files", dry: readOnly, args: "<package>", help: "List files installed by a package", run: cmdFiles})
+	register(&command{name: "owns", dry: readOnly, aliases: []string{"which"}, args: "<path|command>",
 		help: "Find which store package owns a file or provides a command", run: cmdOwns})
-	register(&command{name: "sources", aliases: []string{"repos"}, lock: true,
+	register(&command{name: "sources", dry: dryRefused, drySub: map[string]dryMode{"": readOnly, "list": readOnly, "ls": readOnly}, aliases: []string{"repos"}, lock: true,
 		args: "[list | enable <name> | disable <name> | rm <name> | add <name> --backend B --url U [--suite S] [--components a,b] [--priority N] [--flavor F] [--keys k1.asc,k2.asc] [--insecure] | set <name> key=value...]",
 		help: "Show or edit package sources", run: cmdSources})
-	register(&command{name: "rollback", lock: true, args: "<source> [--to N]",
+	register(&command{name: "rollback", dry: dryRun, lock: true, args: "<source> [--to N]",
 		help: "Return a store to its previous generation (packages come from the download cache)", run: cmdRollback})
-	register(&command{name: "generations", aliases: []string{"gens"}, lock: true, args: "<source> [--convert]",
+	register(&command{name: "generations", dryFor: unless(readOnly, "convert"), aliases: []string{"gens"}, lock: true, args: "<source> [--convert]",
 		help: "List saved generations of a store\n\n" +
 			"On btrfs a store root is a subvolume and every generation keeps a read-only snapshot of\n" +
 			"it (marked \"snapshot\"): rolling back to one swaps the trees instantly, without the\n" +
 			"package cache. Stores created before lpm did this are converted with --convert (a copy\n" +
 			"with reflinks; earlier generations get no snapshot). LPM_STORE_SUBVOLUMES=0 turns it off.",
 		run: cmdGenerations})
-	register(&command{name: "repair", lock: true, args: "<source> [--scripts]",
+	register(&command{name: "repair", dry: dryRun, lock: true, args: "<source> [--scripts]",
 		help: "Re-extract every package of a store (after an interrupted transaction or damaged files)\n\nPackages come from the cache or are downloaded again. Maintainer scripts are not re-run unless --scripts is given.",
 		run:  cmdRepair})
 	register(&command{name: "clean", lock: true, args: "[--all]",
 		help: "Delete cached package files (--all also drops indexes and metadata)", run: cmdClean})
 	register(&command{name: "destroy", lock: true, args: "<source>",
 		help: "Delete a store with everything installed in it", run: cmdDestroy})
-	register(&command{name: "doctor", aliases: []string{"status"}, lock: true, args: "[--fix] [--proot]", help: "Check the environment and show what lpm detected\n\n--fix fetches proot when no isolating runtime exists, rewrites shims, adds the bin directory to\nPATH in your shell startup files, removes exports of removed packages and stale temporary files,\nand downloads missing indexes; --proot forces fetching proot.", run: cmdDoctor})
-	register(&command{name: "version", help: "Print the version", run: func(a *App) error {
+	register(&command{name: "doctor", dryFor: unless(readOnly, "fix", "proot"), aliases: []string{"status"}, lock: true, args: "[--fix] [--proot]", help: "Check the environment and show what lpm detected\n\n--fix fetches proot when no isolating runtime exists, rewrites shims, adds the bin directory to\nPATH in your shell startup files, removes exports of removed packages and stale temporary files,\nand downloads missing indexes; --proot forces fetching proot.", run: cmdDoctor})
+	register(&command{name: "version", dry: readOnly, help: "Print the version", run: func(a *App) error {
 		// a binary named getod… (v0.3.x) says so: its self-update only
 		// accepts a new binary printing "getod …"
 		name := "lpm"
@@ -60,7 +60,7 @@ func init() {
 		fmt.Printf("%s %s (%s)\n", name, Version, arch.Host())
 		return nil
 	}})
-	register(&command{name: "completion", args: "<bash|zsh|fish>", help: "Print a shell completion script", run: cmdCompletion})
+	register(&command{name: "completion", dry: readOnly, args: "<bash|zsh|fish>", help: "Print a shell completion script", run: cmdCompletion})
 }
 
 type listRow struct {
@@ -461,7 +461,7 @@ func cmdRollback(a *App) error {
 	for _, n := range plan.Remove {
 		fmt.Printf("  %s %s\n", ui.Red("remove"), n)
 	}
-	if a.Opts.Bool("dry-run", "n") || !ui.Confirm("Proceed?") {
+	if a.dry() || !ui.Confirm("Proceed?") {
 		return nil
 	}
 	return a.applyRollback(st, plan, "rollback")
@@ -638,7 +638,7 @@ func cmdRepair(a *App) error {
 		ui.Info("%s: finishing interrupted transaction from %s", s.Name, st.State.Pending.Started.Format("2006-01-02 15:04"))
 	}
 	ui.Info("re-extracting %d packages into %s", len(plan.Install), st.Root)
-	if a.Opts.Bool("dry-run", "n") || !ui.Confirm("Proceed?") {
+	if a.dry() || !ui.Confirm("Proceed?") {
 		return nil
 	}
 	o := store.ApplyOpts{Repair: true, NoScripts: !a.Opts.Bool("scripts"), Parallel: a.Cfg.Settings.Parallel, Progress: !ui.Quiet}

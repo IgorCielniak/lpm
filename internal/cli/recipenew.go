@@ -176,7 +176,7 @@ func (a *App) recipeNew(args []string) error {
 	if ver == "" {
 		return fmt.Errorf("no version in %s: give it with --version", base)
 	}
-	dry := a.Opts.Bool("dry-run", "n")
+	dry := a.dry()
 	cache := filepath.Join(a.Cfg.Paths.Cache, "recipes", name, base)
 	if err := os.MkdirAll(filepath.Dir(cache), 0o755); err != nil {
 		return err
@@ -277,7 +277,7 @@ func (a *App) recipeAudit(names []string) error {
 	for _, e := range errs {
 		ui.Error("%v", e)
 	}
-	dry := a.Opts.Bool("dry-run", "n")
+	dry := a.dry()
 	apply := a.Opts.Bool("apply") && !dry
 	fine, fixable, open := 0, 0, 0
 	for _, rec := range recs {

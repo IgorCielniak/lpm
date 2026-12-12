@@ -34,7 +34,7 @@ import (
 )
 
 func init() {
-	register(&command{name: "build",
+	register(&command{name: "build", dryFor: unless(dryRun, "override"),
 		args: "<github:owner/repo[@ref] | gitlab:… | codeberg:… | git+URL[@ref] | ./dir | gentoo:CAT/PN[@VER] | recipe:NAME> [--in SOURCE] [--native [--no-install] [--rebuild]] [--with pkg,…] [--keep-build] [--override] [-y]",
 		help: `Build software from source inside a store
 
@@ -229,7 +229,7 @@ func (a *App) installProgram(r *forge.Ref, info *forge.Repo, rel *forge.Release,
 			fmt.Printf("  %s\n", ui.Dim("no checksum published for this asset; integrity relies on HTTPS"))
 		}
 	}
-	if a.Opts.Bool("dry-run", "n") {
+	if a.dry() {
 		return nil
 	}
 	if !ui.Confirm("Install?") {
@@ -435,7 +435,7 @@ func (a *App) removeProgram(key string) error {
 		return fmt.Errorf("%s is not installed", key)
 	}
 	fmt.Printf("%s %s %s\n", ui.Red("remove"), key, ui.Dim(pr.Version))
-	if a.Opts.Bool("dry-run", "n") || !ui.Confirm("Proceed?") {
+	if a.dry() || !ui.Confirm("Proceed?") {
 		return nil
 	}
 	if pr.Kind == "flatpak" {
@@ -642,7 +642,7 @@ func (a *App) buildFromSource(r *forge.Ref, info *forge.Repo, rel *forge.Release
 			fmt.Printf("  native        %s\n", target)
 		}
 	}
-	if a.Opts.Bool("dry-run", "n") {
+	if a.dry() {
 		os.RemoveAll(hostWork)
 		return nil
 	}
@@ -858,7 +858,7 @@ func (a *App) upgradePrograms() {
 		case "flatpak":
 			continue // all at once below
 		case "appimage":
-			a.upgradeAppImage(pr, a.Opts.Bool("dry-run", "n"))
+			a.upgradeAppImage(pr, a.dry())
 			continue
 		}
 		r, ok := forge.Parse(k)
@@ -885,7 +885,7 @@ func (a *App) upgradePrograms() {
 			ui.Error("%s: %v", k, err)
 		}
 	}
-	a.upgradeFlatpaks(a.Opts.Bool("dry-run", "n"))
+	a.upgradeFlatpaks(a.dry())
 }
 
 // upgradeBuilds rebuilds source builds whose upstream moved on.

@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -18,7 +19,7 @@ import (
 // Compatible with the optlink tool: same directories, same link records.
 
 func init() {
-	register(&command{name: "opt", args: "<list|plan|link|unlink|switch|remove|clean|builds|files|owner|check> [args]",
+	register(&command{name: "opt", dry: readOnly, drySub: map[string]dryMode{"link": dryRun, "unlink": dryRun, "switch": dryRun, "remove": dryRun, "rm": dryRun, "clean": dryRun}, args: "<list|plan|link|unlink|switch|remove|clean|builds|files|owner|check> [args]",
 		help: "Manage the /opt software layout (Linux From Scratch)\n\n" +
 			"  /opt/NAME/VERSION   one version, built with --prefix=/opt/NAME/VERSION\n" +
 			"  /opt/NAME/current   the active version\n" +
@@ -92,6 +93,23 @@ func cmdOpt(a *App) error {
 		if len(args) == 0 {
 			return errors.New("usage: lpm opt link NAME...")
 		}
+		if a.dry() {
+			for _, n := range args {
+				r, links, _, err := l.Plan(n)
+				if err != nil {
+					return err
+				}
+				fresh := 0
+				for _, k := range links {
+					if dst, err := os.Readlink(k.Target); err != nil || dst != filepath.Join(r, k.Rel) {
+						fmt.Printf("would link %s -> %s\n", k.Target, filepath.Join(r, k.Rel))
+						fresh++
+					}
+				}
+				ui.Info("%s: %d link(s) to make, %d in place (dry run: nothing changed)", n, fresh, len(links)-fresh)
+			}
+			return nil
+		}
 		if err := root(); err != nil {
 			return err
 		}
@@ -106,6 +124,19 @@ func cmdOpt(a *App) error {
 	case "unlink":
 		if len(args) == 0 {
 			return errors.New("usage: lpm opt unlink NAME...")
+		}
+		if a.dry() {
+			for _, n := range args {
+				recs, err := l.Recorded(n)
+				if err != nil && !os.IsNotExist(err) {
+					return err
+				}
+				for _, r := range recs {
+					fmt.Printf("would remove %s\n", r)
+				}
+				ui.Info("%s: %d link(s) to remove (dry run: nothing changed)", n, len(recs))
+			}
+			return nil
 		}
 		if err := root(); err != nil {
 			return err
@@ -122,6 +153,13 @@ func cmdOpt(a *App) error {
 		return nil
 	case "remove", "rm":
 		if len(args) == 2 {
+			if err := l.CheckRemoveVersion(args[0], args[1]); err != nil {
+				return err
+			}
+			fmt.Printf("  %s %s\n", ui.Red("remove"), filepath.Join(l.Opt, args[0], args[1]))
+			if a.dry() || !ui.Confirm("Proceed?") {
+				return nil
+			}
 			if err := root(); err != nil {
 				return err
 			}
@@ -177,6 +215,30 @@ func cmdOpt(a *App) error {
 	case "switch":
 		if err := need(2, "switch NAME VERSION"); err != nil {
 			return err
+		}
+		if a.dry() {
+			links, _, err := l.PlanVersion(args[0], args[1])
+			if err != nil {
+				return err
+			}
+			recs, err := l.Recorded(args[0])
+			if err != nil && !os.IsNotExist(err) {
+				return err
+			}
+			want := map[string]bool{}
+			for _, k := range links {
+				want[k.Target] = true
+				if !slices.Contains(recs, k.Target) {
+					fmt.Printf("would link %s\n", k.Target)
+				}
+			}
+			for _, r := range recs {
+				if !want[r] {
+					fmt.Printf("would remove %s\n", r)
+				}
+			}
+			ui.Info("%s: would make %s current, with %d link(s) (dry run: nothing changed)", args[0], args[1], len(links))
+			return nil
 		}
 		if err := root(); err != nil {
 			return err
@@ -355,7 +417,7 @@ func (a *App) optClean(l *optstore.Layout, names []string) error {
 	for _, j := range jobs {
 		fmt.Printf("  %s %s  %s\n", j.name, j.ver, ui.Dim(fetch.HumanSize(treeSize(j.dir))))
 	}
-	if a.Opts.Bool("dry-run", "n") {
+	if a.dry() {
 		ui.Info("would remove %d old version(s), %s", len(jobs), fetch.HumanSize(total))
 		return nil
 	}

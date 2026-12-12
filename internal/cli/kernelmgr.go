@@ -64,7 +64,7 @@ func (a *App) kernelCtx() (*kernelCtx, error) {
 		state:   filepath.Join(a.Cfg.Paths.Data, "kernel", "kernels.json"),
 		keys:    filepath.Join(a.Cfg.Paths.Data, "kernel", "keys"),
 		running: firstNonEmpty(os.Getenv("LPM_KERNEL_RUNNING"), kconfig.Release()),
-		dry:     a.Opts.Bool("dry-run", "n")}
+		dry:     a.dry()}
 	return k, nil
 }
 

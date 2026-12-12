@@ -26,10 +26,10 @@ func init() {
 	register(&command{name: "update", aliases: []string{"sync", "refresh"}, args: "[source...] [--files] [--force] [--native]", lock: true,
 		help: "Download fresh package indexes\n\n--files also downloads the repositories' file lists (large; used by `lpm provides`); once\nenabled for a source they are refreshed on every update. --native also refreshes the host package manager.",
 		run:  cmdUpdate})
-	register(&command{name: "search", aliases: []string{"s", "find"}, args: "<query> [-s source[,native]] [--no-native] [--exact] [--github] [--limit N] [--json]",
+	register(&command{name: "search", dry: readOnly, aliases: []string{"s", "find"}, args: "<query> [-s source[,native]] [--no-native] [--exact] [--github] [--limit N] [--json]",
 		help: "Search packages in every enabled source and the host package manager\n\nMatches names first, then descriptions. Native results come from the host's own repository\nmetadata (apt lists, pacman sync dbs, apk/dnf/zypper/xbps caches) and are labelled with the\nmanager's name; disable with --no-native or search_native = false.\n--github searches GitHub repositories instead (install them with lpm install github:owner/repo).",
 		run:  cmdSearch})
-	register(&command{name: "info", aliases: []string{"show"}, args: "<package> [--json]",
+	register(&command{name: "info", dry: readOnly, aliases: []string{"show"}, args: "<package> [--json]",
 		help: "Show details about a package from every source that has it", run: cmdInfo})
 }
 

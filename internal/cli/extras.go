@@ -19,13 +19,13 @@ func init() {
 		help: "Keep packages at their installed version through upgrades (no arguments: list holds)", run: cmdHold})
 	register(&command{name: "unhold", lock: true, args: "<source:package | github:owner/repo>...",
 		help: "Allow held packages to be upgraded again", run: cmdUnhold})
-	register(&command{name: "outdated", aliases: []string{"updates"}, args: "[-s source] [--json]",
+	register(&command{name: "outdated", dry: readOnly, aliases: []string{"updates"}, args: "[-s source] [--json]",
 		help: "List packages, programs and source builds with newer versions available (run `lpm update` first)",
 		run:  cmdOutdated})
-	register(&command{name: "hook", args: "<bash|zsh|fish>",
+	register(&command{name: "hook", dry: readOnly, args: "<bash|zsh|fish>",
 		help: "Print a command-not-found hook that suggests lpm packages\n\nAdd to your shell startup, e.g.  eval \"$(lpm hook bash)\"  (or run `lpm setup --command-not-found`).",
 		run:  cmdHook})
-	register(&command{name: "__cnf", stop: true, args: "<command>", help: "internal: command-not-found handler", run: cmdCNF})
+	register(&command{name: "__cnf", dry: readOnly, stop: true, args: "<command>", help: "internal: command-not-found handler", run: cmdCNF})
 }
 
 // holdKey returns the db key for a hold spec and the version to pin.

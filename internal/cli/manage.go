@@ -18,13 +18,13 @@ import (
 )
 
 func init() {
-	register(&command{name: "remove", aliases: []string{"rm", "uninstall", "r"}, lock: true,
+	register(&command{name: "remove", dry: dryRun, aliases: []string{"rm", "uninstall", "r"}, lock: true,
 		args: "<package...> [--cascade] [--native] [-n] [-y]",
 		help: "Remove packages\n\n--cascade also removes packages depending on them. Unneeded dependencies are removed too (disable with --keep-deps).",
 		run:  cmdRemove})
-	register(&command{name: "autoremove", lock: true, args: "[-s source]",
+	register(&command{name: "autoremove", dry: dryRun, lock: true, args: "[-s source]",
 		help: "Remove dependencies no explicitly installed package needs", run: cmdAutoremove})
-	register(&command{name: "upgrade", aliases: []string{"up", "u"}, lock: true, args: "[source...] [--no-native] [--native-only] [--download-only] [-n] [-y]",
+	register(&command{name: "upgrade", dry: dryRun, aliases: []string{"up", "u"}, lock: true, args: "[source...] [--no-native] [--native-only] [--download-only] [-n] [-y]",
 		help: "Upgrade packages in every store and (with --native or by default) the host system\n\nRun `lpm update` first to fetch new indexes; --refresh does both.",
 		run:  cmdUpgrade})
 }
@@ -171,7 +171,7 @@ func cmdRemove(a *App) error {
 			}
 		}
 	}
-	if a.Opts.Bool("dry-run", "n") {
+	if a.dry() {
 		return nil
 	}
 	if !ui.Confirm("Proceed?") {
@@ -298,7 +298,7 @@ func cmdAutoremove(a *App) error {
 		}
 		any = true
 		fmt.Printf("%s: %s\n", ui.Bold(st.Src.Name), strings.Join(plan.Remove, " "))
-		if a.Opts.Bool("dry-run", "n") || !ui.Confirm("Remove these?") {
+		if a.dry() || !ui.Confirm("Remove these?") {
 			continue
 		}
 		if err := st.Remove(plan, store.ApplyOpts{NoScripts: a.Opts.Bool("no-scripts")}); err != nil {
@@ -369,7 +369,7 @@ func cmdUpgrade(a *App) error {
 				dl += p.Size
 			}
 			fmt.Printf("  download: %s%s\n", fetch.HumanSize(dl), diskNote(sizeDelta(st, plan)))
-			if a.Opts.Bool("dry-run", "n") || !ui.Confirm("Upgrade "+st.Src.Name+"?") {
+			if a.dry() || !ui.Confirm("Upgrade "+st.Src.Name+"?") {
 				continue
 			}
 			if err := st.Apply(a.Ctx, plan, store.ApplyOpts{NoScripts: a.Opts.Bool("no-scripts"),
@@ -396,13 +396,13 @@ func cmdUpgrade(a *App) error {
 		a.upgradePrograms()
 	}
 	if !a.Opts.Bool("native-only") && len(a.Opts.Pos) == 0 && a.Opts.Value("s", "source") == "" && len(a.Global.AUR) > 0 && !a.Opts.Bool("no-aur") {
-		a.upgradeAUR(a.Opts.Bool("dry-run", "n"))
+		a.upgradeAUR(a.dry())
 	}
 	if !a.Opts.Bool("native-only") && len(a.Opts.Pos) == 0 && a.Opts.Value("s", "source") == "" && a.hasNativeBuilds() {
-		a.upgradeNativeBuilds(a.Opts.Bool("builds") && !a.Opts.Bool("dry-run", "n"))
+		a.upgradeNativeBuilds(a.Opts.Bool("builds") && !a.dry())
 	}
 	if !a.Opts.Bool("native-only") && a.Opts.Value("s", "source") == "" && a.Native().LFS {
-		a.upgradeOptBuilds(a.Opts.Bool("builds") && !a.Opts.Bool("dry-run", "n"))
+		a.upgradeOptBuilds(a.Opts.Bool("builds") && !a.dry())
 	}
 	if !a.Opts.Bool("native-only") && a.Opts.Value("s", "source") == "" && len(a.Opts.Pos) == 0 {
 		a.reportKernelUpdates() // kernels lpm kernel built: reported, rebuilt by lpm kernel upgrade
@@ -413,7 +413,7 @@ func cmdUpgrade(a *App) error {
 			a.Env.Logf("%v", err)
 			return nil
 		}
-		if a.Opts.Bool("dry-run", "n") {
+		if a.dry() {
 			argv, _ := r.Command("upgrade")
 			fmt.Println("would run:", strings.Join(argv, " "))
 			return nil

@@ -57,7 +57,7 @@ func verifyRelease(sums, sig []byte) error {
 }
 
 func init() {
-	register(&command{name: "self-update", aliases: []string{"selfupdate", "upgrade-self"}, lock: true,
+	register(&command{name: "self-update", dryFor: func(f *Flags) dryMode { return map[bool]dryMode{true: readOnly, false: dryRefused}[f.Bool("check")] }, aliases: []string{"selfupdate", "upgrade-self"}, lock: true,
 		args: "[--check] [--source] [--version TAG] [--rollback] [--allow-unsigned]",
 		help: `Update lpm itself from GitHub (` + UpdateRepo + `)
 

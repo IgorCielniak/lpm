@@ -33,7 +33,7 @@ func (a *App) optLayout() *optstore.Layout {
 }
 
 func init() {
-	register(&command{name: "snapshots", aliases: []string{"snapshot"}, args: "[list | diff NAME [PATH...] | boot NAME | create [REASON] | delete NAME... | prune [--keep N]]",
+	register(&command{name: "snapshots", dry: readOnly, drySub: map[string]dryMode{"boot": dryRun, "create": dryRefused, "delete": dryRun, "rm": dryRun, "prune": dryRun}, aliases: []string{"snapshot"}, args: "[list | diff NAME [PATH...] | boot NAME | create [REASON] | delete NAME... | prune [--keep N]]",
 		help: "btrfs snapshots of the root filesystem\n\n" +
 			"Before lpm changes the host (installing, removing or upgrading with the native package\n" +
 			"manager, lpm opt, lpm build --native on LFS) it takes one read-only snapshot of /, when /\n" +
@@ -180,7 +180,7 @@ func cmdSnapshots(a *App) error {
 		for _, w := range p.Warnings {
 			ui.Warn("%s", w)
 		}
-		if a.Opts.Bool("dry-run", "n") || !ui.Confirm("Proceed?") {
+		if a.dry() || !ui.Confirm("Proceed?") {
 			return nil
 		}
 		if err := m.Boot(p, bp); err != nil {
@@ -217,6 +217,15 @@ func cmdSnapshots(a *App) error {
 		if err := needNative(); err != nil {
 			return err
 		}
+		if a.dry() {
+			if err := m.CheckDelete(args...); err != nil {
+				return err
+			}
+			for _, n := range args {
+				fmt.Printf("would delete %s\n", n)
+			}
+			return nil
+		}
 		if err := m.Delete(args...); err != nil {
 			return err
 		}
@@ -224,6 +233,16 @@ func cmdSnapshots(a *App) error {
 		return nil
 	case "prune":
 		if err := needNative(); err != nil {
+			return err
+		}
+		if a.dry() {
+			old, err := m.PruneCandidates(a.Opts.Int(m.Keep, "keep"))
+			for _, s := range old {
+				fmt.Printf("would delete %s\n", s.Name)
+			}
+			if err == nil && len(old) == 0 {
+				ui.Info("nothing to prune")
+			}
 			return err
 		}
 		gone, err := m.Prune(a.Opts.Int(m.Keep, "keep"))

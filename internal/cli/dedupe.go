@@ -22,7 +22,7 @@ import (
 )
 
 func init() {
-	register(&command{name: "dedupe", lock: true, args: "[source...] [-n] [--no-hardlinks] [--min-size BYTES]",
+	register(&command{name: "dedupe", dry: dryRun, lock: true, args: "[source...] [-n] [--no-hardlinks] [--min-size BYTES]",
 		help: `Store identical files of different stores (or packages) only once
 
 Files packages installed under usr/, bin/, sbin/, lib*/ and opt/ with the same
@@ -61,7 +61,7 @@ func cmdDedupe(a *App) error {
 		return err
 	}
 	minSize := int64(a.Opts.Int(4096, "min-size"))
-	dry := a.Opts.Bool("dry-run", "n")
+	dry := a.dry()
 	// candidates by size
 	bySize := map[int64][]*dedupeFile{}
 	seen := map[string]bool{}

@@ -150,7 +150,7 @@ func (a *App) installLang(kind, name, ver, srcName string) error {
 			fmt.Printf("  override      %s\n", f)
 		}
 	}
-	if a.Opts.Bool("dry-run", "n") {
+	if a.dry() {
 		return nil
 	}
 	if !ui.Confirm("Install?") {

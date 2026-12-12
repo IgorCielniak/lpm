@@ -175,7 +175,63 @@ type command struct {
 	// command registered them as taking a value (x --keep vs gc --keep N)
 	switches []string
 	run      func(a *App) error
+	// dry says what -n/--dry-run means for the command; drySub per
+	// subcommand (the first positional argument; "" is none, and one it does
+	// not name gets dry); dryFor, when set, decides per invocation instead.
+	// A command that declares nothing refuses -n: none ignores it by accident.
+	dry    dryMode
+	drySub map[string]dryMode
+	dryFor func(f *Flags) dryMode
 }
+
+// dryMode is what -n/--dry-run means for a command or one of its subcommands.
+type dryMode int
+
+const (
+	// dryRefused: the command changes things and has no dry run; -n is an
+	// error before anything happens (the zero value: the safe default)
+	dryRefused dryMode = iota
+	// dryRun: with -n the command shows what it would do and changes nothing
+	dryRun
+	// readOnly: the command never changes the system (caches and an output
+	// file named with -o aside), so -n changes nothing either
+	readOnly
+)
+
+func (m dryMode) String() string {
+	return [...]string{"refused", "dry-run", "read-only"}[m]
+}
+
+// dryModeFor is the dry mode of an invocation of c.
+func (c *command) dryModeFor(f *Flags) dryMode {
+	if c.dryFor != nil {
+		return c.dryFor(f)
+	}
+	if c.drySub != nil {
+		sub := ""
+		if len(f.Pos) > 0 {
+			sub = f.Pos[0]
+		}
+		if m, ok := c.drySub[sub]; ok {
+			return m
+		}
+	}
+	return c.dry
+}
+
+// unless returns a dryFor that is m, or dryRefused when one of the options
+// is given (doctor --fix, self-update without --check …).
+func unless(m dryMode, opts ...string) func(*Flags) dryMode {
+	return func(f *Flags) dryMode {
+		if f.Bool(opts...) || f.Value(opts...) != "" {
+			return dryRefused
+		}
+		return m
+	}
+}
+
+// dry reports whether this run is a dry run (-n, --dry-run).
+func (a *App) dry() bool { return a.Opts.Bool("dry-run", "n") }
 
 var commands []*command
 
@@ -235,6 +291,14 @@ func Main(args []string) int {
 	if fl.Bool("h", "help") {
 		fmt.Printf("usage: lpm %s %s\n\n%s\n", c.name, c.args, c.help)
 		return 0
+	}
+	if fl.Bool("dry-run", "n") && c.dryModeFor(fl) == dryRefused {
+		what := c.name
+		if len(fl.Pos) > 0 && (c.dryFor != nil || c.drySub != nil) {
+			what += " " + fl.Pos[0]
+		}
+		ui.Error("lpm %s has no dry run (-n): it would change things, so nothing was done", what)
+		return 2
 	}
 	app, err := newApp(fl)
 	if err != nil {
@@ -350,7 +414,7 @@ func (a *App) nativeRunner() (*native.Runner, error) {
 	if d.Manager == nil {
 		return nil, fmt.Errorf("no native package manager detected (%s)", d.Reason)
 	}
-	return &native.Runner{M: d.Manager, Escalate: a.Cfg.Settings.Escalate, Yes: ui.Yes, DryRun: a.Opts.Bool("dry-run", "n"),
+	return &native.Runner{M: d.Manager, Escalate: a.Cfg.Settings.Escalate, Yes: ui.Yes, DryRun: a.dry(),
 		Before: func(action string) { showSnapshot(a.Snapshots().Before("native-" + action)) }}, nil
 }
 

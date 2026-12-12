@@ -90,7 +90,7 @@ func (a *App) recipeBump(args []string) error {
 	default:
 		fmt.Printf("  check   none configured (needs --unverified)\n")
 	}
-	if a.Opts.Bool("dry-run", "n") {
+	if a.dry() {
 		return nil
 	}
 	if _, err := a.applyBump(rec, next); err != nil {

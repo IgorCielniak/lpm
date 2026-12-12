@@ -215,23 +215,34 @@ func (m *Manager) List() ([]Snapshot, error) {
 
 // Delete removes lpm snapshots by name.
 func (m *Manager) Delete(names ...string) error {
+	if err := m.CheckDelete(names...); err != nil {
+		return err
+	}
 	for _, n := range names {
-		if !nameRE.MatchString(n) || strings.Contains(n, "/") {
-			return fmt.Errorf("%s is not an lpm snapshot name (lpm-DATE_TIME-REASON)", n)
-		}
-		p := filepath.Join(m.Dir, n)
-		if !btrfs.IsSubvolume(p) {
-			return fmt.Errorf("no snapshot %s", p)
-		}
-		if err := btrfs.Delete(p); err != nil {
+		if err := btrfs.Delete(filepath.Join(m.Dir, n)); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// Prune deletes lpm snapshots beyond the newest keep, returning their names.
-func (m *Manager) Prune(keep int) ([]string, error) {
+// CheckDelete checks that every name is an lpm snapshot that exists, without
+// deleting anything (Delete, lpm snapshots delete -n).
+func (m *Manager) CheckDelete(names ...string) error {
+	for _, n := range names {
+		if !nameRE.MatchString(n) || strings.Contains(n, "/") {
+			return fmt.Errorf("%s is not an lpm snapshot name (lpm-DATE_TIME-REASON)", n)
+		}
+		if p := filepath.Join(m.Dir, n); !btrfs.IsSubvolume(p) {
+			return fmt.Errorf("no snapshot %s", p)
+		}
+	}
+	return nil
+}
+
+// PruneCandidates lists the lpm snapshots beyond the newest keep: the ones
+// Prune deletes.
+func (m *Manager) PruneCandidates(keep int) ([]Snapshot, error) {
 	if keep < 1 {
 		return nil, errors.New("keep must be at least 1")
 	}
@@ -239,8 +250,17 @@ func (m *Manager) Prune(keep int) ([]string, error) {
 	if err != nil || len(all) <= keep {
 		return nil, err
 	}
+	return all[:len(all)-keep], nil
+}
+
+// Prune deletes lpm snapshots beyond the newest keep, returning their names.
+func (m *Manager) Prune(keep int) ([]string, error) {
+	old, err := m.PruneCandidates(keep)
+	if err != nil {
+		return nil, err
+	}
 	var gone []string
-	for _, s := range all[:len(all)-keep] {
+	for _, s := range old {
 		if err := btrfs.Delete(s.Path); err != nil {
 			return gone, err
 		}

@@ -244,13 +244,31 @@ func (l *Layout) Plan(name string) (root string, links []Link, skipped []string,
 	if err != nil {
 		return "", nil, nil, err
 	}
+	links, skipped, err = l.planReal(real)
+	return root, links, skipped, err
+}
+
+// PlanVersion lists the links name would have with VERSION current (lpm opt
+// switch -n), and the paths optlink.skip excludes.
+func (l *Layout) PlanVersion(name, version string) (links []Link, skipped []string, err error) {
+	if err := checkName(name); err != nil {
+		return nil, nil, err
+	}
+	dir := filepath.Join(l.Opt, name, version)
+	if version == "" || version == "current" || strings.Contains(version, "/") || !isDir(dir) {
+		return nil, nil, fmt.Errorf("no version %s", dir)
+	}
+	return l.planReal(dir)
+}
+
+func (l *Layout) planReal(real string) (links []Link, skipped []string, err error) {
 	all, err := l.plan(real)
 	if err != nil {
-		return "", nil, nil, err
+		return nil, nil, err
 	}
 	skip, err := readSkip(filepath.Join(real, "optlink.skip"))
 	if err != nil {
-		return "", nil, nil, err
+		return nil, nil, err
 	}
 	for _, k := range all {
 		if skipped1(skip, k.Rel) {
@@ -259,7 +277,7 @@ func (l *Layout) Plan(name string) (root string, links []Link, skipped []string,
 		}
 		links = append(links, k)
 	}
-	return root, links, skipped, nil
+	return links, skipped, nil
 }
 
 // skipped1 reports whether optlink.skip lists rel or a directory above it.
@@ -728,6 +746,22 @@ func (l *Layout) Unlink(name string) (*UnlinkResult, error) {
 // Remove deletes one version of name from /opt, or with version "" the whole
 // package after removing its links. The current version is not removed on its
 // own (switch to another first). Files a build installed into /etc or /var stay.
+// CheckRemoveVersion checks that version of name can be removed (it exists
+// and is not the current one) without removing it (lpm opt remove -n).
+func (l *Layout) CheckRemoveVersion(name, version string) error {
+	if err := checkName(name); err != nil {
+		return err
+	}
+	dir := filepath.Join(l.Opt, name)
+	if version == "" || version == "current" || strings.Contains(version, "/") || !isDir(filepath.Join(dir, version)) {
+		return fmt.Errorf("no version %s", filepath.Join(dir, version))
+	}
+	if cur, _ := os.Readlink(filepath.Join(dir, "current")); cur == version {
+		return fmt.Errorf("%s %s is the current version: switch to another first, or remove the whole package", name, version)
+	}
+	return nil
+}
+
 func (l *Layout) Remove(name, version string) (*UnlinkResult, error) {
 	if err := checkName(name); err != nil {
 		return nil, err
@@ -744,11 +778,8 @@ func (l *Layout) Remove(name, version string) (*UnlinkResult, error) {
 		return res
 	}
 	if version != "" {
-		if version == "current" || strings.Contains(version, "/") || !isDir(filepath.Join(dir, version)) {
-			return nil, fmt.Errorf("no version %s", filepath.Join(dir, version))
-		}
-		if cur, _ := os.Readlink(filepath.Join(dir, "current")); cur == version {
-			return nil, fmt.Errorf("%s %s is the current version: switch to another first, or remove the whole package", name, version)
+		if err := l.CheckRemoveVersion(name, version); err != nil {
+			return nil, err
 		}
 		res := snap("lpm-remove-" + name + "-" + version)
 		return res, os.RemoveAll(filepath.Join(dir, version))

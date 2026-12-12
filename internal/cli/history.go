@@ -20,7 +20,7 @@ import (
 )
 
 func init() {
-	register(&command{name: "history", args: "[ID] [--limit N] [--json] [-s source] [-v]",
+	register(&command{name: "history", dry: readOnly, args: "[ID] [--limit N] [--json] [-s source] [-v]",
 		help: `Show the transaction log, newest first
 
 Every store transaction (install, upgrade, remove, rollback, undo, repair,
@@ -29,7 +29,7 @@ appended to history.jsonl in the lpm data directory. Changes read
 +new, -removed, name old→new, ~reinstalled. 'lpm history ID' shows one
 entry in full; --limit 0 shows everything.`,
 		run: cmdHistory})
-	register(&command{name: "undo", lock: true, args: "[-s source] [-n] [-y] [--no-scripts]",
+	register(&command{name: "undo", dry: dryRun, lock: true, args: "[-s source] [-n] [-y] [--no-scripts]",
 		help: `Revert the most recent store transaction
 
 The store is returned to the generation before that transaction, with the
@@ -396,7 +396,7 @@ func cmdUndo(a *App) error {
 	}
 	fmt.Printf("Returning %s to generation %d:\n", e.Store, target)
 	printRollbackPlan(st, plan)
-	if a.Opts.Bool("dry-run", "n") {
+	if a.dry() {
 		return nil
 	}
 	if !ui.Confirm("Proceed?") {
