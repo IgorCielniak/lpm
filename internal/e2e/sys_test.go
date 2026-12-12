@@ -213,6 +213,16 @@ func TestSysAdopt(t *testing.T) {
 	if s.file("usr/lib/libtool.so.1") != "<missing>" || !strings.Contains(s.file("usr/bin/tool"), "2.0") {
 		t.Error("the upgrade of the adopted package did not replace its files")
 	}
+	// a name with an underscore (wpa_supplicant): built and recorded under the
+	// recipe's name, adopted again under it too
+	s.release("wpa_tool", "1.0")
+	s.recipe("wpa_tool", "1.0")
+	os.WriteFile(filepath.Join(s.root, "usr/bin/wpa_tool"), []byte("#!/bin/sh\necho 1.0\n"), 0o755)
+	mustContain(t, s.run("sys", "adopt", "wpa_tool", "-y"), "adopted wpa_tool 1.0")
+	out = s.run("sys", "adopt", "--again", "wpa_tool", "-y")
+	mustContain(t, out, "adopted wpa_tool 1.0")
+	mustLack(t, out, "another package owns")
+	mustContain(t, s.run("sys", "files", "wpa_tool"), "/usr/bin/wpa_tool")
 	// an /opt recipe
 	d := filepath.Join(s.rdirs, "optone")
 	os.MkdirAll(d, 0o755)

@@ -22,6 +22,7 @@ import (
 	"github.com/IgorCielniak/lpm/internal/forge"
 	"github.com/IgorCielniak/lpm/internal/fsx"
 	"github.com/IgorCielniak/lpm/internal/optstore"
+	"github.com/IgorCielniak/lpm/internal/sysstore"
 	"github.com/IgorCielniak/lpm/internal/ui"
 )
 
@@ -449,6 +450,12 @@ func (a app) buildOnLFS(r *forge.Ref, info *forge.Repo, rel *forge.Release) erro
 	name, err := cli.NativePackageName(r, ov)
 	if err != nil {
 		return err
+	}
+	// a system package is named by its recipe (wpa_supplicant: the Debian
+	// rules NativePackageName follows would make it wpa-supplicant, another
+	// package than the one installed or adopted)
+	if system && r.Host == "recipe" && sysstore.ValidName(r.Repo) && (ov == nil || ov.Package == "") {
+		name = r.Repo
 	}
 	if !optstore.ValidName(name) {
 		return fmt.Errorf("%q cannot be a name in /opt; set package = \"…\" in %s", name, userOverride)
