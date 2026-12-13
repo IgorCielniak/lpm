@@ -315,7 +315,11 @@ func (c *Client) Commit(ctx context.Context, r *Ref, ref string) (string, error)
 func (r *Ref) Tarball(ref string) string {
 	switch r.Host {
 	case "github":
-		return "https://codeload.github.com/" + r.Owner + "/" + r.Repo + "/tar.gz/" + ref
+		base := "https://codeload.github.com"
+		if u := os.Getenv("LPM_GITHUB_CODELOAD"); u != "" { // a test server
+			base = strings.TrimRight(u, "/")
+		}
+		return base + "/" + r.Owner + "/" + r.Repo + "/tar.gz/" + ref
 	case "gitlab":
 		return "https://gitlab.com/" + r.Owner + "/" + r.Repo + "/-/archive/" + ref + "/" + r.Repo + "-" + ref + ".tar.gz"
 	case "codeberg":

@@ -94,6 +94,11 @@ also search /usr/local and /usr/lib64, and the result is installed into the /opt
 layout and linked into /usr/local (see 'lpm help opt'). Run it as root; under sudo
 the build itself runs as you. Files the build puts in /etc or /var are installed
 when they do not exist yet; anything else outside PREFIX stops the install.
+A forge's release archive (github:, gitlab:, codeberg:) is checked first against
+the distributions that package the project: Arch's PKGBUILD of that version, then
+Gentoo, Fedora and the BLFS book, by the archive's hash. One that none lists is not
+built (--unverified builds it anyway); with git submodules the clone must have the
+checked archive's files as they are. lpm opt builds shows how each was verified.
 A version that is already installed is refused; --rebuild builds it again and
 swaps the new tree in for the old one (atomically on btrfs), relinking it when it
 is the current version (new files linked, links to files it no longer has removed).

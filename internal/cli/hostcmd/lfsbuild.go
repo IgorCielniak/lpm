@@ -379,7 +379,7 @@ func (a app) buildOnLFS(r *forge.Ref, info *forge.Repo, rel *forge.Release) erro
 			os.RemoveAll(work)
 		}
 	}
-	needGit := false
+	needGit, archived := false, ""
 	verifiedHow = ""
 	switch r.Host {
 	case "dir":
@@ -405,13 +405,25 @@ func (a app) buildOnLFS(r *forge.Ref, info *forge.Repo, rel *forge.Release) erro
 		if _, err := a.Env.Fetch.Fetch(a.Ctx, []string{r.Tarball(ref)}, tgz, fetch.Opts{Label: r.Key()}); err != nil {
 			return err
 		}
+		how, err := a.verifyForgeArchive(r, ref, tgz)
+		if err != nil {
+			os.Remove(tgz)
+			return err
+		}
 		if err := cli.UnpackAsset(tgz, "src.tar.gz", srcDir, r.Repo); err != nil {
 			return err
 		}
-		verifiedHow = "the archive of " + ref + " from " + r.Host + " over HTTPS; no checksum published to check it against"
+		verifiedHow = how
 		if _, err := os.Stat(filepath.Join(srcDir, ".gitmodules")); err == nil {
+			// the clone must have the checked archive's files as they are;
+			// the submodules are what the clone adds (not checked)
 			ui.Info("the project uses git submodules; cloning instead of using the archive")
-			os.RemoveAll(srcDir)
+			archived = srcDir + ".archive"
+			os.RemoveAll(archived)
+			if err := os.Rename(srcDir, archived); err != nil {
+				return err
+			}
+			defer os.RemoveAll(archived)
 			needGit = true
 		}
 	}
@@ -428,11 +440,23 @@ func (a app) buildOnLFS(r *forge.Ref, info *forge.Repo, rel *forge.Release) erro
 		if err := cmd.Run(); err != nil {
 			return fmt.Errorf("git clone failed: %v", err)
 		}
-		verifiedHow = "git clone of " + cmp.Or(ref, "the default branch") + " from " + r.CloneURL() + " over HTTPS"
+		clone := "git clone of " + cmp.Or(ref, "the default branch") + " from " + r.CloneURL() + " over HTTPS"
 		if out, err := exec.Command("git", "-C", srcDir, "rev-parse", "HEAD").Output(); err == nil {
-			verifiedHow += " (commit " + strings.TrimSpace(string(out)) + ")"
+			clone += " (commit " + strings.TrimSpace(string(out)) + ")"
 		}
-		verifiedHow += "; not signature-checked"
+		if archived != "" {
+			if diff := treeDiffers(archived, srcDir); diff != "" {
+				if !a.Opts.Bool("unverified") {
+					return fmt.Errorf("the clone of %s differs from its checked archive (%s): not built (--unverified builds it anyway)", ref, diff)
+				}
+				ui.Warn("the clone of %s differs from its checked archive (%s); building it anyway (--unverified)", ref, diff)
+				verifiedHow = clone + "; differs from the checked archive (" + diff + "), --unverified"
+			} else {
+				verifiedHow += "; the " + clone + " has the archive's files as they are, its submodules are not checked"
+			}
+		} else {
+			verifiedHow = clone + "; not signature-checked"
+		}
 	}
 	// 2. detect
 	userOverride := build.UserOverridePath(a.Cfg.Paths.Config, r.Key())
