@@ -3,6 +3,7 @@ package sysstore
 import (
 	"fmt"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -41,6 +42,13 @@ func (s *Store) Track(name string, paths []string, secret func(path string) bool
 			return nil, nil, fmt.Errorf("%s is a package of software (%s), not the machine's own files", name, p.SourceName())
 		}
 		old = p
+		// a manifest from before the secrets' own record (readable by root
+		// only, with their checksums): written again in two
+		if fi, err := os.Stat(s.manifestPath(name)); err == nil && fi.Mode().Perm()&0o004 == 0 && !dry {
+			if err := s.save(p); err != nil {
+				return nil, nil, err
+			}
+		}
 	}
 	own, err := s.Owners()
 	if err != nil {

@@ -3,6 +3,7 @@ package sysstore
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"os"
 	"strings"
 	"testing"
@@ -161,6 +162,24 @@ func TestSecretRecord(t *testing.T) {
 		}
 	}
 	os.Chmod(s.secretsPath("site"), 0o600)
+	// a record from before: one root-only manifest with the checksums; the
+	// next site update writes it in two
+	whole, _ := json.MarshalIndent(p, "", " ")
+	os.WriteFile(s.manifestPath("site"), whole, 0o600)
+	os.Chmod(s.manifestPath("site"), 0o600)
+	os.Remove(s.secretsPath("site"))
+	if _, _, err := s.Track("site", []string{"/etc/fstab"}, nil, false); err != nil {
+		t.Fatal(err)
+	}
+	if man, _ := os.ReadFile(s.manifestPath("site")); strings.Contains(string(man), sum) {
+		t.Error("the old record was not split")
+	}
+	if fi, err := os.Stat(s.manifestPath("site")); err != nil || fi.Mode().Perm() != 0o644 {
+		t.Errorf("old record: %v %v", fi, err)
+	}
+	if q, _ := s.Load("site"); q == nil || q.Entries[len(q.Entries)-1].SHA256 != sum {
+		t.Errorf("old record: the secret's checksum is lost: %+v", q)
+	}
 	if _, _, err := s.Untrack("site", []string{"/etc/shadow"}); err != nil {
 		t.Fatal(err)
 	}
