@@ -77,7 +77,7 @@ func TestTrack(t *testing.T) {
 	os.MkdirAll(s.real("/opt/app/1/bin"), 0o755)
 	os.WriteFile(s.real("/opt/scripts/tool/bin/tool"), []byte("#!/bin/sh\n"), 0o755)
 	os.WriteFile(s.real("/opt/app/1/bin/app"), []byte("x"), 0o755)
-	rep, tx3, err := s.Track("site", []string{"/opt/scripts/tool"}, nil, false)
+	rep, tx3, err := s.Track("site", []string{"/opt/scripts"}, nil, false)
 	if err != nil || strings.Join(rep.Added, " ") != "/opt/scripts/tool/bin/tool" {
 		t.Errorf("/opt/scripts: %+v %v", rep, err)
 	}

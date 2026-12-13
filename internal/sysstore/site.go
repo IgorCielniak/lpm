@@ -215,7 +215,7 @@ func (s *Store) Same(e Entry) (bool, error) {
 // /var) and the machine's own scripts in /opt/scripts (lpm opt links them
 // into /usr/local; nothing builds them). /opt's packages are lpm builds.
 func checkSitePath(p string) error {
-	if strings.HasPrefix(p, "/opt/scripts/") {
+	if strings.HasPrefix(p+"/", "/opt/scripts/") {
 		return nil
 	}
 	if err := checkPath(p); err != nil {
