@@ -594,3 +594,29 @@ func TestUndoAdoptKeepsFiles(t *testing.T) {
 		}
 	}
 }
+
+// TestHideable: what a build's install steps run without: the files of the
+// documentation directories no package owns and the package's own; another
+// package's stay, and so does everything outside those directories.
+func TestHideable(t *testing.T) {
+	s := newRoot(t)
+	for _, p := range []string{"/usr/share/man/man3/a.3", "/usr/bin/a", "/usr/share/man/man3/b.3", "/usr/share/man/man3/x.3", "/usr/share/doc/x/README", "/usr/bin/sh"} {
+		os.MkdirAll(s.real(filepath.Dir(p)), 0o755)
+		os.WriteFile(s.real(p), []byte("x"), 0o644)
+	}
+	for n, files := range map[string][]string{"a": {"/usr/share/man/man3/a.3", "/usr/bin/a"}, "b": {"/usr/share/man/man3/b.3"}} {
+		if _, _, err := s.AdoptPaths(&Package{Name: n, Version: "1", Source: SourceBook}, files); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := s.Hideable("a", DocDirs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "/usr/share/doc/x/README /usr/share/man/man3/a.3 /usr/share/man/man3/x.3"; strings.Join(got, " ") != want {
+		t.Errorf("hideable: %v, want %s", got, want)
+	}
+	if got, _ := s.Hideable("new", DocDirs); strings.Join(got, " ") != "/usr/share/doc/x/README /usr/share/man/man3/x.3" {
+		t.Errorf("not installed yet: %v", got)
+	}
+}

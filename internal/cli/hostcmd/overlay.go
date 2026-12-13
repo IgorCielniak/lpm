@@ -37,8 +37,12 @@ mkdir() { command mkdir -p "$@"; }
 // so writes there are real. The working directory carries from one step to
 // the next (the first starts in startDir). Root's steps run as root, the
 // others as bu. It returns work/upper: a copy of what the steps wrote
-// (overlay whiteouts mark deletions).
-func runInOverlay(work, startDir string, steps []overlayStep, bu build.User, userEnv, rootEnv []string) (string, error) {
+// (overlay whiteouts mark deletions). The files in hide (system paths) are
+// not there for the steps: a layer of whiteouts below the upper one, so
+// what the steps make of them is captured even where a program leaves an
+// existing file alone (ln -s, Perl's symlink); paths below a symlinked
+// directory are left visible.
+func runInOverlay(work, startDir string, steps []overlayStep, bu build.User, userEnv, rootEnv []string, hide []string) (string, error) {
 	stepsDir := filepath.Join(work, "steps")
 	if err := os.MkdirAll(stepsDir, 0o755); err != nil {
 		return "", err
@@ -50,6 +54,18 @@ func runInOverlay(work, startDir string, steps []overlayStep, bu build.User, use
 	if bu.Drop {
 		if out, err := exec.Command("chown", "-R", fmt.Sprintf("%d:%d", bu.UID, bu.GID), "--", work).CombinedOutput(); err != nil {
 			return "", fmt.Errorf("chown %s: %v: %s", work, err, out)
+		}
+	}
+	lower := "/"
+	if len(hide) > 0 {
+		dir := filepath.Join(work, "hide")
+		n, err := hideLayer(dir, hide)
+		if err != nil {
+			return "", err
+		}
+		if n > 0 {
+			lower = dir + ":/"
+			ui.Info("the install steps run without %d file(s) of the documentation directories no other package owns", n)
 		}
 	}
 	q := func(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
@@ -72,13 +88,13 @@ func runInOverlay(work, startDir string, steps []overlayStep, bu build.User, use
 T=%s W=%s
 mount -t tmpfs -o mode=0755 lpm-overlay "$T"
 mkdir "$T/upper" "$T/work" "$T/m"
-mount -t overlay lpm-overlay -o lowerdir=/,upperdir="$T/upper",workdir="$T/work" "$T/m"
+mount -t overlay lpm-overlay -o lowerdir=%s,upperdir="$T/upper",workdir="$T/work" "$T/m"
 for d in dev proc sys tmp home; do
 	if mountpoint -q "/$d"; then mount --rbind "/$d" "$T/m/$d"; fi
 done
 mount -t tmpfs -o mode=0755 lpm-run "$T/m/run"
 mount --bind "$W" "$T/m$W"
-`, q(tmp), q(work))
+`, q(tmp), q(work), q(lower))
 	for i, s := range steps {
 		file := filepath.Join(stepsDir, strconv.Itoa(i+1)+".sh")
 		prelude := ""
@@ -108,6 +124,55 @@ mount --bind "$W" "$T/m$W"
 		return "", err
 	}
 	return upperCopy, nil
+}
+
+// hideLayer makes dir an overlay layer of whiteouts for paths (system
+// paths of files and symlinks): each parent a directory with the real one's
+// owner and mode (a layer's directory gives the merged one its attributes).
+// A path whose parent on the system is not a real directory (below a
+// symlink: /usr/lib64/…) or that is not there is skipped. It returns how
+// many it hides.
+func hideLayer(dir string, paths []string) (int, error) {
+	os.RemoveAll(dir)
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		return 0, err
+	}
+	made := map[string]bool{"/": true}
+	var mkdirs func(d string) bool
+	mkdirs = func(d string) bool {
+		if made[d] {
+			return true
+		}
+		fi, err := os.Lstat(d)
+		if err != nil || !fi.IsDir() || !mkdirs(filepath.Dir(d)) {
+			return false
+		}
+		p := filepath.Join(dir, d)
+		if err := os.Mkdir(p, fi.Mode().Perm()); err != nil {
+			return false
+		}
+		os.Chmod(p, fi.Mode()&(fs.ModePerm|fs.ModeSticky|fs.ModeSetgid|fs.ModeSetuid))
+		if st, ok := fi.Sys().(*syscall.Stat_t); ok {
+			os.Lchown(p, int(st.Uid), int(st.Gid))
+		}
+		made[d] = true
+		return true
+	}
+	n := 0
+	for _, p := range paths {
+		p = filepath.Clean(p)
+		if !filepath.IsAbs(p) || p == "/" {
+			continue
+		}
+		if _, err := os.Lstat(p); err != nil || !mkdirs(filepath.Dir(p)) {
+			continue
+		}
+		if err := syscall.Mknod(filepath.Join(dir, p), syscall.S_IFCHR, 0); err != nil {
+			return n, fmt.Errorf("whiteout for %s: %w", p, err)
+		}
+		n++
+	}
+	return n, nil
 }
 
 // systemUpper turns what install steps wrote over / (the overlay's upper

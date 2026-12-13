@@ -639,7 +639,13 @@ func (a app) buildOnLFS(r *forge.Ref, info *forge.Repo, rel *forge.Release) erro
 			"XORG_PREFIX=/usr", "XORG_CONFIG=" + xorgConfig("/usr"),
 			fmt.Sprintf("MAKEFLAGS=-j%d", jobs), fmt.Sprintf("JOBS=%d", jobs)}
 		rootEnv = append(rootEnv, ov.Environ()...)
-		upper, err := runInOverlay(work, from, []overlayStep{{Label: "install", Root: true, Cmd: ov.Install}}, bu, nil, rootEnv)
+		// the documentation no other package has is not there for them: what
+		// they make of it shows (a man page link made only when missing)
+		hide, err := a.sysStore().Hideable(name, sysstore.DocDirs)
+		if err != nil {
+			return err
+		}
+		upper, err := runInOverlay(work, from, []overlayStep{{Label: "install", Root: true, Cmd: ov.Install}}, bu, nil, rootEnv, hide)
 		if err != nil {
 			return fmt.Errorf("the install steps failed (%v); nothing was installed (tree kept at %s)", err, work)
 		}

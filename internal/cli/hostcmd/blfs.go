@@ -494,7 +494,7 @@ func (a app) blfsInstall(b *blfs.Book, p *blfs.Package) error {
 		s := p.Steps[i]
 		steps = append(steps, overlayStep{Label: fmt.Sprintf("step %d", i+1), Root: s.Root, Cmd: blfs.Relocate(s.Cmd, prefix)})
 	}
-	upperCopy, err := runInOverlay(work, srcDir, steps, bu, userEnv, rootEnv)
+	upperCopy, err := runInOverlay(work, srcDir, steps, bu, userEnv, rootEnv, nil)
 	if err != nil {
 		keep = true
 		return fmt.Errorf("a step failed (%v); nothing was installed. The tree is kept at %s\n(lpm blfs info %s numbers the steps; --skip leaves some out)", err, work, p.ID)

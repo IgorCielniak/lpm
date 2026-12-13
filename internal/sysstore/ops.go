@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -405,4 +406,35 @@ func (s *Store) Unowned(dirs []string) ([]string, error) {
 	}
 	sort.Strings(out)
 	return out, nil
+}
+
+// DocDirs are the documentation directories whose files a build's install
+// steps are shown without (Hideable): a program that makes a man page link
+// only when there is none (OpenSSL's write-man-symlinks: Perl's symlink)
+// leaves the system's in place, and the build would seem not to have it.
+var DocDirs = []string{"/usr/share/man", "/usr/share/info", "/usr/share/doc", "/usr/share/gtk-doc"}
+
+// Hideable lists the files and symlinks below dirs that the install steps
+// of package name may be shown without: those no package owns (and no
+// trigger makes) and name's own. Other packages' files stay.
+func (s *Store) Hideable(name string, dirs []string) ([]string, error) {
+	out, err := s.Unowned(dirs)
+	if err != nil {
+		return nil, err
+	}
+	if p, err := s.Load(name); err == nil {
+		for _, e := range p.Entries {
+			if e.Type == "d" {
+				continue
+			}
+			for _, d := range dirs {
+				if strings.HasPrefix(e.Path, d+"/") {
+					out = append(out, e.Path)
+					break
+				}
+			}
+		}
+	}
+	sort.Strings(out)
+	return slices.Compact(out), nil
 }
