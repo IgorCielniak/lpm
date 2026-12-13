@@ -360,6 +360,8 @@ func TestTestSteps(t *testing.T) {
 <pre class="userinput"><kbd class="command">touch /etc/fstab
 chown -R tester .
 su tester -c "make -k check"</kbd></pre>
+<p>Check the results:</p>
+<pre class="userinput"><kbd class="command">grep '^FAIL:' $(find -name '*.log')</kbd></pre>
 <p>Remove the temporary group:</p>
 <pre class="root"><kbd class="command">groupdel dummy</kbd></pre>
 <p>Install the package as the root user:</p>
@@ -377,7 +379,8 @@ su tester -c "make -k check"</kbd></pre>
 		// a root block after a looser mention of tests is not
 		"make fssum": true, "rm -rf tests/x": true, "pushd tests; ./cli-tests.sh; popd": true, "make install-tests": false,
 		// a test command on any line of a block; a test suite's cleanup
-		"touch /etc/fstab\nchown -R tester .\nsu tester -c \"make -k check\"": true, "groupdel dummy": true}
+		"touch /etc/fstab\nchown -R tester .\nsu tester -c \"make -k check\"": true, "groupdel dummy": true,
+		"grep '^FAIL:' $(find -name '*.log')": true}
 	notWanted := "ABI=32 ./configure ..." // a command in a note box: an alternative, not a step
 	for _, s := range b.Pkgs["pkg"].Steps {
 		if s.Cmd == notWanted {

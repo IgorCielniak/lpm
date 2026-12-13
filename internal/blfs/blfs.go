@@ -82,7 +82,7 @@ type Package struct {
 // 7: no section number in an LFS package's name ("8.80. Procps-ng").
 // 8: pages of several packages are split into them (Package.Parts); two
 // names without a comma in a list ("cxpm and sxpm") are both read.
-const ParserVersion = 11
+const ParserVersion = 12
 
 // testParaRE: a paragraph that introduces a test block ("To test the
 // results", "the test suite", "shut down the server during the tests",
@@ -102,8 +102,9 @@ var admonRE = regexp.MustCompile(`(?s)<div class="admon [a-z]+">.*?</div>`)
 // testCmdRE: commands that only run, prepare or clean up after a test suite,
 // on any line of a block (LFS's util-linux block starts with touch
 // /etc/fstab, then chown -R tester and su tester; coreutils removes its
-// test group with groupdel dummy).
-var testCmdRE = regexp.MustCompile(`(?m)^\s*(chown -R tester\b|make (-k )?(check|test)\b|ninja test\b|su tester\b|python3 -m venv [^\n]*\btestenv\b|groupdel dummy\b|groupadd [^\n]*\bdummy\b)`)
+// test group with groupdel dummy; binutils checks the results with grep
+// '^FAIL:', which fails when there are none).
+var testCmdRE = regexp.MustCompile(`(?m)^\s*(chown -R tester\b|make (-k )?(check|test)\b|ninja test\b|su tester\b|python3 -m venv [^\n]*\btestenv\b|groupdel dummy\b|groupadd [^\n]*\bdummy\b|grep [^\n]*\^FAIL)`)
 
 // Book is a parsed edition.
 type Book struct {
