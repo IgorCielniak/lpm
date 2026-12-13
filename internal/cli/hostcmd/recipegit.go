@@ -69,6 +69,14 @@ func commitRecipe(dir, name, what string) {
 	if err != nil {
 		return
 	}
+	// a recipe written by hand and not committed yet comes in with the
+	// change: the message says so (not just "depends = [glibc]")
+	tracked, _ := gitIn(top, "ls-files", "--", rel)
+	if tracked == "" && !strings.Contains(what, "new recipe") {
+		if _, err := os.Stat(dir); err == nil {
+			what = "new recipe (" + what + ")"
+		}
+	}
 	if _, err := gitIn(top, "add", "-A", "--", rel); err != nil {
 		ui.Warn("recipes repository: %v", err)
 		return
