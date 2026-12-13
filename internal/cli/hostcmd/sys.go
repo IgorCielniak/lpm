@@ -55,7 +55,8 @@ func init() {
 			"                        named ones); -v: what each is and its command\n" +
 			"  site                  the machine's own files (configuration written for it: fstab, hostname,\n" +
 			"                        its services…) as the package site; what changed since tracked\n" +
-			"  site add PATH...      track files (a directory: the files below it) as they are; a file\n" +
+			"  site add PATH...      track files (a directory: the files below it) as they are (in /usr,\n" +
+			"                        /etc, /var, or /opt/scripts: the machine's own scripts); a file\n" +
 			"                        with a secret (by its name, its mode: not everyone may read it, its\n" +
 			"                        content: a private key, a passphrase; or --secret) is tracked by its\n" +
 			"                        checksum only. Files a package owns or a trigger makes are skipped\n" +

@@ -102,7 +102,7 @@ func (s *Store) Track(name string, paths []string, secret func(path string) bool
 		if err != nil {
 			return nil, nil, err
 		}
-		if err := checkPath(c); err != nil {
+		if err := checkSitePath(c); err != nil {
 			return nil, nil, err
 		}
 		disk, there, err := s.onDisk(c)
@@ -209,4 +209,17 @@ func (s *Store) Same(e Entry) (bool, error) {
 		return false, err
 	}
 	return there && same(disk, e), nil
+}
+
+// checkSitePath: the site files are where packages install (/usr, /etc,
+// /var) and the machine's own scripts in /opt/scripts (lpm opt links them
+// into /usr/local; nothing builds them). /opt's packages are lpm builds.
+func checkSitePath(p string) error {
+	if strings.HasPrefix(p, "/opt/scripts/") {
+		return nil
+	}
+	if err := checkPath(p); err != nil {
+		return fmt.Errorf("%w, or /opt/scripts (the machine's own scripts)", err)
+	}
+	return nil
 }

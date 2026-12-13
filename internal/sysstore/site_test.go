@@ -72,6 +72,24 @@ func TestTrack(t *testing.T) {
 	if read(t, s, "/etc/fstab") != "f2" {
 		t.Error("undo changed the file")
 	}
+	// the machine's own scripts in /opt/scripts are site files too; /opt's builds are not
+	os.MkdirAll(s.real("/opt/scripts/tool/bin"), 0o755)
+	os.MkdirAll(s.real("/opt/app/1/bin"), 0o755)
+	os.WriteFile(s.real("/opt/scripts/tool/bin/tool"), []byte("#!/bin/sh\n"), 0o755)
+	os.WriteFile(s.real("/opt/app/1/bin/app"), []byte("x"), 0o755)
+	rep, tx3, err := s.Track("site", []string{"/opt/scripts/tool"}, nil, false)
+	if err != nil || strings.Join(rep.Added, " ") != "/opt/scripts/tool/bin/tool" {
+		t.Errorf("/opt/scripts: %+v %v", rep, err)
+	}
+	if _, _, err := s.Track("site", []string{"/opt/app/1/bin/app"}, nil, false); err == nil || !strings.Contains(err.Error(), "/opt/scripts") {
+		t.Errorf("/opt/app tracked: %v", err)
+	}
+	if probs, _ := s.Verify("site"); len(probs) != 1 {
+		t.Errorf("with /opt/scripts: %+v", probs)
+	}
+	if _, err := s.Undo(tx3.ID, false); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := s.PlanRemove("site"); err == nil || !strings.Contains(err.Error(), "not removed") {
 		t.Errorf("remove: %v", err)
 	}
