@@ -66,6 +66,7 @@ func TestBuildNativeForgeVerified(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(sys, "opt", "tool", "1.2", "bin", "tool")); err != nil {
 		t.Fatalf("1.2 not installed:\n%s", out)
 	}
+	mustContain(t, out, "verified: SHA256 in Arch's PKGBUILD of tool (1.2-1)")
 	mustContain(t, e.run("opt", "builds", "tool"), "SHA256 in Arch's PKGBUILD of tool (1.2-1)")
 
 	// 1.3: no distribution lists it

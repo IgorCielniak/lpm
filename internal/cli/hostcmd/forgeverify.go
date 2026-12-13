@@ -38,6 +38,7 @@ func (a app) verifyForgeArchive(r *forge.Ref, ref, file string) (string, error) 
 		if err != nil {
 			a.Env.Logf("%s: %v", where, err)
 		} else if d, err := matchDistFile(files, file); err == nil {
+			ui.Info("verified: %s in %s", d.Algo, where)
 			return base + "; " + d.Algo + " in " + where, nil
 		}
 	}
@@ -46,6 +47,7 @@ func (a app) verifyForgeArchive(r *forge.Ref, ref, file string) (string, error) 
 	for _, strong := range []bool{true, false} { // MD5 (the BLFS book) last
 		for _, m := range matches {
 			if strings.Contains(m.How, "MD5") != strong {
+				ui.Info("verified: %s", m.How)
 				return base + "; " + m.How, nil
 			}
 		}
