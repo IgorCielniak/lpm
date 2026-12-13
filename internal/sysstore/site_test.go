@@ -1,6 +1,8 @@
 package sysstore
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"os"
 	"strings"
 	"testing"
@@ -108,5 +110,61 @@ func TestTrack(t *testing.T) {
 	}
 	if _, _, err := s.Untrack("site", []string{"/etc/fstab", "/etc/shadow"}); err != nil || s.Installed("site") {
 		t.Errorf("the last ones: %v, installed=%v", err, s.Installed("site"))
+	}
+}
+
+// TestSecretRecord: a secret's checksum is kept in a root-only record apart
+// from the manifest, which everyone can read (the paths are no secret):
+// lpm sys owner, unowned and files work for any user; Load joins the two
+// when it may read both.
+func TestSecretRecord(t *testing.T) {
+	s := newRoot(t)
+	os.WriteFile(s.real("/etc/shadow"), []byte("root:hash"), 0o600)
+	os.WriteFile(s.real("/etc/fstab"), []byte("f"), 0o644)
+	if _, _, err := s.Track("site", []string{"/etc/shadow", "/etc/fstab"}, func(p string) bool { return p == "/etc/shadow" }, false); err != nil {
+		t.Fatal(err)
+	}
+	fi, err := os.Stat(s.manifestPath("site"))
+	if err != nil || fi.Mode().Perm() != 0o644 {
+		t.Fatalf("manifest: %v %v", fi, err)
+	}
+	man, _ := os.ReadFile(s.manifestPath("site"))
+	h := sha256.Sum256([]byte("root:hash"))
+	sum := hex.EncodeToString(h[:])
+	if strings.Contains(string(man), sum) || !strings.Contains(string(man), "/etc/shadow") {
+		t.Errorf("manifest: the secret's checksum is in it, or its path is not:\n%s", man)
+	}
+	if fi, err := os.Stat(s.secretsPath("site")); err != nil || fi.Mode().Perm() != 0o600 {
+		t.Fatalf("secrets record: %v %v", fi, err)
+	}
+	p, err := s.Load("site")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range p.Entries {
+		if e.Path == "/etc/shadow" && (e.SHA256 != sum || !e.Secret) {
+			t.Errorf("joined: %+v", e)
+		}
+	}
+	if probs, _ := s.Verify("site"); len(probs) != 0 {
+		t.Errorf("verify: %+v", probs)
+	}
+	// without the secrets record (another user): the manifest still loads
+	os.Chmod(s.secretsPath("site"), 0)
+	defer os.Chmod(s.secretsPath("site"), 0o600)
+	if os.Geteuid() != 0 {
+		if p, err := s.Load("site"); err != nil || len(p.Entries) != 2 {
+			t.Errorf("as another user: %v %v", p, err)
+		}
+		if o, err := s.Owner("/etc/shadow"); err != nil || o != "site" {
+			t.Errorf("owner as another user: %q %v", o, err)
+		}
+	}
+	os.Chmod(s.secretsPath("site"), 0o600)
+	if _, _, err := s.Untrack("site", []string{"/etc/shadow"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(s.secretsPath("site")); err == nil {
+		t.Error("the secrets record stays after its last secret is forgotten")
 	}
 }

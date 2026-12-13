@@ -3,6 +3,7 @@ package e2e
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -87,10 +88,15 @@ func TestSysSite(t *testing.T) {
 			t.Errorf("the copy has %s", f)
 		}
 	}
-	// checksums of secrets stay on the machine, readable by root only
+	// checksums of secrets stay on the machine, readable by root only: in
+	// their own record; the manifest (everyone may read it) has none
+	sec := filepath.Join(s.root, "var/lib/lpm/sys/secrets/site.json")
+	if fi, err := os.Stat(sec); err != nil || fi.Mode().Perm() != 0o600 {
+		t.Errorf("the secrets' checksums: %v", err)
+	}
 	man := filepath.Join(s.root, "var/lib/lpm/sys/packages/site.json")
-	if fi, err := os.Stat(man); err != nil || fi.Mode().Perm() != 0o600 {
-		t.Errorf("the manifest with the secrets' checksums: %v %v", fi.Mode(), err)
+	if b, err := os.ReadFile(man); err != nil || secretSummed(b) {
+		t.Errorf("the manifest has a secret's checksum (%v)", err)
 	}
 	txs, _ := filepath.Glob(filepath.Join(s.root, "var/lib/lpm/sys/tx/*/tx.json"))
 	for _, tx := range txs {
@@ -131,4 +137,23 @@ func TestSysSite(t *testing.T) {
 		t.Errorf("the site files were removed:\n%s", out)
 	}
 	mustContain(t, s.run("sys", "owner", "/etc/fstab"), "/etc/fstab: site")
+}
+
+// secretSummed reports whether a manifest has a checksum for a secret entry.
+func secretSummed(manifest []byte) bool {
+	var p struct {
+		Entries []struct {
+			SHA256 string `json:"sha256"`
+			Secret bool   `json:"secret"`
+		} `json:"entries"`
+	}
+	if json.Unmarshal(manifest, &p) != nil {
+		return true
+	}
+	for _, e := range p.Entries {
+		if e.Secret && e.SHA256 != "" {
+			return true
+		}
+	}
+	return false
 }

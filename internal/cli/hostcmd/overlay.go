@@ -56,15 +56,18 @@ func runInOverlay(work, startDir string, steps []overlayStep, bu build.User, use
 			return "", fmt.Errorf("chown %s: %v: %s", work, err, out)
 		}
 	}
-	lower := "/"
+	// the layer is made in work and copied to the overlay's tmpfs: a layer
+	// below / (the build tree in /var/tmp) overlaps it, and overlayfs refuses
+	hideDir, lower := "", `/`
 	if len(hide) > 0 {
 		dir := filepath.Join(work, "hide")
+		defer os.RemoveAll(dir)
 		n, err := hideLayer(dir, hide)
 		if err != nil {
 			return "", err
 		}
 		if n > 0 {
-			lower = dir + ":/"
+			hideDir, lower = dir, `"$T/hide":/`
 			ui.Info("the install steps run without %d file(s) of the documentation directories no other package owns", n)
 		}
 	}
@@ -88,13 +91,15 @@ func runInOverlay(work, startDir string, steps []overlayStep, bu build.User, use
 T=%s W=%s
 mount -t tmpfs -o mode=0755 lpm-overlay "$T"
 mkdir "$T/upper" "$T/work" "$T/m"
+H=%s
+if [ -n "$H" ]; then cp -a "$H" "$T/hide"; fi
 mount -t overlay lpm-overlay -o lowerdir=%s,upperdir="$T/upper",workdir="$T/work" "$T/m"
 for d in dev proc sys tmp home; do
 	if mountpoint -q "/$d"; then mount --rbind "/$d" "$T/m/$d"; fi
 done
 mount -t tmpfs -o mode=0755 lpm-run "$T/m/run"
 mount --bind "$W" "$T/m$W"
-`, q(tmp), q(work), q(lower))
+`, q(tmp), q(work), q(hideDir), lower)
 	for i, s := range steps {
 		file := filepath.Join(stepsDir, strconv.Itoa(i+1)+".sh")
 		prelude := ""

@@ -28,7 +28,13 @@ func TestOverlayHide(t *testing.T) {
 	env := []string{"PATH=/usr/sbin:/usr/bin"}
 	step := []overlayStep{{Label: "install", Root: true, Cmd: "command ln -s new.3 " + link + " 2>/dev/null || true"}}
 	for _, hide := range [][]string{nil, {link, filepath.Join(d, "nosuch")}} {
-		upper, err := runInOverlay(t.TempDir(), "/", step, build.User{}, env, env, hide)
+		// the build tree on the root filesystem, as lpm's (/var/tmp/lpm-build):
+		// a layer made there overlaps / (overlayfs refuses: ELOOP)
+		work, err := os.MkdirTemp(d, "work-")
+		if err != nil {
+			t.Fatal(err)
+		}
+		upper, err := runInOverlay(work, "/", step, build.User{}, env, env, hide)
 		if err != nil {
 			t.Fatal(err)
 		}

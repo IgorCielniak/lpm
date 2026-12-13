@@ -147,7 +147,29 @@ func (s *Store) Load(name string) (*Package, error) {
 	if err := json.Unmarshal(b, &p); err != nil {
 		return nil, fmt.Errorf("%s: %w", s.manifestPath(name), err)
 	}
+	// the secrets' checksums, for root (others see their paths only)
+	if b, err := os.ReadFile(s.secretsPath(name)); err == nil {
+		var sec []Entry
+		if err := json.Unmarshal(b, &sec); err != nil {
+			return nil, fmt.Errorf("%s: %w", s.secretsPath(name), err)
+		}
+		by := map[string]Entry{}
+		for _, e := range sec {
+			by[e.Path] = e
+		}
+		for i, e := range p.Entries {
+			if full, ok := by[e.Path]; ok && e.Secret {
+				p.Entries[i] = full
+			}
+		}
+	}
 	return &p, nil
+}
+
+// secretsPath is the root-only record of a package's secret files (their
+// checksums): the manifest itself stays readable by everyone.
+func (s *Store) secretsPath(name string) string {
+	return filepath.Join(s.DB, "secrets", name+".json")
 }
 
 // Installed reports whether name has a manifest.
@@ -158,14 +180,40 @@ func (s *Store) Installed(name string) bool {
 
 func (s *Store) save(p *Package) error {
 	sort.Slice(p.Entries, func(i, j int) bool { return p.Entries[i].Path < p.Entries[j].Path })
-	b, err := json.MarshalIndent(p, "", " ")
+	// a secret's checksum goes to the root-only secrets record; the
+	// manifest has its path and kind
+	pub := *p
+	pub.Entries = make([]Entry, len(p.Entries))
+	var sec []Entry
+	for i, e := range p.Entries {
+		pub.Entries[i] = e
+		if e.Secret {
+			sec = append(sec, e)
+			pub.Entries[i] = Entry{Path: e.Path, Type: e.Type, Mode: e.Mode, Config: e.Config, Secret: true}
+		}
+	}
+	if len(sec) > 0 {
+		b, err := json.MarshalIndent(sec, "", " ")
+		if err != nil {
+			return err
+		}
+		if err := writeAtomic(s.secretsPath(p.Name), append(b, '\n'), 0o600); err != nil {
+			return err
+		}
+	} else if err := os.Remove(s.secretsPath(p.Name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	b, err := json.MarshalIndent(&pub, "", " ")
 	if err != nil {
 		return err
 	}
-	return writeAtomic(s.manifestPath(p.Name), append(b, '\n'), recordMode(p))
+	return writeAtomic(s.manifestPath(p.Name), append(b, '\n'), 0o644)
 }
 
 func (s *Store) forget(name string) error {
+	if err := os.Remove(s.secretsPath(name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
 	err := os.Remove(s.manifestPath(name))
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
@@ -299,9 +347,10 @@ func checkPath(p string) error {
 func isConfig(p string) bool { return strings.HasPrefix(p, "/etc/") || strings.HasPrefix(p, "/var/") }
 
 // writeAtomic writes data to p through a temporary file in its directory.
-// recordMode is the mode of a record of packages: readable by root only
-// when one has a secret's checksum (a small secret, such as a Wi-Fi
-// passphrase, can be found from it by trying).
+// recordMode is the mode of a transaction's record of packages: readable by
+// root only when one has a secret's checksum (a small secret, such as a
+// Wi-Fi passphrase, can be found from it by trying). A manifest keeps those
+// apart (secretsPath).
 func recordMode(ps ...*Package) os.FileMode {
 	for _, p := range ps {
 		if p == nil {
