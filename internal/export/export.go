@@ -5,6 +5,7 @@ package export
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -417,7 +418,24 @@ func Desktop(g *db.Global, p config.Paths, root, source, pkgName string, files [
 	return out
 }
 
+// TerminalLauncher is the terminal that runs Terminal=true entries on hosts
+// whose launcher ignores that key: Sailfish OS's home screen starts such an
+// entry without a window, so it is wrapped in fingerterm -e. "" leaves the
+// entries as they are (desktops that honour Terminal=).
+var TerminalLauncher = func() string {
+	if p, err := exec.LookPath("fingerterm"); err == nil {
+		return p
+	}
+	return ""
+}
+
 func rewriteDesktop(s, lpm, source string) string {
+	term := ""
+	for _, line := range strings.Split(s, "\n") {
+		if strings.TrimSpace(line) == "Terminal=true" {
+			term = TerminalLauncher()
+		}
+	}
 	var out []string
 	for _, line := range strings.Split(s, "\n") {
 		switch {
@@ -427,6 +445,19 @@ func rewriteDesktop(s, lpm, source string) string {
 				exe = `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`, "`", "\\`", "$", `\$`).Replace(exe) + `"`
 			}
 			line = "Exec=" + exe + " __exec " + source + " " + strings.TrimPrefix(line, "Exec=")
+			if term != "" {
+				// fingerterm -e takes one string and splits it at spaces: the plain
+				// command, without the file arguments (%U, %f) it cannot pass on
+				var words []string
+				for _, w := range splitExec(strings.TrimPrefix(line, "Exec=")) {
+					if !(len(w) == 2 && w[0] == '%') {
+						words = append(words, w)
+					}
+				}
+				line = "Exec=" + desktopQuote(term) + " -e " + `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`, "`", "\\`", "$", `\$`).Replace(strings.Join(words, " ")) + `"`
+			}
+		case strings.HasPrefix(line, "Terminal=") && term != "":
+			line = "Terminal=false"
 		case strings.HasPrefix(line, "TryExec="):
 			continue
 		case strings.HasPrefix(line, "Name=") && !strings.Contains(line, "("+source+")"):

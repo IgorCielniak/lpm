@@ -125,3 +125,27 @@ func TestEnsureShellRC(t *testing.T) {
 		t.Fatal("must not create rc files that did not exist")
 	}
 }
+
+// TestRewriteDesktopTerminal: where the launcher ignores Terminal=true
+// (Sailfish's home screen), such an entry runs in the terminal launcher
+// (fingerterm -e "command", no file arguments); elsewhere it stays as it is.
+func TestRewriteDesktopTerminal(t *testing.T) {
+	entry := "[Desktop Entry]\nName=btop++\nExec=btop %U\nTerminal=true\nIcon=btop\n"
+	old := TerminalLauncher
+	defer func() { TerminalLauncher = old }()
+
+	TerminalLauncher = func() string { return "/usr/bin/fingerterm" }
+	got := rewriteDesktop(entry, "/home/u/.local/bin/lpm", "alpine")
+	if !strings.Contains(got, `Exec=/usr/bin/fingerterm -e "/home/u/.local/bin/lpm __exec alpine btop"`+"\n") ||
+		!strings.Contains(got, "Terminal=false") || strings.Contains(got, "Terminal=true") {
+		t.Errorf("with a terminal launcher:\n%s", got)
+	}
+	if got := rewriteDesktop(strings.Replace(entry, "Terminal=true", "Terminal=false", 1), "/home/u/.local/bin/lpm", "alpine"); !strings.Contains(got, "Exec=/home/u/.local/bin/lpm __exec alpine btop %U") {
+		t.Errorf("a graphical entry must stay as it is:\n%s", got)
+	}
+
+	TerminalLauncher = func() string { return "" }
+	if got := rewriteDesktop(entry, "/home/u/.local/bin/lpm", "alpine"); !strings.Contains(got, "Exec=/home/u/.local/bin/lpm __exec alpine btop %U") || !strings.Contains(got, "Terminal=true") {
+		t.Errorf("without a terminal launcher (desktops honour Terminal=):\n%s", got)
+	}
+}
