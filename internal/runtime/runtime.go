@@ -4,11 +4,14 @@ package runtime
 
 import (
 	"bufio"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	goruntime "runtime"
 	"strings"
 	"sync"
 	"syscall"
@@ -383,7 +386,12 @@ func directCmd(s Spec, env []string, dir string) (*exec.Cmd, error) {
 	}
 	interp, err := ElfInterp(prog)
 	var argv []string
-	if err == nil && interp != "" {
+	var emuEnv []string
+	if emu, extra, ok := emulatorFor(prog, s.Root); ok {
+		// a program of another architecture (an x86-64 store on an arm64 phone):
+		// its emulator loads it with the store's libraries
+		argv, emuEnv = emu, extra
+	} else if err == nil && interp != "" {
 		ld, err := archive.ResolveAll(s.Root, strings.TrimPrefix(interp, "/"))
 		if err != nil {
 			return nil, err
@@ -410,10 +418,141 @@ func directCmd(s Spec, env []string, dir string) (*exec.Cmd, error) {
 		}
 		penv = append(penv, e)
 	}
-	cmd.Env = penv
+	cmd.Env = mergeEnv(penv, emuEnv)
 	cmd.Dir = dir
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = pick(s.Stdin, os.Stdin), pick(s.Stdout, os.Stdout), pick(s.Stderr, os.Stderr)
 	return cmd, nil
+}
+
+// BinfmtDir is where the kernel lists its binfmt_misc handlers (tests).
+var BinfmtDir = "/proc/sys/fs/binfmt_misc"
+
+// binfmtHandles reports whether an enabled binfmt_misc handler matches the
+// file, as the kernel matches it: (bytes at offset & mask) == (magic & mask).
+func binfmtHandles(prog string) bool {
+	ents, err := os.ReadDir(BinfmtDir)
+	if err != nil {
+		return false
+	}
+	var head []byte
+	for _, e := range ents {
+		if e.Name() == "register" || e.Name() == "status" {
+			continue
+		}
+		b, err := os.ReadFile(filepath.Join(BinfmtDir, e.Name()))
+		if err != nil || !strings.HasPrefix(string(b), "enabled") {
+			continue
+		}
+		var off int
+		var magic, mask []byte
+		for _, l := range strings.Split(string(b), "\n") {
+			k, v, _ := strings.Cut(l, " ")
+			switch k {
+			case "offset":
+				fmt.Sscan(v, &off)
+			case "magic":
+				magic, _ = hex.DecodeString(strings.TrimSpace(v))
+			case "mask":
+				mask, _ = hex.DecodeString(strings.TrimSpace(v))
+			}
+		}
+		if len(magic) == 0 {
+			continue // an extension handler, not a magic one
+		}
+		if head == nil {
+			f, err := os.Open(prog)
+			if err != nil {
+				return false
+			}
+			head = make([]byte, 128)
+			n, _ := io.ReadFull(f, head)
+			f.Close()
+			head = head[:n]
+		}
+		if off+len(magic) > len(head) {
+			continue
+		}
+		ok := true
+		for i := range magic {
+			m := byte(0xff)
+			if i < len(mask) {
+				m = mask[i]
+			}
+			if head[off+i]&m != magic[i]&m {
+				ok = false
+				break
+			}
+		}
+		if ok {
+			return true
+		}
+	}
+	return false
+}
+
+// elfMachines are the ELF machine numbers of the Go architectures lpm runs on.
+var elfMachines = map[string]uint16{"amd64": 62, "arm64": 183, "386": 3, "arm": 40, "riscv64": 243}
+
+// hostMachine is this machine's ELF machine number (a variable for the tests).
+var hostMachine = elfMachines[goruntime.GOARCH]
+
+// LookPath finds an emulator (a variable for the tests).
+var LookPath = exec.LookPath
+
+// elfMachine reads the machine field of an ELF file (0 if it is none).
+func elfMachine(path string) uint16 {
+	f, err := os.Open(path)
+	if err != nil {
+		return 0
+	}
+	defer f.Close()
+	var h [20]byte
+	if n, _ := io.ReadFull(f, h[:]); n < 20 || string(h[:4]) != "\x7fELF" {
+		return 0
+	}
+	if h[5] == 2 { // big-endian
+		return uint16(h[18])<<8 | uint16(h[19])
+	}
+	return uint16(h[18]) | uint16(h[19])<<8
+}
+
+// emulatorFor is how to run prog when it is built for another architecture
+// than this machine's (a store of another architecture, its source's arch =):
+// box64 for x86-64 programs (it uses the host's libraries where it can and
+// the store's x86-64 ones for the rest), else qemu-user with the store as
+// its root for libraries. ok is false for this machine's own programs, for
+// files that are not ELF and when no emulator is installed.
+func emulatorFor(prog, root string) (argv, env []string, ok bool) {
+	m := elfMachine(prog)
+	if m == 0 || m == hostMachine {
+		return nil, nil, false
+	}
+	libs := strings.Join(LibDirs(root), ":")
+	var bins []string
+	for _, d := range strings.Split(storePath, ":") {
+		bins = append(bins, filepath.Join(root, d))
+	}
+	// the kernel already runs such programs (binfmt_misc: box64 or qemu-user
+	// registered for them): start the program itself, telling either emulator
+	// where the store's libraries are
+	if binfmtHandles(prog) {
+		return []string{prog}, []string{"BOX64_LD_LIBRARY_PATH=" + libs, "BOX64_PATH=" + strings.Join(bins, ":"), "QEMU_LD_PREFIX=" + root}, true
+	}
+	if m == 62 {
+		if b, err := LookPath("box64"); err == nil {
+			return []string{b, prog}, []string{"BOX64_LD_LIBRARY_PATH=" + libs, "BOX64_PATH=" + strings.Join(bins, ":")}, true
+		}
+	}
+	qemu := map[uint16]string{62: "x86_64", 3: "i386", 183: "aarch64", 40: "arm", 243: "riscv64"}[m]
+	if qemu == "" {
+		return nil, nil, false
+	}
+	for _, name := range []string{"qemu-" + qemu + "-static", "qemu-" + qemu} {
+		if q, err := LookPath(name); err == nil {
+			return []string{q, "-L", root, prog}, []string{"QEMU_LD_PREFIX=" + root}, true
+		}
+	}
+	return nil, nil, false
 }
 
 // Which finds cmd in the store's PATH and returns the host path.
