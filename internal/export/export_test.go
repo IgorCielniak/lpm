@@ -149,3 +149,30 @@ func TestRewriteDesktopTerminal(t *testing.T) {
 		t.Errorf("without a terminal launcher (desktops honour Terminal=):\n%s", got)
 	}
 }
+
+// TestAbsoluteIcon: on Sailfish an exported entry names its icon by path
+// (the home screen does not look in the user's icon directory): the
+// scalable SVG first, else the biggest PNG; an icon lpm lacks stays a name.
+func TestAbsoluteIcon(t *testing.T) {
+	icons := t.TempDir()
+	for _, f := range []string{"hicolor/48x48/apps/a.png", "hicolor/256x256/apps/a.png", "hicolor/48x48/apps/b.png",
+		"hicolor/128x128/apps/b.png", "hicolor/scalable/apps/b.svg"} {
+		os.MkdirAll(filepath.Join(icons, filepath.Dir(f)), 0o755)
+		os.WriteFile(filepath.Join(icons, f), []byte("x"), 0o644)
+	}
+	dir := t.TempDir()
+	for name, want := range map[string]string{
+		"a":             filepath.Join(icons, "hicolor/256x256/apps/a.png"),
+		"b":             filepath.Join(icons, "hicolor/scalable/apps/b.svg"),
+		"c":             "c",
+		"/abs/icon.png": "/abs/icon.png",
+	} {
+		e := filepath.Join(dir, "e.desktop")
+		os.WriteFile(e, []byte("[Desktop Entry]\nName=x\nIcon="+name+"\nExec=x\n"), 0o644)
+		absoluteIcon(e, icons)
+		got, _ := os.ReadFile(e)
+		if !strings.Contains(string(got), "\nIcon="+want+"\n") {
+			t.Errorf("Icon=%s: got\n%s", name, got)
+		}
+	}
+}

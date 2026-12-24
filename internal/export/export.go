@@ -415,7 +415,55 @@ func Desktop(g *db.Global, p config.Paths, root, source, pkgName string, files [
 			}
 		}
 	}
+	if IconPaths() {
+		for _, d := range out {
+			absoluteIcon(d, p.Icons)
+		}
+	}
 	return out
+}
+
+// IconPaths reports whether exported entries need their icon as a file path:
+// Sailfish OS's home screen does not look up icon names in the user's icon
+// directory (its own entries use theme names, Android apps' entries absolute
+// paths), so lpm's icons there stayed blank.
+var IconPaths = func() bool { _, err := os.Stat("/etc/sailfish-release"); return err == nil }
+
+// absoluteIcon replaces Icon=NAME in an exported entry with the path of that
+// icon under icons (a scalable SVG first, launcher icons are large; else the
+// biggest PNG), when lpm has it; other entries are left alone.
+func absoluteIcon(entry, icons string) {
+	b, err := os.ReadFile(entry)
+	if err != nil {
+		return
+	}
+	lines := strings.Split(string(b), "\n")
+	changed := false
+	for i, line := range lines {
+		name, ok := strings.CutPrefix(line, "Icon=")
+		if !ok || name == "" || strings.Contains(name, "/") {
+			continue
+		}
+		best, bestSize := "", -1
+		if f := filepath.Join(icons, "hicolor", "scalable", "apps", name+".svg"); fileExists(f) {
+			best, bestSize = f, 1<<30
+		}
+		pngs, _ := filepath.Glob(filepath.Join(icons, "hicolor", "*x*", "apps", name+".png"))
+		for _, f := range pngs {
+			var w int
+			fmt.Sscanf(filepath.Base(filepath.Dir(filepath.Dir(f))), "%dx", &w)
+			if w > bestSize {
+				best, bestSize = f, w
+			}
+		}
+		if best != "" {
+			lines[i] = "Icon=" + best
+			changed = true
+		}
+	}
+	if changed {
+		os.WriteFile(entry, []byte(strings.Join(lines, "\n")), 0o644)
+	}
 }
 
 // TerminalLauncher is the terminal that runs Terminal=true entries on hosts
@@ -621,3 +669,5 @@ func EnsureHookRC(p config.Paths, lpm string) ([]string, error) {
 	}
 	return changed, nil
 }
+
+func fileExists(p string) bool { _, err := os.Stat(p); return err == nil }
