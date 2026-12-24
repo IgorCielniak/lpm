@@ -54,6 +54,23 @@ type SourceHost struct {
 	// Fetch puts the verified sources into srcDir (work is the build's
 	// scratch directory).
 	Fetch func(a *App, r *forge.Ref, work, srcDir string) error
+	// Prebuilt, when set, gives the spec as a ready-to-run program for this
+	// machine (a recipe with program = "NAME"), or nil: built from source.
+	Prebuilt func(a *App, r *forge.Ref) (*Prebuilt, error)
+}
+
+// Prebuilt is a spec whose source is a ready-to-run program: lpm install
+// puts it with the release binaries (programs) instead of building it.
+type Prebuilt struct {
+	Version     string
+	Command     string // the command it is exported as
+	Description string
+	Source      string // where the file comes from (shown)
+	Check       string // how it is verified (shown)
+	Asset       string // the file's name (recorded)
+	// Fetch puts the verified program into dir (as dir/Command when it is a
+	// bare binary, else the unpacked archive).
+	Fetch func(dir string) error
 }
 
 // NativeBuilder builds a spec natively on hosts it knows (lpm build --native

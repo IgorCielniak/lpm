@@ -24,6 +24,8 @@
 //	patches = ["local.patch", "/sources/unzip-6.0-consolidated_fixes-1.patch"]
 //	files   = ["config.mak"]
 //	installed = "/opt/dmenu (lpm opt)"      # where the running copy lives
+//	program = "claude"   # the source is a ready-to-run program: lpm install (as a user)
+//	                     # exports it as this command, with no build (lpm build still builds)
 //	notes   = """why the patches exist"""
 //
 //	[extra]   # more archives, unpacked next to the tree (../NAME from the steps)
@@ -100,7 +102,10 @@ type Recipe struct {
 	Extra           []Archive
 	// Arches: [arch], the source on other architectures (Name is lpm's
 	// architecture name); the release is the same, checked the same way
-	Arches    []Archive
+	Arches []Archive
+	// Program: the source is a ready-to-run program, exported as this command
+	// by lpm install (no build)
+	Program   string
 	Installed string
 	Notes     string
 }
@@ -168,7 +173,7 @@ func Parse(name, src string) (*Recipe, error) {
 	strs := map[string]*string{"version": &r.Version, "source": &r.Archive.URL, "sha256": &r.Archive.SHA256,
 		"cache": &r.Archive.Cache, "git": &r.Git, "commit": &r.Commit, "installed": &r.Installed, "notes": &r.Notes,
 		"upstream": &r.Upstream, "track": &r.Track, "upgrade": &r.Upgrade, "target": &r.Target, "follows": &r.Follows,
-		"checksums": &r.Checksums, "signature": &r.Signature, "signing_key": &r.SigningKey, "signing_key_url": &r.SigningKeyURL, "signature_policy": &r.SignaturePolicy, "verified": &r.Verified}
+		"checksums": &r.Checksums, "signature": &r.Signature, "signing_key": &r.SigningKey, "signing_key_url": &r.SigningKeyURL, "signature_policy": &r.SignaturePolicy, "verified": &r.Verified, "program": &r.Program}
 	lists := map[string]*[]string{"patches": &r.Patches, "files": &r.Files, "depends": &r.Depends}
 	for k, v := range tabs[""] {
 		if p, ok := strs[k]; ok {
@@ -235,6 +240,10 @@ func Parse(name, src string) (*Recipe, error) {
 		return nil, errors.New("git needs commit = the full 40-character hash")
 	case r.Git != "" && len(r.Arches) > 0:
 		return nil, errors.New("[arch] is for archive recipes")
+	case r.Program != "" && r.Git != "":
+		return nil, errors.New("program is for archive recipes (a prebuilt release)")
+	case r.Program != "" && !nameRE.MatchString(r.Program):
+		return nil, fmt.Errorf("program: %q is not a command name", r.Program)
 	case r.Git == "" && r.Archive.URL == "" && r.Archive.Cache == "":
 		return nil, errors.New("no source: give source (and sha256) or git and commit")
 	case r.Track != "" && r.Git == "":

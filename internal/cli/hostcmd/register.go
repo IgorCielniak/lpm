@@ -22,6 +22,9 @@ func init() {
 		Fetch: func(c *cli.App, r *forge.Ref, work, srcDir string) error {
 			return app{c}.recipeSources(r, work, srcDir)
 		},
+		Prebuilt: func(c *cli.App, r *forge.Ref) (*cli.Prebuilt, error) {
+			return app{c}.recipePrebuilt(r)
+		},
 	})
 	cli.RegisterSourceHost("gentoo", cli.SourceHost{
 		Describe: func(c *cli.App, r *forge.Ref) (string, error) {

@@ -3,6 +3,7 @@ package cli
 import (
 	"archive/tar"
 	"archive/zip"
+	"cmp"
 	"debug/elf"
 	"errors"
 	"fmt"
@@ -164,6 +165,15 @@ func cmdForge(a *App, specs []string) error {
 // available (and not --build), else a source build.
 func (a *App) InstallForge(r *forge.Ref) error {
 	if h, ok := sourceHosts[r.Host]; ok { // recipe:, gentoo:
+		if h.Prebuilt != nil && !a.Opts.Bool("build") && !a.Opts.Bool("native") {
+			p, err := h.Prebuilt(a, r)
+			if err != nil {
+				return err
+			}
+			if p != nil {
+				return a.installPrebuilt(r, p)
+			}
+		}
 		desc, err := h.Describe(a, r)
 		if err != nil {
 			return err
@@ -383,6 +393,60 @@ var hostMachine = map[string]elf.Machine{"amd64": elf.EM_X86_64, "arm64": elf.EM
 
 // findExecutables returns runnable ELF executables (command -> path) and
 // warnings about ones that cannot run on this host.
+// installPrebuilt installs a recipe's ready-to-run program (program = NAME)
+// as installProgram does a release binary: under programs, checked against
+// this machine, exported as its command.
+func (a *App) installPrebuilt(r *forge.Ref, p *Prebuilt) error {
+	key := r.Key()
+	if old := a.Global.Programs[key]; old != nil && old.Version == p.Version && !a.Opts.Bool("reinstall") {
+		ui.Info("%s %s is already installed", key, p.Version)
+		return nil
+	}
+	if !ui.Quiet {
+		fmt.Printf("%s %s %s\n", ui.Bold(key), ui.Green(p.Version), ui.Dim("(prebuilt program of the recipe)"))
+		if p.Description != "" {
+			fmt.Printf("  %s\n", p.Description)
+		}
+		fmt.Printf("  source  %s\n  check   %s\n  command %s\n", p.Source, p.Check, p.Command)
+	}
+	if a.dry() {
+		return nil
+	}
+	if !ui.Confirm("Install?") {
+		return &ExitError{Code: 1}
+	}
+	dir := a.programDir(r, p.Version)
+	os.RemoveAll(dir + ".tmp")
+	if err := p.Fetch(dir + ".tmp"); err != nil {
+		os.RemoveAll(dir + ".tmp")
+		return err
+	}
+	cmds, warn := findExecutables(dir+".tmp", p.Command)
+	for _, w := range warn {
+		ui.Warn("%s", w)
+	}
+	exe, ok := cmds[p.Command]
+	if !ok {
+		os.RemoveAll(dir + ".tmp")
+		return fmt.Errorf("%s: the recipe's source has no %s that runs on this machine", key, p.Command)
+	}
+	os.RemoveAll(dir)
+	if err := os.Rename(dir+".tmp", dir); err != nil {
+		return err
+	}
+	cmds = map[string]string{p.Command: filepath.Join(dir, strings.TrimPrefix(exe, dir+".tmp"))}
+	if old := a.Global.Programs[key]; old != nil && old.Dir != dir {
+		export.RemoveShims(a.Global, a.Cfg.Paths, "program", key)
+		os.RemoveAll(old.Dir)
+	}
+	a.noteProgram(key, a.Global.Programs[key], p.Version)
+	a.Global.Programs[key] = &db.Program{Key: key, Version: p.Version, Dir: dir, Commands: cmds, Asset: p.Asset, Installed: time.Now()}
+	res := export.ProgramShims(a.Global, a.Cfg.Paths, a.Cfg.Settings.ExportMode, key, cmds, a.Opts.Bool("force-export"))
+	a.reportExport(res, key)
+	ui.Info("installed %s %s → %s", key, p.Version, dir)
+	return a.saveGlobal()
+}
+
 func findExecutables(dir, repo string) (map[string]string, []string) {
 	cmds := map[string]string{}
 	var warns []string
@@ -852,6 +916,25 @@ func (a *App) upgradePrograms() {
 		}
 		r, ok := forge.Parse(k)
 		if !ok {
+			continue
+		}
+		if h, ok := sourceHosts[r.Host]; ok { // a recipe's program: the recipe's version
+			if h.Prebuilt == nil {
+				continue
+			}
+			p, err := h.Prebuilt(a, r)
+			if err != nil || p == nil {
+				ui.Warn("%s: %v", k, cmp.Or(err, errors.New("the recipe no longer names a program (lpm remove it, or lpm build it)")))
+				continue
+			}
+			if p.Version == pr.Version {
+				ui.Info("%s: up to date (%s)", k, pr.Version)
+				continue
+			}
+			fmt.Printf("%-30s %s → %s\n", k, ui.Dim(pr.Version), ui.Green(p.Version))
+			if err := a.installPrebuilt(r, p); err != nil {
+				ui.Error("%s: %v", k, err)
+			}
 			continue
 		}
 		rel, err := c.LatestRelease(a.Ctx, r, "")

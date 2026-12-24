@@ -1,10 +1,12 @@
 package hostcmd
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -75,6 +77,9 @@ func init() {
 			"after it; harfbuzz-gir follows harfbuzz), and\n" +
 			"an [extra] table: NAME = [url,\n" +
 			"sha256, cache], unpacked next to the source tree (../NAME from the build steps), and\n" +
+			"program = NAME (the source is a ready-to-run program: lpm install recipe:NAME as a\n" +
+			"user puts it with the release binaries and exports it as NAME, no build; lpm upgrade\n" +
+			"follows the recipe's version), and\n" +
 			"an [arch] table: ARCH = [url, sha256, cache] (lpm's names: x86_64, aarch64, armv7, …),\n" +
 			"the source on that architecture instead of source/sha256/cache (prebuilt releases);\n" +
 			"lpm recipes bump moves and checks every one of them with the release.\n\n" +
@@ -208,6 +213,36 @@ func (a app) recipeArchive(arc recipe.Archive) (string, error) {
 		return "", err
 	}
 	return dest, nil
+}
+
+// recipePrebuilt is a recipe whose source is a ready-to-run program
+// (program = NAME) for lpm install, or nil.
+func (a app) recipePrebuilt(r *forge.Ref) (*cli.Prebuilt, error) {
+	rec, err := a.loadRecipe(r)
+	if err != nil || rec.Program == "" {
+		return nil, err
+	}
+	src := rec.HostArchive()
+	check := "sha256 " + src.SHA256 + " pinned in the recipe"
+	if rec.Verified != "" {
+		check += "; that release: " + rec.Verified
+	}
+	from := cmp.Or(src.URL, src.Cache)
+	return &cli.Prebuilt{Version: rec.Version, Command: rec.Program, Source: from, Check: check, Asset: path.Base(from),
+		Description: strings.TrimSpace(strings.SplitN(rec.Notes, "\n", 2)[0]),
+		Fetch: func(dir string) error {
+			file, err := a.recipeArchive(src)
+			if err != nil {
+				return err
+			}
+			if err := cli.UnpackAsset(file, filepath.Base(file), dir, rec.Program); err != nil {
+				return err
+			}
+			if src.Cache == "" {
+				os.Remove(file) // a download into lpm's cache: the program is the copy kept
+			}
+			return nil
+		}}, nil
 }
 
 func (a app) loadRecipe(r *forge.Ref) (*recipe.Recipe, error) {
