@@ -118,6 +118,12 @@ func (a app) bumpTargets(rec *recipe.Recipe, next string) (newURL, dest string) 
 	rel, _ := rec.SourceVersion()
 	newURL = recipe.SwapVersion(rec.Archive.URL, rel, next)
 	dest = rec.Archive.Cache
+	// a recipe from another machine (the laptop's, on the phone) names that
+	// machine's source directory (/sources): where it cannot be written, the
+	// download goes to lpm's cache instead
+	if dest != "" && !dirWritable(filepath.Dir(dest)) {
+		dest = ""
+	}
 	if dest != "" {
 		base := filepath.Base(dest)
 		nb := strings.ReplaceAll(base, rel, next)
@@ -204,6 +210,11 @@ func (a app) applyBump(rec *recipe.Recipe, next string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	// this machine builds from its own [arch] entry: the default source, saved in
+	// lpm's cache only to be checked, is not kept (only its hash is)
+	if rec.HostArchive().URL != rec.Archive.URL && strings.HasPrefix(dest, a.Cfg.Paths.Cache+string(filepath.Separator)) {
+		os.Remove(dest)
+	}
 	var extras []recipe.Archive
 	for _, x := range moving {
 		xu := recipe.SwapVersion(x.URL, rel, next)
@@ -262,6 +273,20 @@ func (a app) applyBump(rec *recipe.Recipe, next string) (string, error) {
 	}
 	ui.Info("%s: recipe now builds %s (%s; the old recipe is recipe.toml.prev)", rec.Name, next+local, how)
 	return how, nil
+}
+
+// dirWritable reports whether files can be created in dir (made if missing).
+func dirWritable(dir string) bool {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return false
+	}
+	f, err := os.CreateTemp(dir, ".lpm-write-test-*")
+	if err != nil {
+		return false
+	}
+	f.Close()
+	os.Remove(f.Name())
+	return true
 }
 
 // lfsSourcesDir is where an LFS system keeps the sources it was built

@@ -4,6 +4,9 @@ import (
 	"crypto/sha256"
 	"crypto/sha512"
 	"encoding/hex"
+	"github.com/IgorCielniak/lpm/internal/cli"
+	"github.com/IgorCielniak/lpm/internal/config"
+	"github.com/IgorCielniak/lpm/internal/recipe"
 	"os"
 	"path/filepath"
 	"strings"
@@ -55,5 +58,25 @@ func TestCheckJSONListed(t *testing.T) {
 	}
 	if _, err := checkJSONListed([]byte(`{"checksum": "`), f); err == nil {
 		t.Error("broken JSON verified it")
+	}
+}
+
+// TestBumpTargetsUnwritableCache: a recipe from another machine names that
+// machine's source directory (/sources on the laptop): where it cannot be
+// written (the phone), the new release is saved in lpm's cache instead.
+func TestBumpTargetsUnwritableCache(t *testing.T) {
+	cache := t.TempDir()
+	a := app{&cli.App{Cfg: &config.Config{Paths: config.Paths{Cache: cache}}}}
+	ok := t.TempDir()
+	for _, c := range []struct{ cache, want string }{
+		{filepath.Join(ok, "claude-code-2.1.357-linux-x64"), filepath.Join(ok, "claude-code-2.1.358-linux-x64")},
+		{"/proc/lpm-test-unwritable/claude-code-2.1.357-linux-x64", filepath.Join(cache, "recipes", "claude-code", "claude")},
+	} {
+		rec := &recipe.Recipe{Name: "claude-code", Version: "2.1.357-2",
+			Archive: recipe.Archive{URL: "https://x/claude-code-releases/2.1.357/linux-x64/claude", Cache: c.cache}}
+		url, dest := a.bumpTargets(rec, "2.1.358")
+		if url != "https://x/claude-code-releases/2.1.358/linux-x64/claude" || dest != c.want {
+			t.Errorf("cache %s: %s %s, want %s", c.cache, url, dest, c.want)
+		}
 	}
 }
