@@ -148,7 +148,7 @@ func Command(kind Kind, s Spec) (*exec.Cmd, error) {
 	if dir == "" {
 		dir, _ = os.Getwd()
 	}
-	env := baseEnv(s)
+	env := baseEnv(s, kind)
 	var argv []string
 	switch kind {
 	case Bwrap:
@@ -179,13 +179,28 @@ func pick(f, def *os.File) *os.File {
 	return def
 }
 
-func baseEnv(s Spec) []string {
+// baseEnv is the program's environment. In a sandbox (bwrap, proot) the store
+// is the whole system, so only an allowlist of the caller's variables passes
+// in. The direct and host runtimes do not isolate anything: the program runs
+// on the host like any other, so it gets the caller's whole environment
+// (HISTFILE, GIT_*, a tool's own settings ...), except the dynamic loader's
+// variables, which would load host libraries into a store program. An isolated
+// run (maintainer scripts) always gets the minimal one.
+func baseEnv(s Spec, kind Kind) []string {
 	keep := []string{"HOME", "USER", "LOGNAME", "TERM", "LANG", "LC_ALL", "LC_CTYPE", "LANGUAGE", "DISPLAY",
 		"WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "XDG_SESSION_TYPE", "XDG_CURRENT_DESKTOP", "DBUS_SESSION_BUS_ADDRESS",
 		"PULSE_SERVER", "XAUTHORITY", "COLORTERM", "TZ", "EDITOR", "VISUAL", "PAGER", "SSH_AUTH_SOCK", "NO_COLOR",
 		"http_proxy", "https_proxy", "no_proxy", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY"}
 	var env []string
-	if !s.Isolate {
+	if !s.Isolate && (kind == Direct || kind == Host) {
+		for _, kv := range os.Environ() {
+			k, _, _ := strings.Cut(kv, "=")
+			if k == "PATH" || k == "LPM_STORE" || strings.HasPrefix(k, "LD_") {
+				continue
+			}
+			env = append(env, kv)
+		}
+	} else if !s.Isolate {
 		for _, k := range keep {
 			if v, ok := os.LookupEnv(k); ok {
 				env = append(env, k+"="+v)
