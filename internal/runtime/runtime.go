@@ -4,6 +4,7 @@ package runtime
 
 import (
 	"bufio"
+	"debug/elf"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -649,7 +650,74 @@ func LibDirs(root string) []string {
 		"/lib/arm-linux-gnueabihf", "/usr/lib/arm-linux-gnueabihf", "/lib/i386-linux-gnu", "/usr/lib/i386-linux-gnu"} {
 		add(d)
 	}
-	return dirs
+	return append(dirs, runpathDirs(root, dirs)...)
+}
+
+// runpathDirs are the store directories that the store's libraries name in
+// their own search path (DT_RUNPATH/DT_RPATH: Alpine's libpulse looks in
+// /usr/lib/pulseaudio). Through the store's loader on the host those paths
+// would be the host's, so they are added inside the store. The scan is cached
+// in the store (.lpm-runpaths), keyed by the library directories' times.
+func runpathDirs(root string, libDirs []string) []string {
+	var key strings.Builder
+	for _, d := range libDirs {
+		if fi, err := os.Stat(d); err == nil {
+			fmt.Fprintf(&key, "%s %d\n", d, fi.ModTime().UnixNano())
+		}
+	}
+	cache := filepath.Join(root, ".lpm-runpaths")
+	if b, err := os.ReadFile(cache); err == nil {
+		if head, rest, ok := strings.Cut(string(b), "--\n"); ok && head == key.String() {
+			return strings.Fields(rest)
+		}
+	}
+	seen := map[string]bool{}
+	for _, d := range libDirs {
+		seen[d] = true
+	}
+	var out []string
+	for _, d := range libDirs {
+		ents, _ := os.ReadDir(d)
+		for _, e := range ents {
+			if !strings.Contains(e.Name(), ".so") || e.IsDir() {
+				continue
+			}
+			f, err := elf.Open(filepath.Join(d, e.Name()))
+			if err != nil {
+				continue
+			}
+			var paths []string
+			for _, tag := range []elf.DynTag{elf.DT_RUNPATH, elf.DT_RPATH} {
+				if v, err := f.DynString(tag); err == nil {
+					for _, x := range v {
+						paths = append(paths, strings.Split(x, ":")...)
+					}
+				}
+			}
+			f.Close()
+			for _, rp := range paths {
+				var dir string
+				switch {
+				case strings.HasPrefix(rp, "$ORIGIN") || strings.HasPrefix(rp, "${ORIGIN}"):
+					dir = filepath.Join(d, strings.TrimPrefix(strings.TrimPrefix(rp, "${ORIGIN}"), "$ORIGIN"))
+				case strings.HasPrefix(rp, "/"):
+					p, err := archive.ResolveAll(root, strings.TrimPrefix(rp, "/"))
+					if err != nil {
+						continue
+					}
+					dir = p
+				default:
+					continue
+				}
+				if !seen[dir] && exists(dir) {
+					seen[dir] = true
+					out = append(out, dir)
+				}
+			}
+		}
+	}
+	os.WriteFile(cache, []byte(key.String()+"--\n"+strings.Join(out, "\n")+"\n"), 0o644) // a read-only store: just not cached
+	return out
 }
 
 // Run executes spec and returns the exit code.

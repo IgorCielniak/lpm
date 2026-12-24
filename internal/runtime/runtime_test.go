@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -174,4 +175,46 @@ func slicesHas(s []string, v string) bool {
 		}
 	}
 	return false
+}
+
+// TestRunpathDirs: a store library's own search path (RUNPATH /usr/lib/sub,
+// as Alpine's libpulse has /usr/lib/pulseaudio) is a directory inside the
+// store in the direct runtime's library path; the scan is cached and redone
+// when the library directories change.
+func TestRunpathDirs(t *testing.T) {
+	cc, err := exec.LookPath("cc")
+	if err != nil {
+		t.Skip("needs cc")
+	}
+	root := t.TempDir()
+	lib := filepath.Join(root, "usr", "lib")
+	os.MkdirAll(filepath.Join(lib, "sub"), 0o755)
+	src := filepath.Join(t.TempDir(), "a.c")
+	os.WriteFile(src, []byte("int a(void){return 1;}\n"), 0o644)
+	if out, err := exec.Command(cc, "-shared", "-fPIC", "-o", filepath.Join(lib, "liba.so.1"), src, "-Wl,--enable-new-dtags,-rpath,/usr/lib/sub").CombinedOutput(); err != nil {
+		t.Skipf("cc: %v %s", err, out)
+	}
+	want := filepath.Join(root, "usr", "lib", "sub")
+	has := func(dirs []string) bool {
+		for _, d := range dirs {
+			if d == want {
+				return true
+			}
+		}
+		return false
+	}
+	if dirs := LibDirs(root); !has(dirs) {
+		t.Fatalf("RUNPATH directory missing: %v", dirs)
+	}
+	if _, err := os.Stat(filepath.Join(root, ".lpm-runpaths")); err != nil {
+		t.Errorf("no cache: %v", err)
+	}
+	if dirs := LibDirs(root); !has(dirs) {
+		t.Errorf("from the cache: %v", dirs)
+	}
+	// the library goes away: the directory times change and the scan is redone
+	os.Remove(filepath.Join(lib, "liba.so.1"))
+	if dirs := LibDirs(root); has(dirs) {
+		t.Errorf("stale cache after the library was removed: %v", dirs)
+	}
 }
