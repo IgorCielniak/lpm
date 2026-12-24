@@ -42,8 +42,13 @@ type Spec struct {
 	Stdin   *os.File
 	Stdout  *os.File
 	Stderr  *os.File
-	Exec    bool          // replace current process (syscall.Exec) when possible
-	Timeout time.Duration // kill the program after this long (0 = no limit)
+	Exec    bool // replace current process (syscall.Exec) when possible
+	// Emulator: how a program of another architecture runs (the source's
+	// emulator =): "qemu" (qemu-user: complete, the store's own libraries),
+	// "box64" (faster: the host's libraries where it can), "" or "auto" (qemu
+	// when installed, else box64 / the kernel's binfmt_misc handler)
+	Emulator string
+	Timeout  time.Duration // kill the program after this long (0 = no limit)
 }
 
 var (
@@ -387,7 +392,7 @@ func directCmd(s Spec, env []string, dir string) (*exec.Cmd, error) {
 	interp, err := ElfInterp(prog)
 	var argv []string
 	var emuEnv []string
-	if emu, extra, ok := emulatorFor(prog, s.Root); ok {
+	if emu, extra, ok := emulatorFor(prog, s.Root, s.Emulator); ok {
 		// a program of another architecture (an x86-64 store on an arm64 phone):
 		// its emulator loads it with the store's libraries
 		argv, emuEnv = emu, extra
@@ -522,10 +527,24 @@ func elfMachine(path string) uint16 {
 // the store's x86-64 ones for the rest), else qemu-user with the store as
 // its root for libraries. ok is false for this machine's own programs, for
 // files that are not ELF and when no emulator is installed.
-func emulatorFor(prog, root string) (argv, env []string, ok bool) {
+func emulatorFor(prog, root, choice string) (argv, env []string, ok bool) {
 	m := elfMachine(prog)
 	if m == 0 || m == hostMachine {
 		return nil, nil, false
+	}
+	qemu := map[uint16]string{62: "x86_64", 3: "i386", 183: "aarch64", 40: "arm", 243: "riscv64"}[m]
+	// qemu-user runs the whole program in the store's userland (its glibc, libm
+	// …), so it runs whatever the store installs; it is the default when present
+	if choice != "box64" && qemu != "" {
+		for _, name := range []string{"qemu-" + qemu + "-static", "qemu-" + qemu} {
+			if q, err := LookPath(name); err == nil {
+				preloadGuard(root)
+				return []string{q, "-L", root, prog}, []string{"QEMU_LD_PREFIX=" + root}, true
+			}
+		}
+		if choice == "qemu" {
+			return nil, nil, false
+		}
 	}
 	libs := strings.Join(LibDirs(root), ":")
 	var bins []string
@@ -543,16 +562,19 @@ func emulatorFor(prog, root string) (argv, env []string, ok bool) {
 			return []string{b, prog}, []string{"BOX64_LD_LIBRARY_PATH=" + libs, "BOX64_PATH=" + strings.Join(bins, ":")}, true
 		}
 	}
-	qemu := map[uint16]string{62: "x86_64", 3: "i386", 183: "aarch64", 40: "arm", 243: "riscv64"}[m]
-	if qemu == "" {
-		return nil, nil, false
-	}
-	for _, name := range []string{"qemu-" + qemu + "-static", "qemu-" + qemu} {
-		if q, err := LookPath(name); err == nil {
-			return []string{q, "-L", root, prog}, []string{"QEMU_LD_PREFIX=" + root}, true
-		}
-	}
 	return nil, nil, false
+}
+
+// preloadGuard gives a store of another architecture an empty
+// etc/ld.so.preload: its loader, under qemu-user, would otherwise read the
+// host's (Sailfish preloads ARM libraries there) and complain about each.
+func preloadGuard(root string) {
+	p := filepath.Join(root, "etc", "ld.so.preload")
+	if _, err := os.Lstat(p); err == nil {
+		return
+	}
+	os.MkdirAll(filepath.Dir(p), 0o755)
+	os.WriteFile(p, nil, 0o644)
 }
 
 // Which finds cmd in the store's PATH and returns the host path.

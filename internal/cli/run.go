@@ -54,7 +54,7 @@ func (a *App) execIn(s *config.Source, argv []string, asRoot bool) error {
 			return err
 		}
 	}
-	spec := runtime.Spec{Root: root, Argv: argv, AsRoot: asRoot, Termux: a.Cfg.Paths.Termux, Exec: true}
+	spec := runtime.Spec{Root: root, Argv: argv, AsRoot: asRoot, Termux: a.Cfg.Paths.Termux, Exec: true, Emulator: s.Emulator}
 	code, err := runtime.Run(kind, spec)
 	if err != nil {
 		return err

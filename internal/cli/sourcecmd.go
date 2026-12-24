@@ -36,7 +36,7 @@ func init() {
                                        (then only the configuration is removed)
   lpm source enable|disable <name>
   lpm source priority <name> [N]       show or set the priority (higher wins)
-  lpm source set <name> key=value...   url, mirrors, suite, components, arch, flavor,
+  lpm source set <name> key=value...   url, mirrors, suite, components, arch, flavor, emulator,
                                        priority, runtime, verify, metalink, keys
   lpm source list                      same as lpm sources
 
@@ -200,6 +200,8 @@ func sourceLiteral(k, v string) (string, error) {
 		return config.LookupSetting("offline").Literal(v) // any bool
 	case "runtime":
 		return oneOf(k, v, "auto", "bwrap", "proot", "direct", "host")
+	case "emulator":
+		return oneOf(k, v, "auto", "qemu", "box64")
 	case "verify":
 		return oneOf(k, v, "strict", "hash", "none")
 	}

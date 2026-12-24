@@ -26,6 +26,7 @@ type Source struct {
 	Priority   int      // higher wins when a package exists in several sources
 	Enabled    bool
 	Runtime    string   // auto | bwrap | proot | direct | host
+	Emulator   string   // programs of another architecture (arch =): auto | qemu | box64
 	Verify     string   // strict | hash | none
 	Hosts      []string // linux, android — where installs make sense
 	Keys       []string // extra OpenPGP key files trusted for this source
@@ -168,6 +169,7 @@ func (c *Config) parse(src string) error {
 		getInt(t, "priority", &s.Priority)
 		getBool(t, "enabled", &s.Enabled)
 		getStr(t, "runtime", &s.Runtime)
+		getStr(t, "emulator", &s.Emulator)
 		getStr(t, "verify", &s.Verify)
 		s.Components = getList(t, "components")
 		s.Mirrors = getList(t, "mirrors")
@@ -261,6 +263,9 @@ func writeSource(b *strings.Builder, s *Source) {
 	fmt.Fprintf(b, "priority = %d\n", s.Priority)
 	fmt.Fprintf(b, "enabled = %v\n", s.Enabled)
 	fmt.Fprintf(b, "runtime = %s\n", tomlString(s.Runtime))
+	if s.Emulator != "" {
+		fmt.Fprintf(b, "emulator = %s\n", tomlString(s.Emulator))
+	}
 	fmt.Fprintf(b, "verify = %s\n", tomlString(s.Verify))
 }
 
