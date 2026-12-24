@@ -59,6 +59,11 @@ func pathsFor(name string) Paths {
 	if os.Geteuid() == 0 && os.Getenv("LPM_USER_MODE") == "" {
 		return rootPaths(name)
 	}
+	// a command root's lpm exported (/usr/local/bin) run by another user: its
+	// package is in the system's stores, not the user's
+	if os.Getenv("LPM_SYSTEM") == "1" {
+		return rootPaths(name)
+	}
 	return Paths{
 		Config: xdg("XDG_CONFIG_HOME", filepath.Join(home, ".config"), name),
 		Data:   xdg("XDG_DATA_HOME", filepath.Join(home, ".local/share"), name),

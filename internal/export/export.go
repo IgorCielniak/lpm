@@ -204,8 +204,13 @@ func writeArtifact(p config.Paths, s *db.Shim) error {
 		script = fmt.Sprintf("#!/bin/sh\n%s source=%s package=%s\nexec %s \"$@\"\n", shimMarker, s.Source, s.Package, shq(s.Path))
 	} else {
 		// fall back to lpm on PATH if the binary moved since the shim was written
-		script = fmt.Sprintf("#!/bin/sh\n%s source=%s package=%s\nl=%s\n[ -x \"$l\" ] || l=$(command -v lpm) || { echo \"lpm: cannot find the lpm binary (run lpm doctor --fix)\" >&2; exit 127; }\nexec \"$l\" __exec %s %s \"$@\"\n",
-			shimMarker, s.Source, s.Package, shq(Exe()), shq(s.Source), shq(s.Target))
+		// root's exports run for every user: they name the system's stores
+		system := ""
+		if p.Root {
+			system = "LPM_SYSTEM=1 "
+		}
+		script = fmt.Sprintf("#!/bin/sh\n%s source=%s package=%s\nl=%s\n[ -x \"$l\" ] || l=$(command -v lpm) || { echo \"lpm: cannot find the lpm binary (run lpm doctor --fix)\" >&2; exit 127; }\n%sexec \"$l\" __exec %s %s \"$@\"\n",
+			shimMarker, s.Source, s.Package, shq(Exe()), system, shq(s.Source), shq(s.Target))
 	}
 	if err := os.WriteFile(path+".tmp", []byte(script), 0o755); err != nil {
 		return err

@@ -176,3 +176,19 @@ func TestAbsoluteIcon(t *testing.T) {
 		}
 	}
 }
+
+// TestSystemShim: a command root's lpm exports runs for every user, so its
+// shim names the system's stores (LPM_SYSTEM=1); a user's shims do not.
+func TestSystemShim(t *testing.T) {
+	for _, root := range []bool{true, false} {
+		bin := t.TempDir()
+		s := &db.Shim{Name: "box64", Source: "debian", Package: "box64", Target: "box64"}
+		if err := writeArtifact(config.Paths{Bin: bin, Root: root}, s); err != nil {
+			t.Fatal(err)
+		}
+		b, _ := os.ReadFile(filepath.Join(bin, "box64"))
+		if has := strings.Contains(string(b), "LPM_SYSTEM=1 exec "); has != root {
+			t.Errorf("root=%v: shim\n%s", root, b)
+		}
+	}
+}
