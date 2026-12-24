@@ -26,6 +26,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/IgorCielniak/lpm/internal/arch"
 	"github.com/IgorCielniak/lpm/internal/fetch"
 	"github.com/IgorCielniak/lpm/internal/recipe"
 	"github.com/IgorCielniak/lpm/internal/ui"
@@ -84,6 +85,9 @@ func (a app) recipeBump(args []string) error {
 	}
 	newURL, dest := a.bumpTargets(rec, next)
 	fmt.Printf("%s %s → %s\n  source  %s\n  saved   %s\n", ui.Bold(rec.Name), rec.Version, ui.Green(next), newURL, dest)
+	for _, x := range rec.Arches {
+		fmt.Printf("  %-7s %s (checked the same way)\n", x.Name, recipe.SwapVersion(x.URL, rel, next))
+	}
 	switch {
 	case rec.GentooAtom() != "":
 		fmt.Printf("  check   SHA512 and size in Gentoo's Manifest for %s\n", rec.GentooAtom())
@@ -147,6 +151,12 @@ func (a app) applyBump(rec *recipe.Recipe, next string) (string, error) {
 			return "", fmt.Errorf("%s: the extra archive %s has the version in its URL too (a release of several archives): give it its checksums as a 4th element ([url, sha256, cache, \"gentoo:…\"]) to move them together, or move them by hand", rec.Name, x.Name)
 		}
 		moving = append(moving, x)
+	}
+	// the sources of other architectures are the same release
+	for _, x := range rec.Arches {
+		if !strings.Contains(x.URL, rel) {
+			return "", fmt.Errorf("%s: the source for %s (arch.%s) does not contain the version %s", rec.Name, x.Name, x.Name, rel)
+		}
 	}
 	newURL, dest := a.bumpTargets(rec, next)
 	if err := checkWritable(filepath.Join(rec.Dir, "recipe.toml")); err != nil {
@@ -214,7 +224,40 @@ func (a app) applyBump(rec *recipe.Recipe, next string) (string, error) {
 		extras = append(extras, recipe.Archive{Name: x.Name, URL: xu, SHA256: xs, Cache: xd, Checksums: x.Checksums})
 		how += "; " + x.Name + ": " + xhow
 	}
-	if err := rec.SetReleaseExtras(next+local, newURL, sum, dest, how+" ("+time.Now().Format("2006-01-02")+")", extras); err != nil {
+	var arches []recipe.Archive
+	for _, x := range rec.Arches {
+		xu := recipe.SwapVersion(x.URL, rel, next)
+		xd := filepath.Join(a.Cfg.Paths.Cache, "recipes", rec.Name, x.Name, path.Base(xu))
+		if x.Cache != "" {
+			xd = filepath.Join(filepath.Dir(x.Cache), recipe.SwapVersion(filepath.Base(x.Cache), rel, next))
+		}
+		if err := os.MkdirAll(filepath.Dir(xd), 0o755); err != nil {
+			drop()
+			return "", err
+		}
+		if err := get(xu, xd); err != nil {
+			drop()
+			return "", fmt.Errorf("%s (arch.%s): %w", rec.Name, x.Name, err)
+		}
+		xhow, err := a.verifyRelease(rec, next, xu, xd)
+		if err != nil {
+			drop()
+			return "", fmt.Errorf("%s %s for %s: %w (nothing changed; %s)", rec.Name, next, x.Name, err, dropped(fetched))
+		}
+		xs, err := fileHash(xd, sha256.New())
+		if err != nil {
+			return "", err
+		}
+		na := recipe.Archive{Name: x.Name, URL: xu, SHA256: xs}
+		if x.Cache != "" {
+			na.Cache = xd
+		} else if x.Name != string(arch.Host()) {
+			os.Remove(xd) // only its hash is kept: the machine of that architecture downloads it
+		}
+		arches = append(arches, na)
+		how += "; " + x.Name + ": " + xhow
+	}
+	if err := rec.SetReleaseAll(next+local, newURL, sum, dest, how+" ("+time.Now().Format("2006-01-02")+")", extras, arches); err != nil {
 		return "", err
 	}
 	ui.Info("%s: recipe now builds %s (%s; the old recipe is recipe.toml.prev)", rec.Name, next+local, how)

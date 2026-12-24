@@ -28,6 +28,10 @@
 //
 //	[extra]   # more archives, unpacked next to the tree (../NAME from the steps)
 //	spirv-headers = ["https://…/cb42dec.tar.gz", "sha256 hex", "/sources/spirv-headers.tar.gz"]
+//
+//	[arch]    # the source on other architectures (prebuilt releases): replaces
+//	          # source, sha256 and cache there; lpm's names (x86_64, aarch64, armv7, …)
+//	aarch64 = ["https://…/2.1.357/linux-arm64/claude", "sha256 hex"]  # [url, sha256] or [url, sha256, cache]
 package recipe
 
 import (
@@ -44,6 +48,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/IgorCielniak/lpm/internal/arch"
 	"github.com/IgorCielniak/lpm/internal/config"
 )
 
@@ -93,15 +98,21 @@ type Recipe struct {
 	Depends         []string // recipes built before this one by lpm upgrade --builds
 	Verified        string   // how the release was checked when lpm recipes bump moved the recipe to it
 	Extra           []Archive
-	Installed       string
-	Notes           string
+	// Arches: [arch], the source on other architectures (Name is lpm's
+	// architecture name); the release is the same, checked the same way
+	Arches    []Archive
+	Installed string
+	Notes     string
 }
 
 var (
-	nameRE   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]*$`)
-	sha256RE = regexp.MustCompile(`^[0-9a-f]{64}$`)
-	commitRE = regexp.MustCompile(`^[0-9a-f]{40}$`)
-	branchRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]*$`)
+	nameRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]*$`)
+	// the [arch] table's header, and any table header
+	archTableRE = regexp.MustCompile(`(?m)^\[arch\][ \t]*(#.*)?$`)
+	tableRE     = regexp.MustCompile(`(?m)^\[`)
+	sha256RE    = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	commitRE    = regexp.MustCompile(`^[0-9a-f]{40}$`)
+	branchRE    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]*$`)
 	// a Gentoo package: checksums = "gentoo:CATEGORY/PACKAGE"
 	gentooAtomRE = regexp.MustCompile(`^gentoo:[A-Za-z0-9][A-Za-z0-9+_.-]*/[A-Za-z0-9][A-Za-z0-9+_.-]*$`)
 	// checksums = "fedora:PACKAGE" (Fedora's dist-git sources) or "blfs:ID" (the BLFS book's MD5)
@@ -150,7 +161,7 @@ func Parse(name, src string) (*Recipe, error) {
 	}
 	r := &Recipe{Name: name}
 	for t := range tabs {
-		if t != "" && t != "extra" {
+		if t != "" && t != "extra" && t != "arch" {
 			return nil, fmt.Errorf("unknown table [%s]", t)
 		}
 	}
@@ -196,6 +207,24 @@ func Parse(name, src string) (*Recipe, error) {
 		r.Extra = append(r.Extra, a)
 	}
 	sort.Slice(r.Extra, func(i, j int) bool { return r.Extra[i].Name < r.Extra[j].Name })
+	for k, v := range tabs["arch"] {
+		l, err := strList(v)
+		if err != nil || len(l) < 2 || len(l) > 3 {
+			return nil, fmt.Errorf("arch.%s: want [url, sha256] or [url, sha256, cache]", k)
+		}
+		if a := arch.Parse(k); a == arch.Unknown || string(a) != k {
+			return nil, fmt.Errorf("arch.%s: not an architecture name of lpm (x86_64, aarch64, armv7, armv6, i686, riscv64)", k)
+		}
+		a := Archive{Name: k, URL: l[0], SHA256: l[1]}
+		if len(l) == 3 {
+			a.Cache = l[2]
+		}
+		if a.URL == "" && a.Cache == "" {
+			return nil, fmt.Errorf("arch.%s: no source", k)
+		}
+		r.Arches = append(r.Arches, a)
+	}
+	sort.Slice(r.Arches, func(i, j int) bool { return r.Arches[i].Name < r.Arches[j].Name })
 	r.Archive.Name = name
 	switch {
 	case r.Version == "":
@@ -204,6 +233,8 @@ func Parse(name, src string) (*Recipe, error) {
 		return nil, errors.New("both git and an archive (source/cache)")
 	case r.Git != "" && !commitRE.MatchString(r.Commit):
 		return nil, errors.New("git needs commit = the full 40-character hash")
+	case r.Git != "" && len(r.Arches) > 0:
+		return nil, errors.New("[arch] is for archive recipes")
 	case r.Git == "" && r.Archive.URL == "" && r.Archive.Cache == "":
 		return nil, errors.New("no source: give source (and sha256) or git and commit")
 	case r.Track != "" && r.Git == "":
@@ -249,6 +280,10 @@ func Parse(name, src string) (*Recipe, error) {
 	archives := r.Extra
 	if r.Git == "" {
 		archives = append([]Archive{r.Archive}, r.Extra...)
+	}
+	for _, a := range r.Arches {
+		a.Name = "arch." + a.Name
+		archives = append(archives, a)
 	}
 	for _, a := range archives {
 		if !sha256RE.MatchString(a.SHA256) {
@@ -337,6 +372,10 @@ func (r *Recipe) Check() []string {
 	if r.Git == "" {
 		archives = append([]Archive{r.Archive}, r.Extra...)
 	}
+	for _, a := range r.Arches {
+		a.Name = "arch." + a.Name
+		archives = append(archives, a)
+	}
 	for _, a := range archives {
 		if a.Cache == "" {
 			if a.URL == "" && r.Git == "" {
@@ -356,6 +395,20 @@ func (r *Recipe) Check() []string {
 	}
 	return probs
 }
+
+// ForArch is the source archive on architecture a (lpm's name): its [arch]
+// entry, else source, sha256 and cache.
+func (r *Recipe) ForArch(a string) Archive {
+	for _, x := range r.Arches {
+		if x.Name == a {
+			return Archive{Name: r.Archive.Name, URL: x.URL, SHA256: x.SHA256, Cache: x.Cache}
+		}
+	}
+	return r.Archive
+}
+
+// HostArchive is the source archive on this machine (ForArch of its architecture).
+func (r *Recipe) HostArchive() Archive { return r.ForArch(string(arch.Host())) }
 
 // VerifySHA256 checks a file's hash.
 func VerifySHA256(path, want string) error {
@@ -565,6 +618,12 @@ func (r *Recipe) SetRelease(version, source, sha256, cache, verified string) err
 // SetReleaseExtras is SetRelease that also moves extra archives (by name: the
 // new URL, sha256 and cache; their checksums stay), in the same change.
 func (r *Recipe) SetReleaseExtras(version, source, sha256, cache, verified string, extras []Archive) error {
+	return r.SetReleaseAll(version, source, sha256, cache, verified, extras, nil)
+}
+
+// SetReleaseAll is SetReleaseExtras that also moves the sources of other
+// architectures ([arch] entries, by name: the new URL, sha256 and cache).
+func (r *Recipe) SetReleaseAll(version, source, sha256, cache, verified string, extras, arches []Archive) error {
 	if r.Git != "" {
 		return fmt.Errorf("%s: a git recipe (lpm upgrade --builds follows its branch)", r.Name)
 	}
@@ -605,6 +664,29 @@ func (r *Recipe) SetReleaseExtras(version, source, sha256, cache, verified strin
 			return err
 		}
 	}
+	if len(arches) > 0 {
+		hdr := archTableRE.FindStringIndex(src)
+		if hdr == nil {
+			return fmt.Errorf("%s: no [arch] table", p)
+		}
+		end := len(src)
+		if next := tableRE.FindStringIndex(src[hdr[1]:]); next != nil {
+			end = hdr[1] + next[0]
+		}
+		tab := src[hdr[1]:end]
+		for _, x := range arches {
+			re := regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(x.Name) + `[ \t]*=[ \t]*\[[^\]\n]*\][ \t]*$`)
+			if n := len(re.FindAllStringIndex(tab, -1)); n != 1 {
+				return fmt.Errorf("%s: want exactly one %s = [\u2026] line in [arch] to change (found %d)", p, x.Name, n)
+			}
+			vals := []string{tomlString(x.URL), tomlString(x.SHA256)}
+			if x.Cache != "" {
+				vals = append(vals, tomlString(x.Cache))
+			}
+			tab = re.ReplaceAllLiteralString(tab, x.Name+" = ["+strings.Join(vals, ", ")+"]")
+		}
+		src = src[:hdr[1]] + tab + src[end:]
+	}
 	// verified: replaced, or added after sha256 (how lpm checked this release)
 	vline := "verified = " + tomlString(verified)
 	switch n := len(verifiedLine.FindAllStringIndex(src, -1)); {
@@ -624,6 +706,11 @@ func (r *Recipe) SetReleaseExtras(version, source, sha256, cache, verified strin
 	}
 	if nr.Version != version || nr.Archive.URL != source || nr.Archive.SHA256 != sha256 || nr.Verified != verified {
 		return fmt.Errorf("%s: the change did not take", p)
+	}
+	for _, x := range arches {
+		if got := nr.ForArch(x.Name); got.URL != x.URL || got.SHA256 != x.SHA256 {
+			return fmt.Errorf("%s: the change of arch.%s did not take", p, x.Name)
+		}
 	}
 	// build.toml: versioned doc directories (the books' --docdir=/usr/share/doc/NAME-VERSION)
 	oldRel, _ := r.SourceVersion()
@@ -660,6 +747,7 @@ func (r *Recipe) SetReleaseExtras(version, source, sha256, cache, verified strin
 	if r.Archive.Cache != "" {
 		r.Archive.Cache = cache
 	}
+	r.Arches = nr.Arches
 	what := prev + " → " + version
 	if verified != "" {
 		what += "\n\nverified: " + verified

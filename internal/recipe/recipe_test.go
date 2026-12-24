@@ -457,3 +457,73 @@ func TestKernelOrgChecksumsParse(t *testing.T) {
 		t.Error("accepted kernel.org:other")
 	}
 }
+
+func TestArchSources(t *testing.T) {
+	h := func(c string) string { return strings.Repeat(c, 64) }
+	base := "version = \"2.1.357\"\nsource = \"https://x/2.1.357/linux-x64/claude\"\nsha256 = \"" + h("a") + "\"\n" +
+		"checksums = \"https://x/2.1.357/manifest.json\"\n\n[arch]  # other machines\n" +
+		"aarch64 = [\"https://x/2.1.357/linux-arm64/claude\", \"" + h("b") + "\"]\n"
+	r, err := Parse("claude-code", base)
+	if err != nil || len(r.Arches) != 1 {
+		t.Fatalf("parse: %v %+v", err, r)
+	}
+	if a := r.ForArch("aarch64"); a.URL != "https://x/2.1.357/linux-arm64/claude" || a.SHA256 != h("b") || a.Name != "claude-code" {
+		t.Errorf("aarch64: %+v", a)
+	}
+	if a := r.ForArch("x86_64"); a.URL != r.Archive.URL || a.SHA256 != h("a") {
+		t.Errorf("x86_64 (the default source): %+v", a)
+	}
+	t.Setenv("LPM_ARCH", "arm64")
+	if a := r.HostArchive(); a.SHA256 != h("b") {
+		t.Errorf("host arm64: %+v", a)
+	}
+	for _, bad := range []string{
+		"[arch]\narm64 = [\"https://x/c\", \"" + h("c") + "\"]\n", // Debian's name, not lpm's
+		"[arch]\nsparc = [\"https://x/c\", \"" + h("c") + "\"]\n", // unknown
+		"[arch]\naarch64 = [\"https://x/c\", \"nothex\"]\n",       // no sha256
+		"[arch]\naarch64 = [\"https://x/c\"]\n",                   // too short
+		"[arch]\naarch64 = [\"\", \"" + h("c") + "\"]\n",          // no source
+	} {
+		src := strings.SplitN(base, "[arch]", 2)[0] + bad
+		if _, err := Parse("claude-code", src); err == nil {
+			t.Errorf("accepted:\n%s", bad)
+		}
+	}
+	git := "version = \"1\"\ngit = \"https://x/a.git\"\ncommit = \"" + strings.Repeat("d", 40) + "\"\n[arch]\naarch64 = [\"https://x/c\", \"" + h("c") + "\"]\n"
+	if _, err := Parse("a", git); err == nil {
+		t.Error("[arch] in a git recipe")
+	}
+
+	// a bump moves every architecture's source; only lines of [arch] change
+	d := t.TempDir()
+	src := base + "\n[extra]\naarch64 = [\"https://x/2.1.357/other\", \"" + h("e") + "\"]\n"
+	os.WriteFile(filepath.Join(d, "recipe.toml"), []byte(src), 0o644)
+	r, err = Parse("claude-code", src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Dir = d
+	err = r.SetReleaseAll("2.1.360", "https://x/2.1.360/linux-x64/claude", h("1"), "", "signed",
+		nil, []Archive{{Name: "aarch64", URL: "https://x/2.1.360/linux-arm64/claude", SHA256: h("2")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _ := os.ReadFile(filepath.Join(d, "recipe.toml"))
+	for _, want := range []string{
+		"[arch]  # other machines\naarch64 = [\"https://x/2.1.360/linux-arm64/claude\", \"" + h("2") + "\"]\n",
+		"[extra]\naarch64 = [\"https://x/2.1.357/other\", \"" + h("e") + "\"]\n",
+		"source = \"https://x/2.1.360/linux-x64/claude\"",
+	} {
+		if !strings.Contains(string(got), want) {
+			t.Errorf("want %q in:\n%s", want, got)
+		}
+	}
+	if a := r.ForArch("aarch64"); a.SHA256 != h("2") {
+		t.Errorf("the recipe in memory: %+v", a)
+	}
+	// a recipe with no such line in [arch] is not changed
+	if err := r.SetReleaseAll("2.1.361", "https://x/2.1.361/linux-x64/claude", h("3"), "", "signed",
+		nil, []Archive{{Name: "riscv64", URL: "https://x/r", SHA256: h("4")}}); err == nil {
+		t.Error("moved an [arch] entry that is not there")
+	}
+}

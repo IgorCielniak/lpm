@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/IgorCielniak/lpm/internal/arch"
 	"github.com/IgorCielniak/lpm/internal/build"
 	"github.com/IgorCielniak/lpm/internal/cli"
 	"github.com/IgorCielniak/lpm/internal/fetch"
@@ -73,7 +74,10 @@ func init() {
 			"pkg-config:MODULE (the version is that package's: lpm upgrade moves the recipe with it,\n" +
 			"after it; harfbuzz-gir follows harfbuzz), and\n" +
 			"an [extra] table: NAME = [url,\n" +
-			"sha256, cache], unpacked next to the source tree (../NAME from the build steps).\n\n" +
+			"sha256, cache], unpacked next to the source tree (../NAME from the build steps), and\n" +
+			"an [arch] table: ARCH = [url, sha256, cache] (lpm's names: x86_64, aarch64, armv7, …),\n" +
+			"the source on that architecture instead of source/sha256/cache (prebuilt releases);\n" +
+			"lpm recipes bump moves and checks every one of them with the release.\n\n" +
 			"Following upstream (git recipes): upstream = the repository new commits come from,\n" +
 			"track = its branch. git may then be a bare mirror in /sources (git clone --bare;\n" +
 			"--depth 1 keeps only one commit). lpm upgrade reports a newer commit on the branch;\n" +
@@ -238,11 +242,15 @@ func (a app) recipeSources(r *forge.Ref, work, srcDir string) error {
 		}
 		verifiedHow = "git commit " + rec.Commit + " (pinned in the recipe) from " + rec.Git
 	} else {
-		file, err := a.recipeArchive(rec.Archive)
+		src := rec.HostArchive() // [arch]: this machine's source
+		file, err := a.recipeArchive(src)
 		if err != nil {
 			return err
 		}
-		verifiedHow = "sha256 " + rec.Archive.SHA256 + " pinned in the recipe"
+		verifiedHow = "sha256 " + src.SHA256 + " pinned in the recipe"
+		if src.URL != rec.Archive.URL || src.Cache != rec.Archive.Cache {
+			verifiedHow += " for " + string(arch.Host())
+		}
 		if len(rec.Extra) > 0 {
 			verifiedHow += fmt.Sprintf(" (and %d extra archive(s) by theirs)", len(rec.Extra))
 		}
