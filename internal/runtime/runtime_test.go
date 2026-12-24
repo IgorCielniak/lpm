@@ -1,6 +1,8 @@
 package runtime
 
 import (
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -61,5 +63,33 @@ func TestBaseEnvDirect(t *testing.T) {
 	}
 	if env := baseEnv(Spec{Root: root, Isolate: true}, Direct); has(env, "LPM_TEST_VAR=kept") || !has(env, "HOME=/root") {
 		t.Errorf("isolated: want the minimal environment: %v", env)
+	}
+}
+
+// TestDirectPath: a program run directly gets the caller's PATH, not the
+// store's bin directories: store binaries cannot run by themselves outside the
+// launcher, so a store shell would otherwise find them before the host's
+// commands and lpm's shims (fastfetch from the store shadowed its shim).
+func TestDirectPath(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "usr/bin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "usr/bin/prog"), []byte("#!/bin/sh\necho hi\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", "/home/u/.local/bin:/usr/bin:/bin")
+	cmd, err := Command(Direct, Spec{Root: root, Argv: []string{"prog"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var paths []string
+	for _, e := range cmd.Env {
+		if strings.HasPrefix(e, "PATH=") {
+			paths = append(paths, e)
+		}
+	}
+	if len(paths) != 1 || paths[0] != "PATH=/home/u/.local/bin:/usr/bin:/bin" {
+		t.Errorf("PATH: %v", paths)
 	}
 }

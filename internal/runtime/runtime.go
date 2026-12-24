@@ -394,14 +394,19 @@ func directCmd(s Spec, env []string, dir string) (*exec.Cmd, error) {
 	}
 	argv = append(argv, s.Argv[1:]...)
 	cmd := exec.Command(argv[0], argv[1:]...)
+	// PATH is the caller's: the store's programs cannot run by themselves here (they need
+	// the store's ELF interpreter, which only this launcher supplies), so its bin
+	// directories on PATH would make a shell from the store, or any program that starts
+	// others, find store binaries that fail ("required file not found") instead of the
+	// host's commands and lpm's exported shims
+	hostPath := os.Getenv("PATH")
+	if hostPath == "" {
+		hostPath = storePath
+	}
 	var penv []string
 	for _, e := range env {
 		if strings.HasPrefix(e, "PATH=") {
-			var dirs []string
-			for _, d := range strings.Split(storePath, ":") {
-				dirs = append(dirs, filepath.Join(s.Root, d))
-			}
-			e = "PATH=" + strings.Join(dirs, ":") + ":" + os.Getenv("PATH")
+			e = "PATH=" + hostPath
 		}
 		penv = append(penv, e)
 	}
