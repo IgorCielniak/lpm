@@ -390,7 +390,7 @@ func directCmd(s Spec, env []string, dir string) (*exec.Cmd, error) {
 	if err != nil {
 		return nil, err
 	}
-	argv0, pre := s.Argv[0], []string(nil)
+	argv0, pre := storeArgv0(s.Root, s.Argv[0]), []string(nil)
 	if ip, args, ok := storeScriptInterp(s.Root, prog); ok {
 		// a script whose interpreter is in the store: the kernel would run the host's
 		// (#!/usr/bin/python3 is the host's python here), so the store's runs it. It
@@ -433,10 +433,36 @@ func directCmd(s Spec, env []string, dir string) (*exec.Cmd, error) {
 		}
 		penv = append(penv, e)
 	}
-	cmd.Env = mergeEnv(penv, append(storeOpenSSL(s.Root, penv), emuEnv...))
+	cmd.Env = mergeEnv(penv, append(append(storeOpenSSL(s.Root, penv), storeICU(s.Root, penv)...), emuEnv...))
 	cmd.Dir = dir
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = pick(s.Stdin, os.Stdin), pick(s.Stdout, os.Stdout), pick(s.Stderr, os.Stderr)
 	return cmd, nil
+}
+
+// storeArgv0: the name a store program starts under: its path in the store,
+// keeping the last part as typed (a multi-call program such as busybox goes by
+// it). The bare name would be looked up on the host's PATH by programs that
+// find their files from where they run (Python's library: python3 started as
+// "python3" looked in the host's /usr/lib). The program itself is what Which
+// finds; this is only the name.
+func storeArgv0(root, cmd string) string {
+	if strings.Contains(cmd, "/") {
+		if d, err := archive.ResolveAll(root, strings.TrimPrefix(filepath.Dir(cmd), "/")); err == nil {
+			return filepath.Join(d, filepath.Base(cmd))
+		}
+		return cmd
+	}
+	for _, d := range strings.Split(storePath, ":") {
+		dir, err := archive.ResolveAll(root, strings.TrimPrefix(d, "/"))
+		if err != nil {
+			continue
+		}
+		p := filepath.Join(dir, cmd)
+		if fi, err := os.Stat(p); err == nil && !fi.IsDir() && fi.Mode()&0o111 != 0 {
+			return p
+		}
+	}
+	return cmd
 }
 
 // storeOpenSSL: the store's OpenSSL modules (providers such as legacy.so) for
@@ -456,6 +482,42 @@ func storeOpenSSL(root string, env []string) []string {
 		}
 	}
 	return nil
+}
+
+// ICUHostDir is where the host's ICU keeps its data (a variable for the tests).
+var ICUHostDir = "/usr/share/icu"
+
+// storeICU: the store's ICU data (usr/share/icu/VERSION/icudt*.dat) for its
+// programs; ICU looks for it at a built-in absolute path, the host's, where
+// another version's data is (deno crashed without it). ICU_DATA replaces that
+// path, so the host's data directories stay in the list for host programs
+// started from the store: each ICU version reads only its own file
+// (icudt73l.dat, icudt78l.dat). Nothing if the store has none or the caller set it.
+func storeICU(root string, env []string) []string {
+	for _, e := range env {
+		if strings.HasPrefix(e, "ICU_DATA=") {
+			return nil
+		}
+	}
+	dataDirs := func(base string) []string {
+		var out []string
+		ents, _ := os.ReadDir(base)
+		for _, e := range ents {
+			if m, _ := filepath.Glob(filepath.Join(base, e.Name(), "icudt*.dat")); len(m) > 0 {
+				out = append(out, filepath.Join(base, e.Name()))
+			}
+		}
+		return out
+	}
+	base, err := archive.ResolveAll(root, "usr/share/icu")
+	if err != nil {
+		return nil
+	}
+	dirs := dataDirs(base)
+	if len(dirs) == 0 {
+		return nil
+	}
+	return []string{"ICU_DATA=" + strings.Join(append(dirs, dataDirs(ICUHostDir)...), ":")}
 }
 
 // storeScriptInterp: for a script (#!), its interpreter inside the store and

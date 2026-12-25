@@ -137,6 +137,8 @@ func TestDirectScript(t *testing.T) {
 // TestDirectOpenSSL: a store with OpenSSL modules gets OPENSSL_MODULES pointing
 // at them (OpenSSL's built-in path is the host's), unless the caller set one.
 func TestDirectOpenSSL(t *testing.T) {
+	t.Setenv("OPENSSL_MODULES", "") // restored afterwards; the test starts without one
+	os.Unsetenv("OPENSSL_MODULES")
 	root := t.TempDir()
 	for _, d := range []string{"usr/bin", "usr/lib/ossl-modules"} {
 		if err := os.MkdirAll(filepath.Join(root, d), 0o755); err != nil {
@@ -166,6 +168,80 @@ func TestDirectOpenSSL(t *testing.T) {
 	t.Setenv("OPENSSL_MODULES", "/mine")
 	if v := get(); v != "OPENSSL_MODULES=/mine" {
 		t.Errorf("caller's setting: got %q", v)
+	}
+}
+
+// TestStoreArgv0: a program starts under its path in the store, with its own
+// last part (python3, not python3.14 that it links to; busybox applets keep
+// their names); names the store lacks stay as they are.
+func TestStoreArgv0(t *testing.T) {
+	root := t.TempDir()
+	bin := filepath.Join(root, "usr/bin")
+	if err := os.MkdirAll(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bin, "python3.14"), nil, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("python3.14", filepath.Join(bin, "python3")); err != nil {
+		t.Fatal(err)
+	}
+	dir, _ := Which(root, "/usr/bin")
+	for in, want := range map[string]string{
+		"python3":          filepath.Join(dir, "python3"),
+		"/usr/bin/python3": filepath.Join(dir, "python3"),
+		"missing":          "missing",
+	} {
+		if got := storeArgv0(root, in); got != want {
+			t.Errorf("%s: %q, want %q", in, got, want)
+		}
+	}
+}
+
+// TestDirectICU: ICU_DATA lists the store's ICU data directories, then the
+// host's (host programs started from the store still find theirs).
+func TestDirectICU(t *testing.T) {
+	t.Setenv("ICU_DATA", "")
+	os.Unsetenv("ICU_DATA")
+	root, host := t.TempDir(), t.TempDir()
+	old := ICUHostDir
+	ICUHostDir = host
+	defer func() { ICUHostDir = old }()
+	mk := func(dir, file string) {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if file != "" {
+			if err := os.WriteFile(filepath.Join(dir, file), nil, 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	mk(filepath.Join(root, "usr/bin"), "")
+	if err := os.WriteFile(filepath.Join(root, "usr/bin/prog"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	get := func() string {
+		cmd, err := Command(Direct, Spec{Root: root, Argv: []string{"prog"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range cmd.Env {
+			if strings.HasPrefix(e, "ICU_DATA=") {
+				return e
+			}
+		}
+		return ""
+	}
+	if v := get(); v != "" {
+		t.Errorf("no ICU in the store: got %q", v)
+	}
+	mk(filepath.Join(root, "usr/share/icu/78.3"), "icudt78l.dat")
+	mk(filepath.Join(host, "73.2"), "icudt73l.dat")
+	mk(filepath.Join(host, "empty"), "")
+	sd, _ := Which(root, "/usr/share/icu")
+	if v, want := get(), "ICU_DATA="+filepath.Join(sd, "78.3")+":"+filepath.Join(host, "73.2"); v != want {
+		t.Errorf("got %q, want %q", v, want)
 	}
 }
 
