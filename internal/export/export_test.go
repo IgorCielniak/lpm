@@ -192,3 +192,59 @@ func TestSystemShim(t *testing.T) {
 		}
 	}
 }
+
+// TestIconPNGForComplexSVG: an SVG using what Sailfish's SVG Tiny renderer
+// cannot draw (btop's <pattern> stripes) gives way to the PNG; without a PNG
+// it is still used.
+func TestIconPNGForComplexSVG(t *testing.T) {
+	icons := t.TempDir()
+	put := func(f, body string) {
+		os.MkdirAll(filepath.Join(icons, filepath.Dir(f)), 0o755)
+		os.WriteFile(filepath.Join(icons, f), []byte(body), 0o644)
+	}
+	put("hicolor/scalable/apps/btop.svg", `<svg><defs><pattern id="s"/></defs></svg>`)
+	put("hicolor/48x48/apps/btop.png", "png")
+	put("hicolor/scalable/apps/solo.svg", `<svg><pattern id="s"/></svg>`)
+	e := filepath.Join(t.TempDir(), "e.desktop")
+	for name, want := range map[string]string{
+		"btop": filepath.Join(icons, "hicolor/48x48/apps/btop.png"),
+		"solo": filepath.Join(icons, "hicolor/scalable/apps/solo.svg"),
+	} {
+		os.WriteFile(e, []byte("[Desktop Entry]\nIcon="+name+"\n"), 0o644)
+		absoluteIcon(e, icons)
+		if got, _ := os.ReadFile(e); !strings.Contains(string(got), "Icon="+want+"\n") {
+			t.Errorf("%s: %s", name, got)
+		}
+	}
+}
+
+// TestTerminalLink: a terminal program's entry runs a link to the terminal
+// named after the program (Sailfish matches windows to entries by that
+// name: a plain fingerterm entry brought the open Terminal forward), owned by
+// the package so it goes with its entries.
+func TestTerminalLink(t *testing.T) {
+	old := TerminalLauncher
+	defer func() { TerminalLauncher = old }()
+	TerminalLauncher = func() string { return "/usr/bin/fingerterm" }
+	g := &db.Global{Desktop: map[string]string{}, Icons: map[string]string{}}
+	p := config.Paths{Data: t.TempDir()}
+	link := terminalLink(g, p, "alpine:btop", "btop")
+	if filepath.Base(link) != "btop-terminal" || g.Desktop[link] != "alpine:btop" {
+		t.Fatalf("link %s, owner %q", link, g.Desktop[link])
+	}
+	if target, err := os.Readlink(link); err != nil || target != "/usr/bin/fingerterm" {
+		t.Errorf("link target %q %v", target, err)
+	}
+	got := rewriteDesktopWith("[Desktop Entry]\nExec=btop\nTerminal=true\n", "/u/lpm", "alpine", link)
+	if !strings.Contains(got, "Exec="+link+` -e "/u/lpm __exec alpine btop"`) {
+		t.Errorf("entry:\n%s", got)
+	}
+	RemoveDesktop(g, "alpine", "btop")
+	if _, err := os.Lstat(link); err == nil {
+		t.Error("the link stayed after the package's entries were removed")
+	}
+	TerminalLauncher = func() string { return "" }
+	if l := terminalLink(g, p, "alpine:btop", "btop"); l != "" {
+		t.Errorf("no terminal launcher: %q", l)
+	}
+}

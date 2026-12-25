@@ -385,7 +385,11 @@ func Desktop(g *db.Global, p config.Paths, root, source, pkgName string, files [
 			if err != nil {
 				continue
 			}
-			text := rewriteDesktop(string(b), lpm, source)
+			term := ""
+			if strings.Contains(string(b), "\nTerminal=true") {
+				term = terminalLink(g, p, key, strings.TrimSuffix(filepath.Base(f), ".desktop"))
+			}
+			text := rewriteDesktopWith(string(b), lpm, source, term)
 			os.MkdirAll(p.Apps, 0o755)
 			dst := filepath.Join(p.Apps, "lpm-"+source+"-"+filepath.Base(f))
 			if os.WriteFile(dst, []byte(text), 0o644) == nil {
@@ -450,7 +454,7 @@ func absoluteIcon(entry, icons string) {
 			continue
 		}
 		best, bestSize := "", -1
-		if f := filepath.Join(icons, "hicolor", "scalable", "apps", name+".svg"); fileExists(f) {
+		if f := filepath.Join(icons, "hicolor", "scalable", "apps", name+".svg"); fileExists(f) && svgTiny(f) {
 			best, bestSize = f, 1<<30
 		}
 		pngs, _ := filepath.Glob(filepath.Join(icons, "hicolor", "*x*", "apps", name+".png"))
@@ -460,6 +464,9 @@ func absoluteIcon(entry, icons string) {
 			if w > bestSize {
 				best, bestSize = f, w
 			}
+		}
+		if f := filepath.Join(icons, "hicolor", "scalable", "apps", name+".svg"); best == "" && fileExists(f) {
+			best = f // no PNG: an imperfect SVG beats a blank icon
 		}
 		if best != "" {
 			lines[i] = "Icon=" + best
@@ -482,12 +489,43 @@ var TerminalLauncher = func() string {
 	return ""
 }
 
+// terminalLink is the command a terminal program's entry runs in on hosts
+// whose launcher ignores Terminal=true (TerminalLauncher): a link to the
+// terminal named after the program (btop-terminal), because Sailfish's home
+// screen matches a running window to an entry by the program name it starts:
+// every entry starting fingerterm just brought the open Terminal forward.
+// The link belongs to the package (removed with its entries); "" when the
+// host needs no wrapping.
+func terminalLink(g *db.Global, p config.Paths, key, name string) string {
+	term := TerminalLauncher()
+	if term == "" {
+		return ""
+	}
+	link := filepath.Join(p.Data, "terminal", name+"-terminal")
+	if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
+		return term
+	}
+	os.Remove(link)
+	if err := os.Symlink(term, link); err != nil {
+		return term
+	}
+	g.Desktop[link] = key
+	return link
+}
+
 func rewriteDesktop(s, lpm, source string) string {
 	term := ""
-	for _, line := range strings.Split(s, "\n") {
-		if strings.TrimSpace(line) == "Terminal=true" {
-			term = TerminalLauncher()
-		}
+	if strings.Contains(s, "\nTerminal=true") {
+		term = TerminalLauncher()
+	}
+	return rewriteDesktopWith(s, lpm, source, term)
+}
+
+// rewriteDesktopWith rewrites a package's entry to run through lpm; term,
+// when set, is the terminal a Terminal=true entry runs in (fingerterm -e).
+func rewriteDesktopWith(s, lpm, source, term string) string {
+	if !strings.Contains(s, "\nTerminal=true") {
+		term = ""
 	}
 	var out []string
 	for _, line := range strings.Split(s, "\n") {
@@ -673,6 +711,23 @@ func EnsureHookRC(p config.Paths, lpm string) ([]string, error) {
 		}
 	}
 	return changed, nil
+}
+
+// svgTiny reports whether an SVG icon only uses what Sailfish's renderer (Qt,
+// SVG Tiny 1.2) draws: patterns, filters, masks and foreign objects come out
+// black or missing there (btop's striped logo was a black "b"), so the PNG
+// is used instead. Unreadable files count as drawable (the old choice).
+func svgTiny(p string) bool {
+	b, err := os.ReadFile(p)
+	if err != nil {
+		return true
+	}
+	for _, tag := range []string{"<pattern", "<filter", "<mask", "<foreignObject", "<feGaussianBlur"} {
+		if strings.Contains(string(b), tag) {
+			return false
+		}
+	}
+	return true
 }
 
 func fileExists(p string) bool { _, err := os.Stat(p); return err == nil }
