@@ -95,6 +95,80 @@ func TestDirectPath(t *testing.T) {
 	}
 }
 
+// TestDirectScript: a store script runs with the store's interpreter (started
+// under its real path), not the host's that its #! line names; a script whose
+// interpreter the store lacks is left to the kernel.
+func TestDirectScript(t *testing.T) {
+	root := t.TempDir()
+	bin := filepath.Join(root, "usr/bin")
+	if err := os.MkdirAll(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write := func(name, body string) {
+		if err := os.WriteFile(filepath.Join(bin, name), []byte(body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("python3", "")
+	write("py", "#!/usr/bin/python3\nprint(1)\n")
+	write("envpy", "#!/usr/bin/env python3 -u\nprint(1)\n")
+	write("opt", "#!/usr/bin/python3 -E -s\n")
+	write("hostsh", "#!/bin/hostonly-shell\necho hi\n")
+	py, _ := Which(root, "python3")
+	for _, c := range []struct {
+		prog string
+		want []string
+	}{
+		{"py", []string{py, filepath.Join(bin, "py"), "a"}},
+		{"envpy", []string{py, "-u", filepath.Join(bin, "envpy"), "a"}},
+		{"opt", []string{py, "-E -s", filepath.Join(bin, "opt"), "a"}},
+		{"hostsh", []string{filepath.Join(bin, "hostsh"), "a"}},
+	} {
+		cmd, err := Command(Direct, Spec{Root: root, Argv: []string{c.prog, "a"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Join(cmd.Args, "|") != strings.Join(c.want, "|") {
+			t.Errorf("%s: args %q, want %q", c.prog, cmd.Args, c.want)
+		}
+	}
+}
+
+// TestDirectOpenSSL: a store with OpenSSL modules gets OPENSSL_MODULES pointing
+// at them (OpenSSL's built-in path is the host's), unless the caller set one.
+func TestDirectOpenSSL(t *testing.T) {
+	root := t.TempDir()
+	for _, d := range []string{"usr/bin", "usr/lib/ossl-modules"} {
+		if err := os.MkdirAll(filepath.Join(root, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(root, "usr/bin/prog"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	get := func() string {
+		cmd, err := Command(Direct, Spec{Root: root, Argv: []string{"prog"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		v := ""
+		for _, e := range cmd.Env {
+			if strings.HasPrefix(e, "OPENSSL_MODULES=") {
+				v = e
+			}
+		}
+		return v
+	}
+	mods, _ := filepath.EvalSymlinks(filepath.Join(root, "usr/lib/ossl-modules"))
+	if v := get(); v != "OPENSSL_MODULES="+mods && v != "OPENSSL_MODULES="+filepath.Join(root, "usr/lib/ossl-modules") {
+		t.Errorf("got %q", v)
+	}
+	t.Setenv("OPENSSL_MODULES", "/mine")
+	if v := get(); v != "OPENSSL_MODULES=/mine" {
+		t.Errorf("caller's setting: got %q", v)
+	}
+}
+
 // fakeELF writes the start of a 64-bit little-endian ELF executable for machine m.
 func fakeELF(t *testing.T, dir, name string, m uint16) string {
 	h := make([]byte, 64)

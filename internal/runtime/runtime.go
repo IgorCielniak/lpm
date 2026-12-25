@@ -390,6 +390,14 @@ func directCmd(s Spec, env []string, dir string) (*exec.Cmd, error) {
 	if err != nil {
 		return nil, err
 	}
+	argv0, pre := s.Argv[0], []string(nil)
+	if ip, args, ok := storeScriptInterp(s.Root, prog); ok {
+		// a script whose interpreter is in the store: the kernel would run the host's
+		// (#!/usr/bin/python3 is the host's python here), so the store's runs it. It
+		// starts under its real path: Python finds its library from there
+		pre = append(args, prog)
+		prog, argv0 = ip, ip
+	}
 	interp, err := ElfInterp(prog)
 	var argv []string
 	var emuEnv []string
@@ -402,10 +410,11 @@ func directCmd(s Spec, env []string, dir string) (*exec.Cmd, error) {
 		if err != nil {
 			return nil, err
 		}
-		argv = []string{ld, "--library-path", strings.Join(LibDirs(s.Root), ":"), "--argv0", s.Argv[0], prog}
+		argv = []string{ld, "--library-path", strings.Join(LibDirs(s.Root), ":"), "--argv0", argv0, prog}
 	} else {
 		argv = []string{prog} // static binary or script
 	}
+	argv = append(argv, pre...)
 	argv = append(argv, s.Argv[1:]...)
 	cmd := exec.Command(argv[0], argv[1:]...)
 	// PATH is the caller's: the store's programs cannot run by themselves here (they need
@@ -424,10 +433,71 @@ func directCmd(s Spec, env []string, dir string) (*exec.Cmd, error) {
 		}
 		penv = append(penv, e)
 	}
-	cmd.Env = mergeEnv(penv, emuEnv)
+	cmd.Env = mergeEnv(penv, append(storeOpenSSL(s.Root, penv), emuEnv...))
 	cmd.Dir = dir
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = pick(s.Stdin, os.Stdin), pick(s.Stdout, os.Stdout), pick(s.Stderr, os.Stderr)
 	return cmd, nil
+}
+
+// storeOpenSSL: the store's OpenSSL modules (providers such as legacy.so) for
+// its programs; OpenSSL looks for them at a built-in absolute path, which here
+// is the host's. Nothing if the store has none or the caller chose a directory.
+func storeOpenSSL(root string, env []string) []string {
+	for _, e := range env {
+		if strings.HasPrefix(e, "OPENSSL_MODULES=") {
+			return nil
+		}
+	}
+	for _, d := range []string{"usr/lib/ossl-modules", "usr/lib64/ossl-modules", "usr/lib/" + goruntime.GOARCH + "-linux-gnu/ossl-modules"} {
+		if p, err := archive.ResolveAll(root, d); err == nil {
+			if fi, err := os.Stat(p); err == nil && fi.IsDir() {
+				return []string{"OPENSSL_MODULES=" + p}
+			}
+		}
+	}
+	return nil
+}
+
+// storeScriptInterp: for a script (#!), its interpreter inside the store and
+// the arguments before the script, as the kernel would pass them (the rest of
+// the line is one argument; #!/usr/bin/env NAME looks NAME up in the store).
+// ok is false for anything else, and for an interpreter the store lacks.
+func storeScriptInterp(root, prog string) (string, []string, bool) {
+	f, err := os.Open(prog)
+	if err != nil {
+		return "", nil, false
+	}
+	head := make([]byte, 256)
+	n, _ := io.ReadFull(f, head)
+	f.Close()
+	line, _, _ := strings.Cut(string(head[:n]), "\n")
+	if !strings.HasPrefix(line, "#!") {
+		return "", nil, false
+	}
+	line = strings.TrimSpace(strings.TrimSuffix(line[2:], "\r"))
+	interp, rest, _ := strings.Cut(line, " ")
+	rest = strings.TrimSpace(rest)
+	var args []string
+	if filepath.Base(interp) == "env" {
+		fs := strings.Fields(rest)
+		for len(fs) > 0 && strings.HasPrefix(fs[0], "-") { // env -S NAME ARGS
+			fs = fs[1:]
+		}
+		if len(fs) == 0 {
+			return "", nil, false
+		}
+		interp, args = fs[0], fs[1:]
+	} else if rest != "" {
+		args = []string{rest}
+	}
+	p, err := Which(root, interp)
+	if err != nil {
+		return "", nil, false
+	}
+	if fi, err := os.Stat(p); err != nil || fi.IsDir() || fi.Mode()&0o111 == 0 {
+		return "", nil, false
+	}
+	return p, args, true
 }
 
 // BinfmtDir is where the kernel lists its binfmt_misc handlers (tests).
