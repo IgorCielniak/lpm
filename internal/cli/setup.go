@@ -52,6 +52,9 @@ func MainArgv(argv []string) int {
 	}
 	config.GetodEnv()
 	base := filepath.Base(argv[0])
+	if base == BinfmtName {
+		return BinfmtMain(argv[1:])
+	}
 	// "getod…": a binary installed as getod (v0.3.x) and updated in place
 	if !strings.HasPrefix(base, "lpm") && !strings.HasPrefix(base, "getod") && base != "main" && !strings.HasSuffix(base, ".test") {
 		return multicall(base, argv[1:])

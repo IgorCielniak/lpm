@@ -107,11 +107,65 @@ func fakeELF(t *testing.T, dir, name string, m uint16) string {
 	return p
 }
 
-// TestEmulatorFor: a program of another architecture runs through an
-// emulator. auto: qemu-user (the store's whole userland) when installed, else
-// the kernel's binfmt_misc handler (the program itself, the store's libraries
-// in the environment), else box64. box64: never qemu. qemu: only qemu. This
-// machine's programs and non-ELF files never.
+// noteELF writes a 64-bit little-endian x86-64 ELF executable whose only
+// segment is a PT_NOTE with one note (owner, type).
+func noteELF(t *testing.T, dir, name, owner string, typ uint32) string {
+	le := func(b []byte, v uint64, n int) {
+		for i := 0; i < n; i++ {
+			b[i] = byte(v >> (8 * i))
+		}
+	}
+	nameb := append([]byte(owner), 0)
+	for len(nameb)%4 != 0 {
+		nameb = append(nameb, 0)
+	}
+	note := make([]byte, 12)
+	le(note[0:], uint64(len(owner)+1), 4)
+	le(note[4:], 8, 4)
+	le(note[8:], uint64(typ), 4)
+	note = append(append(note, nameb...), []byte("buildid!")...)
+	h := make([]byte, 64+56)
+	copy(h, "\x7fELF\x02\x01\x01")
+	le(h[16:], 2, 2)  // ET_EXEC
+	le(h[18:], 62, 2) // x86-64
+	le(h[20:], 1, 4)
+	le(h[32:], 64, 8) // e_phoff
+	le(h[52:], 64, 2) // e_ehsize
+	le(h[54:], 56, 2) // e_phentsize
+	le(h[56:], 1, 2)  // e_phnum
+	ph := h[64:]
+	le(ph[0:], 4, 4) // PT_NOTE
+	le(ph[8:], uint64(len(h)), 8)
+	le(ph[32:], uint64(len(note)), 8)
+	le(ph[40:], uint64(len(note)), 8)
+	p := filepath.Join(dir, name)
+	if err := os.WriteFile(p, append(h, note...), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// TestIsGo: Go's build ID note (owner "Go", type 4) marks a Go program; other
+// notes and files without notes do not.
+func TestIsGo(t *testing.T) {
+	dir := t.TempDir()
+	// the note as Go writes it: owner "Go\0\0"
+	if !IsGo(noteELF(t, dir, "go", "Go\x00", 4)) {
+		t.Error("a Go build ID note was not recognised")
+	}
+	if IsGo(noteELF(t, dir, "gnu", "GNU", 3)) || IsGo(noteELF(t, dir, "go1", "Go\x00", 1)) {
+		t.Error("a GNU note, or another Go note type, counted as Go")
+	}
+	if IsGo(fakeELF(t, dir, "plain", 62)) {
+		t.Error("an ELF without notes counted as Go")
+	}
+}
+
+// TestEmulatorFor: auto runs a program of another architecture through the
+// kernel's binfmt_misc handler when there is one, else box64 (with the store's
+// libraries preferred) except Go programs, which go to qemu-user; each the
+// other's fallback. emulator = qemu or box64 picks one. This machine's own
+// programs and non-ELF files are never emulated.
 func TestEmulatorFor(t *testing.T) {
 	dir, root := t.TempDir(), t.TempDir()
 	oldHost, oldLook, oldBinfmt := hostMachine, LookPath, BinfmtDir
@@ -125,46 +179,72 @@ func TestEmulatorFor(t *testing.T) {
 		}
 		return "", os.ErrNotExist
 	}
+	t.Setenv("BOX64_PREFER_EMULATED", "")
+	os.Unsetenv("BOX64_PREFER_EMULATED")
 	x86 := fakeELF(t, dir, "x86", 62)
+	goProg := noteELF(t, dir, "goprog", "Go\x00", 4)
 	native := fakeELF(t, dir, "native", 183)
 	script := filepath.Join(dir, "script")
 	os.WriteFile(script, []byte("#!/bin/sh\n"), 0o755)
+	first := func(p, choice string) string {
+		argv, _, ok := emulatorFor(p, root, choice)
+		if !ok {
+			return "none"
+		}
+		return filepath.Base(argv[0])
+	}
 
 	for _, p := range []string{native, script} {
 		if _, _, ok := emulatorFor(p, root, ""); ok {
 			t.Errorf("%s was emulated", p)
 		}
 	}
-	if _, _, ok := emulatorFor(x86, root, ""); ok {
-		t.Error("emulated with no emulator installed")
-	}
-	installed["box64"] = true
-	if argv, env, ok := emulatorFor(x86, root, ""); !ok || len(argv) != 2 || argv[0] != "/usr/bin/box64" || !strings.HasPrefix(env[0], "BOX64_LD_LIBRARY_PATH=") {
-		t.Errorf("box64: %v %v %v", argv, env, ok)
-	}
-	os.WriteFile(filepath.Join(BinfmtDir, "box64"), []byte("enabled\ninterpreter /x/box64\nflags: F\noffset 0\n"+
-		"magic 7f454c4602010100000000000000000002003e00\nmask ffffffffffffff00000000fffffffffffeffffff\n"), 0o644)
-	if argv, env, ok := emulatorFor(x86, root, ""); !ok || len(argv) != 1 || argv[0] != x86 || !slicesHas(env, "QEMU_LD_PREFIX="+root) {
-		t.Errorf("binfmt: %v %v %v", argv, env, ok)
+	if got := first(x86, ""); got != "none" {
+		t.Errorf("with no emulator: %s", got)
 	}
 	installed["qemu-x86_64"] = true
-	argv, _, ok := emulatorFor(x86, root, "")
-	if !ok || argv[0] != "/usr/bin/qemu-x86_64" || argv[1] != "-L" || argv[2] != root || argv[3] != x86 {
-		t.Errorf("auto with qemu: %v %v", argv, ok)
+	if got := first(x86, ""); got != "qemu-x86_64" {
+		t.Errorf("auto, only qemu: %s", got)
+	}
+	installed["box64"] = true
+	if got := first(x86, ""); got != "box64" {
+		t.Errorf("auto, a C program: %s", got)
+	}
+	if got := first(goProg, ""); got != "qemu-x86_64" {
+		t.Errorf("auto, a Go program: %s", got)
+	}
+	if _, env, _ := emulatorFor(x86, root, ""); !slicesHas(env, "BOX64_PREFER_EMULATED=1") {
+		t.Errorf("box64 without the store's libraries preferred: %v", env)
+	}
+	if got := first(goProg, "box64"); got != "box64" {
+		t.Errorf("emulator = box64: %s", got)
+	}
+	if got := first(x86, "qemu"); got != "qemu-x86_64" {
+		t.Errorf("emulator = qemu: %s", got)
+	}
+	if argv, _, _ := emulatorFor(x86, root, "qemu"); len(argv) != 4 || argv[1] != "-L" || argv[2] != root {
+		t.Errorf("qemu arguments: %v", argv)
 	}
 	if b, err := os.ReadFile(filepath.Join(root, "etc", "ld.so.preload")); err != nil || len(b) != 0 {
 		t.Errorf("the store's empty ld.so.preload: %q %v", b, err)
 	}
-	if argv, _, _ := emulatorFor(x86, root, "box64"); len(argv) != 1 || argv[0] != x86 {
-		t.Errorf("emulator = box64 (binfmt handler): %v", argv)
-	}
-	os.Remove(filepath.Join(BinfmtDir, "box64"))
-	if argv, _, _ := emulatorFor(x86, root, "box64"); argv[0] != "/usr/bin/box64" {
-		t.Errorf("emulator = box64: %v", argv)
-	}
 	delete(installed, "qemu-x86_64")
-	if _, _, ok := emulatorFor(x86, root, "qemu"); ok {
-		t.Error("emulator = qemu without qemu fell back to box64")
+	if got := first(goProg, ""); got != "box64" {
+		t.Errorf("auto, a Go program without qemu: %s", got)
+	}
+	if got := first(x86, "qemu"); got != "none" {
+		t.Errorf("emulator = qemu without qemu: %s", got)
+	}
+	// the kernel's handler (box64's binfmt line) comes first in auto
+	os.WriteFile(filepath.Join(BinfmtDir, "x86"), []byte("enabled\ninterpreter /usr/local/sbin/lpm-binfmt\nflags: F\noffset 0\n"+
+		"magic 7f454c4602010100000000000000000002003e00\nmask ffffffffffffff00000000fffffffffffeffffff\n"), 0o644)
+	if argv, env, _ := emulatorFor(goProg, root, ""); len(argv) != 1 || argv[0] != goProg || !slicesHas(env, "QEMU_LD_PREFIX="+root) {
+		t.Errorf("binfmt handler: %v %v", argv, env)
+	}
+	// a disabled handler does not count
+	os.WriteFile(filepath.Join(BinfmtDir, "x86"), []byte("disabled\noffset 0\nmagic 7f454c4602010100000000000000000002003e00\n"), 0o644)
+	if got := first(x86, ""); got != "box64" {
+		t.Errorf("disabled binfmt handler used: %s", got)
 	}
 }
 

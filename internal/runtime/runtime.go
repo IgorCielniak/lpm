@@ -533,37 +533,108 @@ func emulatorFor(prog, root, choice string) (argv, env []string, ok bool) {
 	if m == 0 || m == hostMachine {
 		return nil, nil, false
 	}
-	qemu := map[uint16]string{62: "x86_64", 3: "i386", 183: "aarch64", 40: "arm", 243: "riscv64"}[m]
-	// qemu-user runs the whole program in the store's userland (its glibc, libm
-	// …), so it runs whatever the store installs; it is the default when present
-	if choice != "box64" && qemu != "" {
-		for _, name := range []string{"qemu-" + qemu + "-static", "qemu-" + qemu} {
-			if q, err := LookPath(name); err == nil {
-				preloadGuard(root)
-				return []string{q, "-L", root, prog}, []string{"QEMU_LD_PREFIX=" + root}, true
-			}
-		}
-		if choice == "qemu" {
-			return nil, nil, false
-		}
-	}
+	qemuName := map[uint16]string{62: "x86_64", 3: "i386", 183: "aarch64", 40: "arm", 243: "riscv64"}[m]
 	libs := strings.Join(LibDirs(root), ":")
 	var bins []string
 	for _, d := range strings.Split(storePath, ":") {
 		bins = append(bins, filepath.Join(root, d))
 	}
-	// the kernel already runs such programs (binfmt_misc: box64 or qemu-user
-	// registered for them): start the program itself, telling either emulator
-	// where the store's libraries are
-	if binfmtHandles(prog) {
-		return []string{prog}, []string{"BOX64_LD_LIBRARY_PATH=" + libs, "BOX64_PATH=" + strings.Join(bins, ":"), "QEMU_LD_PREFIX=" + root}, true
-	}
-	if m == 62 {
-		if b, err := LookPath("box64"); err == nil {
-			return []string{b, prog}, []string{"BOX64_LD_LIBRARY_PATH=" + libs, "BOX64_PATH=" + strings.Join(bins, ":")}, true
+	boxEnv := append([]string{"BOX64_LD_LIBRARY_PATH=" + libs, "BOX64_PATH=" + strings.Join(bins, ":")}, Box64Defaults()...)
+	qemu := func() ([]string, []string, bool) {
+		for _, name := range []string{"qemu-" + qemuName + "-static", "qemu-" + qemuName} {
+			if q, err := LookPath(name); err == nil && qemuName != "" {
+				preloadGuard(root)
+				return []string{q, "-L", root, prog}, []string{"QEMU_LD_PREFIX=" + root}, true
+			}
 		}
+		return nil, nil, false
+	}
+	box := func() ([]string, []string, bool) {
+		if m == 62 {
+			if b, err := LookPath("box64"); err == nil {
+				return []string{b, prog}, boxEnv, true
+			}
+		}
+		return nil, nil, false
+	}
+	switch choice {
+	case "qemu":
+		return qemu()
+	case "box64":
+		if a, e, ok := box(); ok {
+			return a, e, true
+		}
+	default:
+		// auto: the kernel's binfmt_misc handler when there is one (lpm-binfmt makes
+		// the same choice as below, for every program); else box64 (fast; with the
+		// store's own libraries preferred) except for Go programs, which box64
+		// cannot run, through qemu-user (the store's whole userland); each the
+		// other's fallback
+		if binfmtHandles(prog) {
+			preloadGuard(root)
+			return []string{prog}, append(boxEnv, "QEMU_LD_PREFIX="+root), true
+		}
+		first, second := box, qemu
+		if IsGo(prog) {
+			first, second = qemu, box
+		}
+		if a, e, ok := first(); ok {
+			return a, e, true
+		}
+		return second()
+	}
+	if binfmtHandles(prog) {
+		return []string{prog}, append(boxEnv, "QEMU_LD_PREFIX="+root), true
 	}
 	return nil, nil, false
+}
+
+// Box64Defaults are box64's settings for lpm's programs, unless the caller
+// set them: the program's own libraries before box64's translations of the
+// host's (a phone's are older or missing: SQLite, curl's), and no banner.
+func Box64Defaults() []string {
+	var out []string
+	for _, kv := range []string{"BOX64_PREFER_EMULATED=1", "BOX64_NOBANNER=1", "BOX64_LOG=0"} {
+		k, _, _ := strings.Cut(kv, "=")
+		if _, set := os.LookupEnv(k); !set {
+			out = append(out, kv)
+		}
+	}
+	return out
+}
+
+// IsGo reports whether an ELF program was built by Go: it has Go's build ID
+// note (owner "Go", type 4), which box64 users need to know (box64 cannot
+// run Go programs: their signal handling and thread storage break it).
+func IsGo(path string) bool {
+	f, err := elf.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	for _, p := range f.Progs {
+		if p.Type != elf.PT_NOTE {
+			continue
+		}
+		b := make([]byte, p.Filesz)
+		if _, err := p.ReadAt(b, 0); err != nil {
+			continue
+		}
+		for len(b) >= 12 {
+			bo := f.ByteOrder
+			namesz, descsz, typ := bo.Uint32(b[0:]), bo.Uint32(b[4:]), bo.Uint32(b[8:])
+			name := b[12:]
+			nameEnd := 12 + (namesz+3)&^3
+			if uint32(len(b)) < nameEnd+(descsz+3)&^3 {
+				break
+			}
+			if namesz == 4 && string(name[:3]) == "Go\x00" && typ == 4 {
+				return true
+			}
+			b = b[nameEnd+(descsz+3)&^3:]
+		}
+	}
+	return false
 }
 
 // preloadGuard gives a store of another architecture an empty
