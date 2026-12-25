@@ -39,3 +39,17 @@ func TestFindEmulators(t *testing.T) {
 		t.Errorf("no box64: %+v", e)
 	}
 }
+
+// TestBox64LibPath: box64's bundled x86-64 libraries come after the
+// libraries a caller (lpm, for a store program) already gave it.
+func TestBox64LibPath(t *testing.T) {
+	t.Setenv("BOX64_LD_LIBRARY_PATH", "")
+	os.Unsetenv("BOX64_LD_LIBRARY_PATH")
+	if got := box64LibPath("/s/debian/root"); got != "BOX64_LD_LIBRARY_PATH=/s/debian/root/usr/lib/box64-x86_64-linux-gnu" {
+		t.Errorf("alone: %s", got)
+	}
+	t.Setenv("BOX64_LD_LIBRARY_PATH", "/store/lib")
+	if got := box64LibPath("/s/debian/root"); got != "BOX64_LD_LIBRARY_PATH=/store/lib:/s/debian/root/usr/lib/box64-x86_64-linux-gnu" {
+		t.Errorf("after the caller's: %s", got)
+	}
+}

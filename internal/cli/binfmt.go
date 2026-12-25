@@ -85,7 +85,7 @@ func BinfmtMain(args []string) int {
 	}
 	spec := runtime.Spec{Root: e.root, Argv: append([]string{e.cmd}, args...), Exec: true}
 	if e.cmd == "box64" {
-		spec.Env = runtime.Box64Defaults()
+		spec.Env = append(runtime.Box64Defaults(), box64LibPath(e.root))
 	}
 	code, err := runtime.Run(runtime.Direct, spec)
 	if err != nil {
@@ -93,4 +93,17 @@ func BinfmtMain(args []string) int {
 		return 126
 	}
 	return code
+}
+
+// box64LibPath adds box64's own x86-64 base libraries (libgcc_s, libstdc++,
+// installed beside it in its store's usr/lib/box64-x86_64-linux-gnu, where box64
+// looks only at the host's /usr/lib) to the libraries the caller gave it: with
+// the program's own libraries preferred (BOX64_PREFER_EMULATED), a loose program
+// (the Android SDK's aidl) otherwise finds no x86-64 libgcc_s at all.
+func box64LibPath(root string) string {
+	dir := filepath.Join(root, "usr", "lib", "box64-x86_64-linux-gnu")
+	if v := os.Getenv("BOX64_LD_LIBRARY_PATH"); v != "" {
+		return "BOX64_LD_LIBRARY_PATH=" + v + ":" + dir
+	}
+	return "BOX64_LD_LIBRARY_PATH=" + dir
 }
