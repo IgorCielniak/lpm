@@ -654,8 +654,9 @@ func fileSizeSHA512(p string) (int64, string, error) {
 }
 
 // checkJSONListed checks file against a JSON release manifest (go.dev's
-// download list, Claude Code's manifest.json, crates.io's version record):
-// one of its "sha256"/"checksum"/"sha512" values must be the file's hash.
+// download list, Claude Code's manifest.json, crates.io's version record,
+// ziglang.org's index.json): one of its "sha256"/"checksum"/"sha512"/"shasum"
+// values must be the file's hash.
 // Manifests name files by platform or kind rather than by name, so the
 // hash is what identifies it among the files the (signed) list vouches for.
 func checkJSONListed(data []byte, file string) (string, error) {
@@ -669,7 +670,7 @@ func checkJSONListed(data []byte, file string) (string, error) {
 		switch x := v.(type) {
 		case map[string]any:
 			for k, val := range x {
-				if s, ok := val.(string); ok && (k == "sha256" || k == "sha512" || k == "checksum") {
+				if s, ok := val.(string); ok && (k == "sha256" || k == "sha512" || k == "checksum" || k == "shasum") {
 					if _, err := hex.DecodeString(s); err == nil && (len(s) == 64 || len(s) == 128) {
 						hashes = append(hashes, strings.ToLower(s))
 					}

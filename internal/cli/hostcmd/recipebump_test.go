@@ -49,6 +49,10 @@ func TestCheckJSONListed(t *testing.T) {
 	if algo, err := checkJSONListed([]byte(manifest), f); err != nil || algo != "sha256" {
 		t.Errorf("claude manifest: %v %v", algo, err)
 	}
+	zig := `{"0.17.1":{"aarch64-linux":{"tarball":"https://ziglang.org/download/0.17.1/zig-aarch64-linux-0.17.1.tar.xz","shasum":"` + sum + `","size":"10"}}}`
+	if algo, err := checkJSONListed([]byte(zig), f); err != nil || algo != "sha256" {
+		t.Errorf("ziglang.org index (shasum): %v %v", algo, err)
+	}
 	godl := `[{"version":"go1.27.6","stable":true,"files":[{"filename":"go1.27.6.linux-amd64.tar.gz","sha256":"` + strings.Repeat("b", 64) + `"}]}]`
 	if _, err := checkJSONListed([]byte(godl), f); err == nil {
 		t.Error("a list without the file's hash verified it")
