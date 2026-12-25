@@ -355,6 +355,15 @@ func Main(args []string) int {
 			ui.Error("%v", err)
 			return 1
 		}
+		// the state as it is now: newApp read it before the lock, and an lpm
+		// that held the lock meanwhile (a long build) may have saved since;
+		// saving the old copy would drop what it recorded (its exported commands)
+		g, err := db.LoadGlobal(app.Cfg.Paths.DBFile())
+		if err != nil {
+			ui.Error("%v", err)
+			return 1
+		}
+		app.Global = g
 	}
 	if err := c.Run(app); err != nil {
 		var ee *ExitError
