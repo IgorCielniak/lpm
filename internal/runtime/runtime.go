@@ -17,6 +17,7 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"unsafe"
 
 	"github.com/IgorCielniak/lpm/internal/archive"
 )
@@ -1025,6 +1026,34 @@ func runpathDirs(root string, libDirs []string) []string {
 	return out
 }
 
+// parentDeathSignal is the signal the kernel sends this process when its parent
+// ends (prctl PR_SET_PDEATHSIG: an app's helper set it before starting an exported
+// command). It belongs to one thread, the one the parent started; package
+// variables are set during init, on that thread.
+var parentDeathSignal, parentPID = func() (uintptr, int) {
+	var sig int32
+	if _, _, e := syscall.RawSyscall(syscall.SYS_PRCTL, 2, uintptr(unsafe.Pointer(&sig)), 0); e != 0 { // PR_GET_PDEATHSIG
+		return 0, 0
+	}
+	return uintptr(sig), os.Getppid()
+}()
+
+// keepParentDeathSignal: lpm's exec runs on any of Go's threads, and the kernel
+// keeps only that thread's setting, none: a program started through a shim
+// outlived the app that started it (Knowledge's llama-server kept running). The
+// thread that execs gets it back; if the parent has already ended, the signal
+// comes now, as it would have.
+func keepParentDeathSignal() {
+	if parentDeathSignal == 0 {
+		return
+	}
+	goruntime.LockOSThread()                                       // the exec happens on this thread
+	syscall.RawSyscall(syscall.SYS_PRCTL, 1, parentDeathSignal, 0) // PR_SET_PDEATHSIG
+	if os.Getppid() != parentPID {
+		syscall.Kill(os.Getpid(), syscall.Signal(parentDeathSignal))
+	}
+}
+
 // Run executes spec and returns the exit code.
 func Run(kind Kind, s Spec) (int, error) {
 	cmd, err := Command(kind, s)
@@ -1033,6 +1062,7 @@ func Run(kind Kind, s Spec) (int, error) {
 	}
 	if s.Exec {
 		path := cmd.Path
+		keepParentDeathSignal()
 		if err := syscall.Exec(path, cmd.Args, cmd.Env); err != nil {
 			return 126, err
 		}
