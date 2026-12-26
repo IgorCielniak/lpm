@@ -448,3 +448,65 @@ func TestRunpathDirs(t *testing.T) {
 		t.Errorf("stale cache after the library was removed: %v", dirs)
 	}
 }
+
+func TestDirectGGML(t *testing.T) {
+	t.Setenv("GGML_BACKEND_PATH", "")
+	os.Unsetenv("GGML_BACKEND_PATH")
+	root := t.TempDir()
+	info := filepath.Join(t.TempDir(), "cpuinfo")
+	old := CPUInfoPath
+	CPUInfoPath = info
+	defer func() { CPUInfoPath = old }()
+	write := func(p, data string, mode os.FileMode) {
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(data), mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(filepath.Join(root, "usr/bin/prog"), "#!/bin/sh\n", 0o755)
+	get := func() string {
+		cmd, err := Command(Direct, Spec{Root: root, Argv: []string{"prog"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range cmd.Env {
+			if strings.HasPrefix(e, "GGML_BACKEND_PATH=") {
+				return strings.TrimPrefix(e, "GGML_BACKEND_PATH=")
+			}
+		}
+		return ""
+	}
+	if v := get(); v != "" {
+		t.Errorf("no ggml in the store: got %q", v)
+	}
+	lib := filepath.Join(root, "usr/lib")
+	for _, v := range []string{"armv8.0_1", "armv8.2_1", "armv8.2_2", "armv8.2_3", "armv8.6_1", "armv9.2_2"} {
+		write(filepath.Join(lib, "libggml-cpu-"+v+".so"), "", 0o644)
+	}
+	// a big.LITTLE phone (Cortex-A55 + A78): dot product and fp16 on every core,
+	// i8mm only on the big ones, no SVE
+	write(info, "processor\t: 0\nFeatures\t: fp asimd aes asimdhp asimddp\n\n"+
+		"processor\t: 4\nFeatures\t: fp asimd aes asimdhp asimddp i8mm\n", 0o644)
+	if v, want := get(), filepath.Join(lib, "libggml-cpu-armv8.2_2.so"); v != want {
+		t.Errorf("got %q, want %q", v, want)
+	}
+	write(info, "Features\t: fp asimd\n", 0o644)
+	if v, want := get(), filepath.Join(lib, "libggml-cpu-armv8.0_1.so"); v != want {
+		t.Errorf("plain CPU: got %q, want %q", v, want)
+	}
+	write(info, "Features\t: fp asimd asimdhp asimddp sve i8mm sve2 sme\n", 0o644)
+	if v, want := get(), filepath.Join(lib, "libggml-cpu-armv9.2_2.so"); v != want {
+		t.Errorf("all features: got %q, want %q", v, want)
+	}
+	t.Setenv("GGML_BACKEND_PATH", "/mine.so")
+	if v := get(); v != "/mine.so" {
+		t.Errorf("the caller's choice: got %q", v)
+	}
+	os.Unsetenv("GGML_BACKEND_PATH")
+	write(filepath.Join(lib, "libggml-cpu.so"), "", 0o644)
+	if v, want := get(), filepath.Join(lib, "libggml-cpu.so"); v != want {
+		t.Errorf("a build without variants: got %q, want %q", v, want)
+	}
+}

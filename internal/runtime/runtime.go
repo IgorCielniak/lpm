@@ -401,7 +401,9 @@ func directCmd(s Spec, env []string, dir string) (*exec.Cmd, error) {
 	interp, err := ElfInterp(prog)
 	var argv []string
 	var emuEnv []string
+	emulated := false
 	if emu, extra, ok := emulatorFor(prog, s.Root, s.Emulator); ok {
+		emulated = true
 		// a program of another architecture (an x86-64 store on an arm64 phone):
 		// its emulator loads it with the store's libraries
 		argv, emuEnv = emu, extra
@@ -433,7 +435,12 @@ func directCmd(s Spec, env []string, dir string) (*exec.Cmd, error) {
 		}
 		penv = append(penv, e)
 	}
-	cmd.Env = mergeEnv(penv, append(append(storeOpenSSL(s.Root, penv), storeICU(s.Root, penv)...), emuEnv...))
+	extra := append(storeOpenSSL(s.Root, penv), storeICU(s.Root, penv)...)
+	if !emulated {
+		// the plugin is chosen for this machine's CPU: not for an emulated store
+		extra = append(extra, storeGGML(s.Root, penv)...)
+	}
+	cmd.Env = mergeEnv(penv, append(extra, emuEnv...))
 	cmd.Dir = dir
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = pick(s.Stdin, os.Stdin), pick(s.Stdout, os.Stdout), pick(s.Stderr, os.Stderr)
 	return cmd, nil
@@ -518,6 +525,101 @@ func storeICU(root string, env []string) []string {
 		return nil
 	}
 	return []string{"ICU_DATA=" + strings.Join(append(dirs, dataDirs(ICUHostDir)...), ":")}
+}
+
+// CPUInfoPath is where the CPU's features are read (a variable for the tests).
+var CPUInfoPath = "/proc/cpuinfo"
+
+// ggmlARM64: ggml's CPU plugin variants for 64-bit ARM Linux and the features
+// each needs (ggml's src/CMakeLists.txt), as /proc/cpuinfo names them: asimddp
+// dot product, asimdhp half-precision vectors, i8mm 8-bit matrix multiply.
+// ggml scores a variant by its features and loads the best one the CPU has.
+var ggmlARM64 = map[string][]string{
+	"armv8.0_1": nil,
+	"armv8.2_1": {"asimddp"},
+	"armv8.2_2": {"asimddp", "asimdhp"},
+	"armv8.2_3": {"asimddp", "asimdhp", "sve"},
+	"armv8.6_1": {"asimddp", "asimdhp", "sve", "i8mm"},
+	"armv8.6_2": {"asimddp", "asimdhp", "sve", "i8mm", "sve2"},
+	"armv9.2_1": {"asimddp", "asimdhp", "sve", "i8mm", "sme"},
+	"armv9.2_2": {"asimddp", "asimdhp", "sve", "i8mm", "sve2", "sme"},
+}
+
+// cpuFeatures: the features every core has (on a big.LITTLE CPU a program may
+// run on any of them), from the "Features" lines of /proc/cpuinfo.
+func cpuFeatures() map[string]bool {
+	data, err := os.ReadFile(CPUInfoPath)
+	if err != nil {
+		return nil
+	}
+	var all map[string]bool
+	for _, line := range strings.Split(string(data), "\n") {
+		k, v, ok := strings.Cut(line, ":")
+		if !ok || strings.TrimSpace(k) != "Features" {
+			continue
+		}
+		core := map[string]bool{}
+		for _, f := range strings.Fields(v) {
+			core[f] = true
+		}
+		if all == nil {
+			all = core
+			continue
+		}
+		for f := range all {
+			if !core[f] {
+				delete(all, f)
+			}
+		}
+	}
+	return all
+}
+
+// storeGGML: the store's ggml CPU plugin for its programs. ggml (llama.cpp,
+// whisper.cpp) loads its compute plugins from a built-in directory, the host's
+// /usr/lib, and from its program's directory, which here is the store
+// loader's; it finds none and runs nothing ("no backends are loaded").
+// GGML_BACKEND_PATH loads one plugin, so this is the one ggml would pick: the
+// variant with the most features, all of which every core has. A store built
+// without variants has a single libggml-cpu.so. Nothing if the store has no
+// ggml, no variant fits, or the caller set GGML_BACKEND_PATH.
+func storeGGML(root string, env []string) []string {
+	for _, e := range env {
+		if strings.HasPrefix(e, "GGML_BACKEND_PATH=") {
+			return nil
+		}
+	}
+	lib, err := archive.ResolveAll(root, "usr/lib")
+	if err != nil {
+		return nil
+	}
+	if p := filepath.Join(lib, "libggml-cpu.so"); exists(p) {
+		return []string{"GGML_BACKEND_PATH=" + p}
+	}
+	plugins, _ := filepath.Glob(filepath.Join(lib, "libggml-cpu-*.so"))
+	if len(plugins) == 0 {
+		return nil
+	}
+	have := cpuFeatures()
+	best, bestN := "", -1
+	for _, p := range plugins {
+		name := strings.TrimSuffix(strings.TrimPrefix(filepath.Base(p), "libggml-cpu-"), ".so")
+		need, known := ggmlARM64[name]
+		if !known || (have == nil && len(need) > 0) {
+			continue
+		}
+		fits := true
+		for _, f := range need {
+			fits = fits && have[f]
+		}
+		if fits && len(need) > bestN {
+			best, bestN = p, len(need)
+		}
+	}
+	if best == "" {
+		return nil
+	}
+	return []string{"GGML_BACKEND_PATH=" + best}
 }
 
 // storeScriptInterp: for a script (#!), its interpreter inside the store and
