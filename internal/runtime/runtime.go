@@ -436,7 +436,7 @@ func directCmd(s Spec, env []string, dir string) (*exec.Cmd, error) {
 		}
 		penv = append(penv, e)
 	}
-	extra := append(storeOpenSSL(s.Root, penv), storeICU(s.Root, penv)...)
+	extra := append(append(storeOpenSSL(s.Root, penv), storeICU(s.Root, penv)...), storeTessdata(s.Root, penv)...)
 	if !emulated {
 		// the plugin is chosen for this machine's CPU: not for an emulated store
 		extra = append(extra, storeGGML(s.Root, penv)...)
@@ -526,6 +526,26 @@ func storeICU(root string, env []string) []string {
 		return nil
 	}
 	return []string{"ICU_DATA=" + strings.Join(append(dirs, dataDirs(ICUHostDir)...), ":")}
+}
+
+// storeTessdata: the store's Tesseract language data (usr/share/tessdata) for
+// its programs; Tesseract looks for it at a built-in absolute path, the host's,
+// and failed ("cannot open directory: /usr/share/tessdata/"). Nothing if the
+// store has none or the caller set TESSDATA_PREFIX.
+func storeTessdata(root string, env []string) []string {
+	for _, e := range env {
+		if strings.HasPrefix(e, "TESSDATA_PREFIX=") {
+			return nil
+		}
+	}
+	dir, err := archive.ResolveAll(root, "usr/share/tessdata")
+	if err != nil {
+		return nil
+	}
+	if m, _ := filepath.Glob(filepath.Join(dir, "*.traineddata")); len(m) == 0 {
+		return nil
+	}
+	return []string{"TESSDATA_PREFIX=" + dir}
 }
 
 // CPUInfoPath is where the CPU's features are read (a variable for the tests).

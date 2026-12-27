@@ -510,3 +510,48 @@ func TestDirectGGML(t *testing.T) {
 		t.Errorf("a build without variants: got %q, want %q", v, want)
 	}
 }
+
+func TestDirectTessdata(t *testing.T) {
+	t.Setenv("TESSDATA_PREFIX", "")
+	os.Unsetenv("TESSDATA_PREFIX")
+	root := t.TempDir()
+	write := func(p string, mode os.FileMode) {
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("#!/bin/sh\n"), mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(filepath.Join(root, "usr/bin/prog"), 0o755)
+	get := func() string {
+		cmd, err := Command(Direct, Spec{Root: root, Argv: []string{"prog"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range cmd.Env {
+			if strings.HasPrefix(e, "TESSDATA_PREFIX=") {
+				return strings.TrimPrefix(e, "TESSDATA_PREFIX=")
+			}
+		}
+		return ""
+	}
+	if v := get(); v != "" {
+		t.Errorf("no tessdata in the store: got %q", v)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "usr/share/tessdata/configs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if v := get(); v != "" {
+		t.Errorf("no language data yet: got %q", v)
+	}
+	write(filepath.Join(root, "usr/share/tessdata/pol.traineddata"), 0o644)
+	td, _ := Which(root, "/usr/share/tessdata")
+	if v := get(); v != td {
+		t.Errorf("got %q, want %q", v, td)
+	}
+	t.Setenv("TESSDATA_PREFIX", "/mine")
+	if v := get(); v != "/mine" {
+		t.Errorf("the caller's choice: got %q", v)
+	}
+}
