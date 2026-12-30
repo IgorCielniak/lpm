@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	goruntime "runtime"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -413,7 +414,15 @@ func directCmd(s Spec, env []string, dir string) (*exec.Cmd, error) {
 		if err != nil {
 			return nil, err
 		}
-		argv = []string{ld, "--library-path", strings.Join(LibDirs(s.Root), ":"), "--argv0", argv0, prog}
+		// the program's own search path too (Alpine's perl finds libperl.so in
+		// /usr/lib/perl5/core_perl/CORE through it, which is the host's path here)
+		dirs := LibDirs(s.Root)
+		for _, d := range elfRunpaths(s.Root, prog) {
+			if !slices.Contains(dirs, d) {
+				dirs = append(dirs, d)
+			}
+		}
+		argv = []string{ld, "--library-path", strings.Join(dirs, ":"), "--argv0", argv0, prog}
 	} else {
 		argv = []string{prog} // static binary or script
 	}
@@ -437,6 +446,7 @@ func directCmd(s Spec, env []string, dir string) (*exec.Cmd, error) {
 		penv = append(penv, e)
 	}
 	extra := append(append(storeOpenSSL(s.Root, penv), storeICU(s.Root, penv)...), storeTessdata(s.Root, penv)...)
+	extra = append(extra, storePerl(s.Root, penv)...)
 	if !emulated {
 		// the plugin is chosen for this machine's CPU: not for an emulated store
 		extra = append(extra, storeGGML(s.Root, penv)...)
@@ -546,6 +556,47 @@ func storeTessdata(root string, env []string) []string {
 		return nil
 	}
 	return []string{"TESSDATA_PREFIX=" + dir}
+}
+
+// perlIncDirs are the module directories distributions build into perl's @INC
+// (Alpine, Arch, Debian, Fedora), as globs inside the store.
+var perlIncDirs = []string{
+	"etc/perl",
+	"usr/local/lib/perl5/site_perl", "usr/local/share/perl5/site_perl", "usr/local/lib/perl5", "usr/local/share/perl5",
+	"usr/local/lib/*/perl/5.*", "usr/local/share/perl/5.*",
+	"usr/lib/perl5/vendor_perl", "usr/share/perl5/vendor_perl", "usr/lib/perl5/core_perl", "usr/share/perl5/core_perl",
+	"usr/lib/perl5/5.*/site_perl", "usr/lib/perl5/5.*/vendor_perl", "usr/lib/perl5/5.*/core_perl",
+	"usr/share/perl5/site_perl",
+	"usr/lib/*/perl5/5.*", "usr/share/perl5", "usr/lib/*/perl-base", "usr/lib/*/perl/5.*", "usr/share/perl/5.*",
+	"usr/lib64/perl5/vendor_perl", "usr/lib64/perl5", "usr/lib/perl5",
+}
+
+// storePerl: the store's Perl modules for its perl (PERL5LIB). perl looks for
+// them at built-in absolute paths, the host's here: Alpine's mosh failed ("Can't
+// locate warnings.pm in @INC"). Nothing if the store has no perl or the caller
+// set PERL5LIB.
+func storePerl(root string, env []string) []string {
+	for _, e := range env {
+		if strings.HasPrefix(e, "PERL5LIB=") {
+			return nil
+		}
+	}
+	if _, err := archive.ResolveAll(root, "usr/bin/perl"); err != nil || !exists(filepath.Join(root, "usr/bin/perl")) {
+		return nil
+	}
+	var dirs []string
+	for _, pat := range perlIncDirs {
+		m, _ := filepath.Glob(filepath.Join(root, pat))
+		for _, d := range m {
+			if fi, err := os.Stat(d); err == nil && fi.IsDir() && !slices.Contains(dirs, d) {
+				dirs = append(dirs, d)
+			}
+		}
+	}
+	if len(dirs) == 0 {
+		return nil
+	}
+	return []string{"PERL5LIB=" + strings.Join(dirs, ":")}
 }
 
 // CPUInfoPath is where the CPU's features are read (a variable for the tests).
@@ -1008,34 +1059,8 @@ func runpathDirs(root string, libDirs []string) []string {
 			if !strings.Contains(e.Name(), ".so") || e.IsDir() {
 				continue
 			}
-			f, err := elf.Open(filepath.Join(d, e.Name()))
-			if err != nil {
-				continue
-			}
-			var paths []string
-			for _, tag := range []elf.DynTag{elf.DT_RUNPATH, elf.DT_RPATH} {
-				if v, err := f.DynString(tag); err == nil {
-					for _, x := range v {
-						paths = append(paths, strings.Split(x, ":")...)
-					}
-				}
-			}
-			f.Close()
-			for _, rp := range paths {
-				var dir string
-				switch {
-				case strings.HasPrefix(rp, "$ORIGIN") || strings.HasPrefix(rp, "${ORIGIN}"):
-					dir = filepath.Join(d, strings.TrimPrefix(strings.TrimPrefix(rp, "${ORIGIN}"), "$ORIGIN"))
-				case strings.HasPrefix(rp, "/"):
-					p, err := archive.ResolveAll(root, strings.TrimPrefix(rp, "/"))
-					if err != nil {
-						continue
-					}
-					dir = p
-				default:
-					continue
-				}
-				if !seen[dir] && exists(dir) {
+			for _, dir := range elfRunpaths(root, filepath.Join(d, e.Name())) {
+				if !seen[dir] {
 					seen[dir] = true
 					out = append(out, dir)
 				}
@@ -1043,6 +1068,45 @@ func runpathDirs(root string, libDirs []string) []string {
 		}
 	}
 	os.WriteFile(cache, []byte(key.String()+"--\n"+strings.Join(out, "\n")+"\n"), 0o644) // a read-only store: just not cached
+	return out
+}
+
+// elfRunpaths are the existing store directories one ELF file names in its
+// DT_RUNPATH/DT_RPATH ($ORIGIN is the file's directory, absolute paths are
+// inside the store).
+func elfRunpaths(root, file string) []string {
+	f, err := elf.Open(file)
+	if err != nil {
+		return nil
+	}
+	var paths []string
+	for _, tag := range []elf.DynTag{elf.DT_RUNPATH, elf.DT_RPATH} {
+		if v, err := f.DynString(tag); err == nil {
+			for _, x := range v {
+				paths = append(paths, strings.Split(x, ":")...)
+			}
+		}
+	}
+	f.Close()
+	var out []string
+	for _, rp := range paths {
+		var dir string
+		switch {
+		case strings.HasPrefix(rp, "$ORIGIN") || strings.HasPrefix(rp, "${ORIGIN}"):
+			dir = filepath.Join(filepath.Dir(file), strings.TrimPrefix(strings.TrimPrefix(rp, "${ORIGIN}"), "$ORIGIN"))
+		case strings.HasPrefix(rp, "/"):
+			p, err := archive.ResolveAll(root, strings.TrimPrefix(rp, "/"))
+			if err != nil {
+				continue
+			}
+			dir = p
+		default:
+			continue
+		}
+		if exists(dir) {
+			out = append(out, dir)
+		}
+	}
 	return out
 }
 
