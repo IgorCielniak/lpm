@@ -646,7 +646,8 @@ func TestMissingLibs(t *testing.T) {
 		t.Skip("needs cc")
 	}
 	l, _ := newLayout(t)
-	l.LibDirs = []string{l.Local + "/lib", "/usr/lib64", "/usr/lib", "/lib64", "/lib"}
+	// lpm's links, then the system's own directories (Debian's libc is in /usr/lib/x86_64-linux-gnu)
+	l.LibDirs = append([]string{l.Local + "/lib"}, LoaderDirs("")...)
 	tmp := t.TempDir()
 	cc := func(args ...string) {
 		t.Helper()

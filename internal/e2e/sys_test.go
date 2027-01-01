@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -19,6 +20,7 @@ import (
 type sysEnv struct {
 	*env
 	root  string            // the system's /
+	mu    sync.Mutex        // dist is read by the server's goroutines while a test adds releases
 	dist  map[string][]byte // file name → content served under /dl/ and listed in Gentoo's Manifest
 	srv   *httptest.Server
 	rdirs string
@@ -33,6 +35,8 @@ func newSysEnv(t *testing.T) *sysEnv {
 	}
 	s := &sysEnv{dist: map[string][]byte{}}
 	s.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
 		if strings.HasPrefix(r.URL.Path, "/gentoo/") && strings.HasSuffix(r.URL.Path, "/Manifest") {
 			for name, b := range s.dist {
 				h := sha512.Sum512(b)
@@ -67,13 +71,17 @@ func newSysEnv(t *testing.T) *sysEnv {
 func (s *sysEnv) release(name, ver string) []byte {
 	files := map[string]string{"version": ver + "\n", "conf": "level=" + ver + "\n"}
 	b := tgz(s.t, name+"-"+ver, files)
+	s.mu.Lock()
 	s.dist[name+"-"+ver+".tar.gz"] = b
+	s.mu.Unlock()
 	return b
 }
 
 // recipe writes a system recipe for NAME at version ver.
 func (s *sysEnv) recipe(name, ver string) {
+	s.mu.Lock()
 	b := s.dist[name+"-"+ver+".tar.gz"]
+	s.mu.Unlock()
 	sum := sha256.Sum256(b)
 	d := filepath.Join(s.rdirs, name)
 	os.MkdirAll(d, 0o755)
@@ -273,7 +281,9 @@ func TestFollows(t *testing.T) {
 	// lib-gir: built from lib's tarball into /opt, follows lib (and is manual: naming lib is enough)
 	d := filepath.Join(s.rdirs, "lib-gir")
 	os.MkdirAll(d, 0o755)
+	s.mu.Lock()
 	sum := sha256.Sum256(s.dist["lib-1.0.tar.gz"])
+	s.mu.Unlock()
 	os.WriteFile(filepath.Join(d, "recipe.toml"), []byte(`version = "1.0"
 source = "`+s.srv.URL+`/dl/lib-1.0.tar.gz"
 sha256 = "`+hex.EncodeToString(sum[:])+`"
