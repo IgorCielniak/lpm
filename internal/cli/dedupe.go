@@ -328,8 +328,10 @@ func reflink(src, dst string) error {
 	if err := unix.IoctlFileClone(int(out.Fd()), int(in.Fd())); err != nil {
 		out.Close()
 		os.Remove(tmp)
+		// EPERM: a container (LXC on ext4) refuses the clone itself; tmp is a file just made, so it
+		// is never that the file may not be written
 		if errors.Is(err, unix.EOPNOTSUPP) || errors.Is(err, unix.EXDEV) || errors.Is(err, unix.EINVAL) ||
-			errors.Is(err, unix.ENOTTY) || errors.Is(err, unix.ENOSYS) {
+			errors.Is(err, unix.ENOTTY) || errors.Is(err, unix.ENOSYS) || errors.Is(err, unix.EPERM) {
 			return errNoReflink
 		}
 		return err
