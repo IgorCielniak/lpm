@@ -39,7 +39,9 @@ func TestAuditConfigure(t *testing.T) {
 		!strings.Contains(got[1].Text, "the recipe configures with -Dusethreads -Dpager=/usr/bin/less -isR, the installed one was not") {
 		t.Errorf("auditConfigure = %+v", got)
 	}
-	in.recorded = func(string) []string { return []string{"-des", "-Dprefix=/usr", "-Dusethreads", "-Dpager=/usr/bin/less -isR"} }
+	in.recorded = func(string) []string {
+		return []string{"-des", "-Dprefix=/usr", "-Dusethreads", "-Dpager=/usr/bin/less -isR"}
+	}
 	if got := auditConfigure(in); len(got) != 0 {
 		t.Errorf("the same configure: %+v", got)
 	}

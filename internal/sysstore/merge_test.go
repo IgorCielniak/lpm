@@ -24,7 +24,7 @@ func TestMerge(t *testing.T) {
 	w("/usr/lib/pkgconfig/dup.pc", "libdir=${exec_prefix}/lib")
 	w("/usr/lib/pkgconfig/z.pc", "z")
 	w("/usr/lib64/libonly.so.1", "only")
-	w("/usr/lib64/libdup.so.1", "dup")                     // identical
+	w("/usr/lib64/libdup.so.1", "dup")                    // identical
 	w("/usr/lib64/pkgconfig/dup.pc", "libdir=/usr/lib64") // differs
 	w("/usr/lib64/pkgconfig/only.pc", "o")
 	w("/usr/lib64/glib-2.0/include/glibconfig.h", "g") // a directory only lib64 has

@@ -12,7 +12,7 @@ word main
     "arch:go" tools
     "go" GO "go version" str_cat run
     "vet" GO "go vet ./..." str_cat run
-    "format" GO "test -z \"$(gofmt -l cmd internal)\"" str_cat run
+    "format" GO "out=$(gofmt -l cmd internal); [ -z \"$out\" ] || { echo \"gofmt would change:\"; echo \"$out\"; gofmt -d cmd internal | head -100; exit 1; }" str_cat run
     "tests" GO "go test -race ./..." str_cat run
     "every target" GO "make cross" str_cat run
     0
