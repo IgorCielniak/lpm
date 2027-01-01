@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -24,12 +25,16 @@ func TestKernelOrgChecksums(t *testing.T) {
 	}
 	asc, _ := os.ReadFile("../kernel/testdata/sha256sums-v7.x.asc")
 	tampered := bytes.Replace(asc, []byte("ff01dcb449279d5b4cfccdb01fee639cf5ff1803f1749a77844dd33915422c49"), []byte(strings.Repeat("0", 64)), 1)
+	var mu sync.Mutex // the server answers on its own goroutines, and the test changes what it serves
 	serve := asc
 	tarball := []byte("not the real linux-7.1.8")
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/v7.x/sha256sums.asc":
-			w.Write(serve)
+			mu.Lock()
+			b := serve
+			mu.Unlock()
+			w.Write(b)
 		case "/v7.x/linux-7.1.8.tar.xz":
 			w.Write(tarball)
 		default:
@@ -53,7 +58,9 @@ func TestKernelOrgChecksums(t *testing.T) {
 	}
 	mustContain(t, out, "kernel.org's signed sha256sums.asc has no file with this hash")
 	mustLack(t, out, "unsigned checksum list")
+	mu.Lock()
 	serve = tampered
+	mu.Unlock()
 	out, err = e.try("recipes", "bump", "linux-api-headers", "7.1.8")
 	if err == nil {
 		t.Fatalf("a list whose signature does not verify was taken:\n%s", out)

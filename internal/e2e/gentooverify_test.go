@@ -277,11 +277,15 @@ func TestGentooDroppedRelease(t *testing.T) {
 		return fmt.Sprintf("DIST %s %d BLAKE2B 00 SHA512 %s\n", name, len(b), hex.EncodeToString(s[:]))
 	}
 	t10 := tgz(t, "tool-1.0", map[string]string{"v": "1.0\n"})
+	var mu sync.Mutex // the server answers on its own goroutines, and the test changes the Manifest
 	manifest := dist("tool-1.2.tar.gz", []byte("1.2")) + dist("tool-1.3.tar.gz", []byte("1.3")) + dist("other-9.tar.gz", []byte("o"))
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/gentoo/app-misc/tool/Manifest":
-			w.Write([]byte(manifest))
+			mu.Lock()
+			m := manifest
+			mu.Unlock()
+			w.Write([]byte(m))
 		case "/dl/tool-1.0.tar.gz":
 			w.Write(t10)
 		default:
@@ -309,7 +313,9 @@ checksums = "gentoo:app-misc/tool"
 	os.WriteFile(filepath.Join(opt, "opt", "tool", "1.0", "BUILD-INFO"), []byte("origin   recipe:tool\nref      1.0\n"), 0o644)
 	e.run("opt", "switch", "tool", "1.0")
 	mustContain(t, e.run("upgrade", "--no-native"), "tool (/opt build from a recipe): 1.0 installed, Gentoo (app-misc/tool) released 1.3")
+	mu.Lock()
 	manifest = dist("other-9.tar.gz", []byte("o"))
+	mu.Unlock()
 	out := e.run("upgrade", "--no-native")
 	mustLack(t, out, "released")
 }
