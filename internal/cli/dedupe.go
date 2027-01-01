@@ -276,7 +276,7 @@ func (d *deduper) group(g []*dedupeFile) {
 				continue
 			}
 			if !errors.Is(err, errNoReflink) {
-				d.errs = append(d.errs, fmt.Sprintf("%s: %v", f.path, err))
+				d.errs = append(d.errs, fmt.Sprintf("%s: reflink: %v", f.path, err))
 				continue
 			}
 			d.noReflink[f.dev] = true
@@ -287,7 +287,7 @@ func (d *deduper) group(g []*dedupeFile) {
 		tmp := f.path + ".lpm-dedupe"
 		os.Remove(tmp)
 		if err := os.Link(src.path, tmp); err != nil {
-			d.errs = append(d.errs, fmt.Sprintf("%s: %v", f.path, err))
+			d.errs = append(d.errs, fmt.Sprintf("%s: hard link: %v", f.path, err))
 			continue
 		}
 		if err := os.Rename(tmp, f.path); err != nil {
