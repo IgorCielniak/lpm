@@ -230,8 +230,9 @@ func (l *Layout) libDirs() []string {
 // than /, the real ones follow too (the C library is still the system's).
 func LoaderDirs(system string) []string {
 	var dirs []string
-	var read func(p string, depth int)
-	read = func(p string, depth int) {
+	// read adds what the ld.so.conf p lists (and what it includes), its paths under root
+	var read func(root, p string, depth int)
+	read = func(root, p string, depth int) {
 		if depth > 5 {
 			return
 		}
@@ -254,28 +255,33 @@ func LoaderDirs(system string) []string {
 				if !filepath.IsAbs(pat) {
 					pat = filepath.Join(filepath.Dir(p), pat)
 				} else {
-					pat = system + pat
+					pat = root + pat
 				}
 				ms, _ := filepath.Glob(pat)
 				sort.Strings(ms)
 				for _, m := range ms {
-					read(m, depth+1)
+					read(root, m, depth+1)
 				}
 				continue
 			}
 			for _, d := range strings.FieldsFunc(line, func(r rune) bool { return r == ':' || r == ',' || r == ' ' || r == '\t' }) {
-				if filepath.IsAbs(d) {
-					dirs = append(dirs, system+d)
+				if filepath.IsAbs(d) && !slices.Contains(dirs, root+d) {
+					dirs = append(dirs, root+d)
 				}
 			}
 		}
 	}
-	read(system+"/etc/ld.so.conf", 0)
+	read(system, system+"/etc/ld.so.conf", 0)
 	for _, d := range []string{"/lib64", "/usr/lib64", "/lib", "/usr/lib"} {
 		dirs = append(dirs, system+d)
 		if system != "" {
 			dirs = append(dirs, d) // a test or staging root: the C library is still the system's
 		}
+	}
+	if system != "" {
+		// and the system's own directories for it: on Debian and the like the C library is in
+		// /lib/x86_64-linux-gnu, which only its ld.so.conf names
+		read("", "/etc/ld.so.conf", 0)
 	}
 	return dirs
 }
