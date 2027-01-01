@@ -596,6 +596,7 @@ func (s *Store) applyFilesTx(plan *Plan, files map[string]string, o ApplyOpts) e
 	}
 	batch = append(batch, s.triggerRuns(false)...)
 	s.runBatch(batch)
+	s.javaDefault() // after the scripts: what archlinux-java did stays
 	s.ensureLocalesBatch()
 	s.State.Pending = nil
 	s.State.Bootstrapped = true
